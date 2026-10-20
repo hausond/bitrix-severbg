@@ -1,0 +1,64 @@
+# Секреты и локальные конфигурации
+.env
+.env.*
+!.env.example
+config.yaml
+config.yaml.*
+houses.yaml
+houses.yaml.*
+
+# Бинарники и артефакты сборки
+/ipeye-access
+*.exe
+*.test
+*.out
+/bin/
+/dist/
+
+# IDE и системный мусор
+.idea/
+.vscode/
+desktop.ini
+Thumbs.db
+*.swp
+*.tmp
+
+# Бэкапы и промежуточные копии
+*.bak
+*.bak-*
+*.bak.*
+*.bak[0-9]*
+*.before-*
+
+CODE_STANDARDS.md
+*.ai.md
+
+# Базы данных SQLite
+*.db
+*.db-wal
+*.db-shm
+/data/
+
+# Локальные выгрузки и замеры
+/out/
+/logs/
+
+# Сервис распознавания: окружения Python, модели, языковые данные Tesseract
+/ocrsvc/.venv/
+/ocrsvc/.venv-*/
+/ocrsvc/tessdata/
+__pycache__/
+*.py[cod]
+
+# Документы жильцов (персональные данные) — никогда не коммитить
+*.pdf
+*.jpg
+*.jpeg
+*.png
+*.heic
+
+# Документация API IPEYE — конфиденциально, только для внутреннего использования
+/docs/ipeye-api/
+
+# Записи браузера ЛК IPEYE (HAR) — логины жильцов, удалить после разбора
+/docs/ipeye-lk/
