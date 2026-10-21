@@ -1,0 +1,205 @@
+# Пример конфигурации ipeye-access. Скопируйте в config.yaml и при необходимости измените.
+# Файл необязателен: без него используются значения по умолчанию (как ниже).
+# Секреты (URL вебхука) здесь НЕ хранятся — только в окружении / .env.
+
+bitrix:
+  # Лимит облачного Битрикс24 — ~2 запроса/с (leaky bucket, порог 50).
+  rate_limit_rps: 2
+  rate_limit_burst: 1
+  # Попыток на один вызов, включая первую. Повторяются QUERY_LIMIT_EXCEEDED (503),
+  # OPERATION_TIME_LIMIT (429), сетевые ошибки и 5xx — с экспоненциальной задержкой.
+  max_attempts: 6
+  retry_base_delay: 1s
+  retry_max_delay: 30s
+  # Таймаут одного HTTP-запроса.
+  request_timeout: 60s
+
+ipeye:
+  # API личного кабинета IPEYE. Логин и пароль ЛК — только в .env (IPEYE_LOGIN, IPEYE_PASSWORD).
+  base_url: https://ipeye.ru/api/rest
+  # Лимиты API не описаны; читающие запросы повторяются при 429/5xx/сети.
+  rate_limit_rps: 2
+  rate_limit_burst: 1
+  max_attempts: 4
+  retry_base_delay: 1s
+  retry_max_delay: 30s
+  request_timeout: 60s
+  # Псевдопользователи, которых можно менять (пароль, удаление) вне боевого режима.
+  test_logins: [test_auto_1]
+  # Как часто проверять, создан ли псевдопользователь (и исправлены ли права).
+  user_check_interval: 2m
+  # Напоминание ответственному: через remind_after после дела, дальше — каждые remind_every.
+  remind_after: 24h
+  remind_every: 24h
+  # Срок дела сотруднику (crm.activity.todo.add) от момента создания.
+  todo_deadline: 24h
+  # Как создаётся новый псевдопользователь и выдаются недостающие права:
+  #   lk   — сервисом через веб-интерфейс ЛК (в API этого нет): права «эфир и архив»
+  #          на обязательные камеры дома, без специальных прав; дом с manual_extra,
+  #          лишние камеры, занятый логин — делом сотруднику;
+  #   todo — всегда делом сотруднику.
+  create_via: lk
+  # Веб-интерфейс ЛК; учётная запись — та же (IPEYE_LOGIN, IPEYE_PASSWORD).
+  lk_url: https://www.ipeye.ru/ipeye_service/index.php
+  # Группа псевдопользователей ЛК для новых жильцов (метка в списке, прав не даёт;
+  # у неё не должно быть специальных прав и камер). Пусто — «Без группы».
+  lk_user_group: users
+
+requests:
+  # Воронка по умолчанию, если не указан --category (сравнение без учёта регистра).
+  category_name: "КЛЮЧИ, ВИДЕО, СПРАВКИ"
+
+log:
+  # debug | info | warn | error. Логи пишутся в stderr, данные — в stdout.
+  level: info
+
+documents:
+  # Локальный сервис распознавания (ocrsvc/server.py): паспорт (RussianDocsOCR),
+  # текстовый слой PDF, Tesseract. Только localhost — документы не покидают машину.
+  ocr_url: http://127.0.0.1:8010
+  # Второй экземпляр ocrsvc с PaddleOCR (отдельный venv); пусто — не используется.
+  paddle_url: ""
+  # OCR для фото/сканов выписки ЕГРН: tesseract | paddle.
+  egrn_engine: tesseract
+  # Предобработка фото/сканов перед Tesseract: basic (увеличение, оттенки серого) |
+  # deskew (+ выравнивание наклона) | norm (+ выравнивание фона и Otsu) | adaptive.
+  # На наборе из 100 сделок (2026-10-21) basic не хуже остальных и быстрее всех.
+  ocr_prep: basic
+  # Раскладка текста Tesseract: auto | rows (строки по вертикали; на выписках хуже auto).
+  ocr_layout: auto
+  # Запасной OCR, если на фото/скане выписки не найдены адрес или правообладатели:
+  # "" — выключен, paddle — второй экземпляр ocrsvc (нужен paddle_url, ~1–3 мин на файл).
+  egrn_fallback_engine: ""
+  # Какие файлы перечитывать запасным OCR: needed — по одному (сначала выписки), пока
+  # не останется причин REVIEW, которые он мог бы снять; all — все фото/сканы сделки.
+  # На наборе из 100 сделок (2026-10-23) вердикты одинаковы, needed — на ~10% меньше файлов.
+  egrn_fallback_mode: needed
+  # Уменьшение страниц перед распознаванием (длинная сторона, px; 0 — исходный размер).
+  # Tesseract — без уменьшения: на 20 сделках с фото любое (1600–3000) меняло разбор
+  # и теряло дома и правообладателей. Paddle при 2000 — тот же результат, 26 → 15 с на фото 12 Мп.
+  # Паспорт при 1600 — не хуже по точности, немного быстрее.
+  tesseract_max_side: 0
+  paddle_max_side: 2000
+  passport_max_side: 1600
+  ocr_timeout: 5m
+  max_file_mb: 25
+  # Допуск ошибок OCR: правок (Левенштейн) на слово, но не больше четверти длины слова.
+  name_max_distance: 2
+  address_max_distance: 2
+  # Несовпадение ФИО контакта сделки с паспортом — причина REVIEW.
+  require_contact_match: true
+  # Коды полей сделки (сверены на портале 2026-10-20).
+  passport_field: UF_CRM_DEAL_1710909192664
+  egrn_field: UF_CRM_DEAL_1710908994638
+  city_field: UF_CRM_DEAL_1710915072604
+  street_fields: [UF_CRM_DEAL_1710922081540, UF_CRM_DEAL_1757500833801, UF_CRM_DEAL_1757500727443]
+  # Списки «Микрорайон»: дом адресуется микрорайоном, если улица не выбрана.
+  district_fields: [UF_CRM_DEAL_1710915231307, UF_CRM_DEAL_1757500128313, UF_CRM_DEAL_1757500473249]
+  # Города, где дома нумеруются по микрорайонам: там микрорайон важнее улицы
+  # (в форме видны оба списка, и улицу выбирают случайно).
+  district_cities: ["г. Нефтеюганск", "пгт Пойковский"]
+  house_field: UF_CRM_DEAL_1710915275637
+  flat_field: UF_CRM_DEAL_1710859378555
+
+service:
+  # Рабочий цикл (команда run). shadow — только логировать изменения (CRM, пароль IPEYE);
+  # ЛК IPEYE при этом читается по-настоящему. live — выполнять действия (ещё не
+  # реализован: нет записи в CRM, сервис откажется стартовать).
+  mode: shadow
+  poll_interval: 30s
+  # Воронка «КЛЮЧИ, ВИДЕО, СПРАВКИ» и её стадии (проверено 2026-10-21).
+  category_id: 5
+  source_stage: C5:NEW            # «Новая оплаченная заявка» — очередь
+  # Формы заявок, по которым выдаётся доступ IPEYE (первая подходящая; сделки других форм
+  # не трогаются). title_contains — название сделки содержит ВСЕ подстроки (без учёта регистра
+  # и вида кавычек); service_name — название услуги в письмах жильцу; pass_stage — стадия после
+  # выдачи. Фрагмент видеозаписи выдаётся так же, как постоянный доступ: аккаунт IPEYE.
+  # Старая форма «… через приложение XMEYE …» (5 сделок в архиве) не обрабатывается.
+  forms:
+    - id: ipeye_access
+      title_contains: ["Заполнение CRM-формы", "IPEYE"]
+      service_name: "постоянный доступ к архиву видеозаписей глубиной до 7 суток через приложение IPEYE"
+      pass_stage: C5:FINAL_INVOICE  # «Включено в ПД»
+      require_account: true         # нет лицевого счёта — причина no_account (false — не причина)
+    - id: video_fragment
+      title_contains: ["Заполнение CRM-формы", "фрагмента видеозаписи"]
+      service_name: "подготовка и отправка на e-mail заказанного фрагмента видеозаписи с одной камеры из архива видеозаписей глубиной не более 7 суток"
+      pass_stage: C5:FINAL_INVOICE  # «Включено в ПД»
+      require_account: true
+      # Необязательный абзац письма жильцу о документах (перед просьбой их прислать).
+      archive_notice: "Обратите внимание: архив камер хранится 7 суток. Чем раньше вы пришлёте документы, тем больше шансов, что нужная запись сохранится."
+  # Заявку смотрит сотрудник (комментарий и дело) — внутренние причины.
+  review_stage: C5:UC_10SFAP      # «Ожидает недостающие документы»
+  # Жильцу ушло письмо о документах. Вернут сделку на source_stage — новая попытка проверки.
+  documents_stage: C5:UC_10SFAP   # «Ожидает недостающие документы»
+  # Одинаковое письмо жильцу (тот же набор причин) — не чаще раза в этот интервал на сделку.
+  resident_email_interval: 24h
+  # Кто исправляет причину REVIEW. Все причины из resident — письмо жильцу
+  # (templates/resident_documents_email.txt: абзац на каждый код). Есть хоть одна другая —
+  # комментарий и дело сотруднику, письма жильцу нет. Код не из списков — внутренний.
+  reason_groups:
+    resident:
+      - passport_missing
+      - passport_not_recognized
+      - egrn_missing
+      - egrn_wrong_document
+      - egrn_owners_not_found
+      - egrn_address_not_found
+      - egrn_address_no_flat
+      - flat_unknown
+      - house_address_unknown
+      # Заявитель не среди правообладателей: только если оба ФИО распознаны уверенно и явно
+      # разные (иначе — owner_uncertain, внутренняя).
+      - owner_mismatch
+      # Нет лицевого счёта: жилец пишет его в ответ на письмо.
+      - no_account
+      # Абзацы в письме есть и для этих кодов — их можно перенести сюда из internal:
+      # passport_unsupported, egrn_unsupported, egrn_not_recognized, egrn_owner_hidden, address_mismatch.
+    internal:
+      - house_not_found
+      - house_no_cameras
+      - house_cameras_unverified
+      - house_no_ipeye_group
+      - house_no_ipeye_group_id
+      - house_ambiguous
+      - house_no_login_prefix
+      - ipeye_group_empty
+      - owner_uncertain
+      - owner_initials_only
+      - owner_partial
+      - egrn_owner_legal
+      - egrn_owner_hidden
+      - passport_unsupported
+      - passport_error
+      - contact_no_name
+      - egrn_unsupported
+      - egrn_error
+      - egrn_not_recognized
+      - form_address_incomplete
+      - address_mismatch
+      - no_contact
+      - no_email
+      - check_failed
+      - ambiguous_action
+      - action_failed
+      # ФИО контакта ≠ паспорт — пока внутренняя (решение владельца, шаг 7.5).
+      - contact_mismatch
+  # «Лицевой счет в УК» — обязателен (плата за архив начисляется в ЕПД).
+  account_field: UF_CRM_DEAL_1713849448639
+  # Логин IPEYE = login_prefix дома (houses.yaml) + "_kv" + квартира («edin10_kv12»):
+  # один аккаунт на квартиру. «Логин заявителя»: если заполнено — логин берётся из него
+  # (сотрудник вписывает логин, если у жильца уже есть другой или нужный занят).
+  login_field: UF_CRM_DEAL_1713849273576
+  houses_file: houses.yaml        # заготовку создаёт houses-scan; образец — houses.example.yaml
+  templates_dir: templates
+  db_path: data/ipeye-access.db
+  # /healthz и /metrics — только localhost.
+  http_addr: 127.0.0.1:8085
+  # Логи JSON: в консоль и в файл (ротации нет — настройте средствами ОС).
+  log_file: logs/ipeye-access.log
+  # Повторы шага при ошибках: экспоненциальная задержка. Недоступность OCR и
+  # сетевые ошибки портала повторяются без ограничения числа попыток.
+  max_attempts: 8
+  retry_base_delay: 1m
+  retry_max_delay: 30m
+  action_timeout: 2m

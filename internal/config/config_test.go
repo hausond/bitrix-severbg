@@ -1,0 +1,208 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLoadDotEnvAndYAML(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	secret := "https://example.bitrix24.ru/rest/1/secret123/"
+
+	env := string(rune(0xFEFF)) + "# комментарий\nexport " + EnvWebhookURL + "=\"" + secret + "\"\nIPEYE_TEST_KEEP=from-file\n\n"
+	if err := os.WriteFile(envPath, []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	yml := "bitrix:\n  rate_limit_rps: 1.5\n  retry_max_delay: 10s\nrequests:\n  category_name: \"Видео\"\n"
+	if err := os.WriteFile(cfgPath, []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvWebhookURL, "")
+	os.Unsetenv(EnvWebhookURL)
+	t.Setenv("IPEYE_TEST_KEEP", "from-env")
+
+	cfg, err := Load(cfgPath, envPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WebhookURL != secret {
+		t.Fatal("вебхук не прочитан из .env")
+	}
+	if os.Getenv("IPEYE_TEST_KEEP") != "from-env" {
+		t.Fatal(".env не должен перезаписывать уже заданные переменные")
+	}
+	if cfg.Bitrix.RateLimitRPS != 1.5 || cfg.Bitrix.RetryMaxDelay != 10*time.Second || cfg.Requests.CategoryName != "Видео" {
+		t.Fatalf("YAML разобран неверно: %+v", cfg)
+	}
+	if cfg.Bitrix.MaxAttempts != 6 {
+		t.Fatalf("незаданные параметры должны остаться по умолчанию: %+v", cfg.Bitrix)
+	}
+}
+
+func TestLoadWithoutConfigFileUsesDefaults(t *testing.T) {
+	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/x/")
+	cfg, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Requests.CategoryName != "КЛЮЧИ, ВИДЕО, СПРАВКИ" || cfg.Bitrix.RateLimitRPS != 2 {
+		t.Fatalf("ожидались значения по умолчанию: %+v", cfg)
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", true); err == nil {
+		t.Fatal("явно указанный, но отсутствующий конфиг — ошибка")
+	}
+}
+
+func TestIPEYECredentialsAndDefaults(t *testing.T) {
+	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/x/")
+	t.Setenv(EnvIPEYELogin, "")
+	t.Setenv(EnvIPEYEPassword, "")
+	cfg, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.RequireIPEYE(); err == nil {
+		t.Fatal("без учётных данных IPEYE — ошибка")
+	}
+	if cfg.IPEYE.UserCheckInterval != 2*time.Minute || cfg.IPEYE.RemindAfter != 24*time.Hour ||
+		len(cfg.IPEYE.TestLogins) != 1 || cfg.IPEYE.TestLogins[0] != "test_auto_1" ||
+		cfg.Service.LoginField != "UF_CRM_DEAL_1713849273576" {
+		t.Fatalf("значения по умолчанию: %+v %+v", cfg.IPEYE, cfg.Service)
+	}
+	t.Setenv(EnvIPEYELogin, " uk-login ")
+	t.Setenv(EnvIPEYEPassword, "secret-pass-1")
+	cfg, err = Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
+	if err != nil || cfg.RequireIPEYE() != nil || cfg.IPEYELogin != "uk-login" || cfg.IPEYEPassword != "secret-pass-1" {
+		t.Fatalf("учётные данные: %v", err)
+	}
+	if strings.Contains(ErrNoIPEYE.Error(), "secret") {
+		t.Fatal("значение в тексте ошибки")
+	}
+	cfg.IPEYE.UserCheckInterval = 0
+	if cfg.Validate() == nil {
+		t.Fatal("user_check_interval 0 — ошибка")
+	}
+}
+
+func TestMissingWebhook(t *testing.T) {
+	t.Setenv(EnvWebhookURL, "")
+	_, err := Load("", "", false)
+	if err == nil || !strings.Contains(err.Error(), EnvWebhookURL) {
+		t.Fatalf("ожидалась ошибка про %s, получено %v", EnvWebhookURL, err)
+	}
+}
+
+func TestDotEnvErrorDoesNotLeakValue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte("https://example.bitrix24.ru/rest/1/secret999/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := LoadDotEnv(path)
+	if err == nil || strings.Contains(err.Error(), "secret999") {
+		t.Fatalf("ошибка должна быть и не содержать значение: %v", err)
+	}
+}
+
+func TestDocumentsDefaultsAndValidation(t *testing.T) {
+	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/x/")
+	cfg, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Documents
+	if d.OCRURL != "http://127.0.0.1:8010" || d.EGRNEngine != "tesseract" || d.NameMaxDistance != 2 ||
+		d.PassportField != "UF_CRM_DEAL_1710909192664" || d.EGRNField != "UF_CRM_DEAL_1710908994638" || len(d.StreetFields) != 3 {
+		t.Fatalf("значения по умолчанию: %+v", d)
+	}
+	if cfg.Bitrix.DownloadTimeout <= cfg.Bitrix.RequestTimeout || cfg.Bitrix.DownloadIdleTimeout <= 0 {
+		t.Fatalf("таймауты скачивания: %+v", cfg.Bitrix)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("documents:\n  egrn_engine: easyocr\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, "", true); err == nil || !strings.Contains(err.Error(), "egrn_engine") {
+		t.Fatalf("неизвестный движок OCR должен отклоняться: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("documents:\n  name_max_distance: -1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, "", true); err == nil {
+		t.Fatal("отрицательный допуск должен отклоняться")
+	}
+}
+
+func TestFormsAndReasonGroups(t *testing.T) {
+	cfg := Default()
+	if len(cfg.Service.Forms) != 2 || cfg.Service.Forms[1].ID != "video_fragment" || cfg.Service.DocumentsStage != "C5:UC_10SFAP" ||
+		cfg.Service.ResidentEmailInterval != 24*time.Hour {
+		t.Fatalf("формы по умолчанию: %+v", cfg.Service)
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatal(err)
+	}
+	g := cfg.Service.ReasonGroups
+	if !contains(g.Resident, "owner_mismatch") || !contains(g.Internal, "owner_uncertain") || !contains(g.Internal, "contact_mismatch") {
+		t.Fatalf("группы причин: %+v", g)
+	}
+
+	dir := t.TempDir()
+	write := func(yml string) error {
+		p := filepath.Join(dir, "c.yaml")
+		if err := os.WriteFile(p, []byte(yml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/secret123/")
+		_, err := Load(p, "", true)
+		return err
+	}
+	// Старые ключи не принимаются молча.
+	if err := write("service:\n  pass_stage: C5:WON\n"); err == nil || !strings.Contains(err.Error(), "service.forms") {
+		t.Fatalf("pass_stage: %v", err)
+	}
+	if err := write("service:\n  forms:\n    - id: a\n      title_contains: [x]\n      service_name: s\n"); err == nil ||
+		!strings.Contains(err.Error(), "pass_stage") {
+		t.Fatalf("форма без стадии: %v", err)
+	}
+	if err := write("service:\n  forms:\n    - {id: a, title_contains: [x], service_name: s, pass_stage: P}\n" +
+		"    - {id: a, title_contains: [y], service_name: s, pass_stage: P}\n"); err == nil || !strings.Contains(err.Error(), "повторяется") {
+		t.Fatalf("повтор id: %v", err)
+	}
+	if err := write("service:\n  reason_groups:\n    resident: [egrn_missing]\n    internal: [egrn_missing]\n"); err == nil {
+		t.Fatal("код в обеих группах должен быть ошибкой")
+	}
+	if err := write("service:\n  reason_groups:\n    resident: [egrn_missing]\n    internal: [contact_mismatch]\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func contains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFormAccountRequired(t *testing.T) {
+	no, yes := false, true
+	for _, c := range []struct {
+		f    Form
+		want bool
+	}{{Form{}, true}, {Form{RequireAccount: &yes}, true}, {Form{RequireAccount: &no}, false}} {
+		if got := c.f.AccountRequired(); got != c.want {
+			t.Errorf("%+v: AccountRequired = %v", c.f, got)
+		}
+	}
+	if f := DefaultForms()[1]; f.ArchiveNotice == "" || DefaultForms()[0].ArchiveNotice != "" {
+		t.Fatalf("archive_notice по умолчанию: %q", f.ArchiveNotice)
+	}
+}
