@@ -1,0 +1,6 @@
+# Основной venv ocrsvc (Python 3.10–3.12): паспорт, текст PDF, Tesseract.
+# RussianDocsOCR (MIT) — веса моделей скачиваются отдельно: rdocs-fetch-models.
+russian_docs_ocr @ git+https://github.com/protei300/RussianDocsOCR.git@main
+pypdfium2==5.14.0
+pillow==12.3.0
+pillow-heif==1.8.1

@@ -1,0 +1,6 @@
+# Отдельный venv для PaddleOCR (конфликтует по numpy/opencv с RussianDocsOCR).
+# paddlepaddle ставится с индекса PaddlePaddle:
+#   pip install paddlepaddle==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cpu/
+paddleocr==3.2.0
+pypdfium2==5.14.0
+pillow-heif==1.8.1
