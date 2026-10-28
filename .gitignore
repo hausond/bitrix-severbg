@@ -30,11 +30,6 @@ Thumbs.db
 *.bak[0-9]*
 *.before-*
 
-CODE_STANDARDS.md
-*.ai.md
-*SESSION*
-*session*
-
 # Базы данных SQLite
 *.db
 *.db-wal
