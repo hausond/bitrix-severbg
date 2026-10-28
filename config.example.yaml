@@ -25,7 +25,7 @@ ipeye:
   retry_max_delay: 30s
   request_timeout: 60s
   # Псевдопользователи, которых можно менять (пароль, удаление) вне боевого режима.
-  test_logins: [test_auto_1]
+  test_logins: [test_s8_1, test_s8_2, test_s8_3]
   # Как часто проверять, создан ли псевдопользователь (и исправлены ли права).
   user_check_interval: 2m
   # Напоминание ответственному: через remind_after после дела, дальше — каждые remind_every.
@@ -107,6 +107,15 @@ service:
   # реализован: нет записи в CRM, сервис откажется стартовать).
   mode: shadow
   poll_interval: 30s
+  # Адрес общего ящика УК — отправитель писем сервиса в живом режиме (шаг 8). Определяется
+  # командой mail-sender по исходящим письмам воронки; здесь — заглушка.
+  mail_sender: uk-mailbox@example.test
+  # Имя отправителя: письмо приходит от «<имя> <mail_sender>».
+  mail_sender_name: УК Пример
+  # Ответственный за письма жильцу (id сотрудника, как в письмах сотрудников с этого ящика); 0 — по сделке.
+  mail_responsible_id: 0
+  # Домены email жильца, куда письма портала не доходят (Gmail): такую заявку сервис только передаёт сотруднику.
+  unsupported_email_domains: [gmail.com, googlemail.com]
   # Воронка «КЛЮЧИ, ВИДЕО, СПРАВКИ» и её стадии (проверено 2026-10-21).
   category_id: 5
   source_stage: C5:NEW            # «Новая оплаченная заявка» — очередь
@@ -146,6 +155,8 @@ service:
       - egrn_owners_not_found
       - egrn_address_not_found
       - egrn_address_no_flat
+      # Адрес в ЕГРН уверенно распознан, а его населённого пункта нет в справочнике домов.
+      - egrn_address_not_served
       - flat_unknown
       - house_address_unknown
       # Заявитель не среди правообладателей: только если оба ФИО распознаны уверенно и явно
@@ -153,8 +164,13 @@ service:
       - owner_mismatch
       # Нет лицевого счёта: жилец пишет его в ответ на письмо.
       - no_account
+      # Выписку не удалось прочитать: жилец присылает PDF с Госуслуг или Росреестра.
+      - egrn_not_recognized
+      # Ни один файл не открылся (Word, архив, слишком большой, повреждён): жилец присылает JPG/PNG/PDF.
+      - passport_file_unsupported
+      - egrn_file_unsupported
       # Абзацы в письме есть и для этих кодов — их можно перенести сюда из internal:
-      # passport_unsupported, egrn_unsupported, egrn_not_recognized, egrn_owner_hidden, address_mismatch.
+      # egrn_owner_hidden, address_mismatch.
     internal:
       - house_not_found
       - house_no_cameras
@@ -162,6 +178,7 @@ service:
       - house_no_ipeye_group
       - house_no_ipeye_group_id
       - house_ambiguous
+      - house_address_ambiguous
       - house_no_login_prefix
       - ipeye_group_empty
       - owner_uncertain
@@ -169,16 +186,18 @@ service:
       - owner_partial
       - egrn_owner_legal
       - egrn_owner_hidden
+      # passport_unsupported / egrn_unsupported — устаревшие коды (с шага 7.10 не ставятся),
+      # оставлены известными для старых записей.
       - passport_unsupported
       - passport_error
       - contact_no_name
       - egrn_unsupported
       - egrn_error
-      - egrn_not_recognized
       - form_address_incomplete
       - address_mismatch
       - no_contact
       - no_email
+      - email_domain_unsupported
       - check_failed
       - ambiguous_action
       - action_failed
@@ -186,7 +205,7 @@ service:
       - contact_mismatch
   # «Лицевой счет в УК» — обязателен (плата за архив начисляется в ЕПД).
   account_field: UF_CRM_DEAL_1713849448639
-  # Логин IPEYE = login_prefix дома (houses.yaml) + "_kv" + квартира («edin10_kv12»):
+  # Логин IPEYE = login_prefix дома (houses.yaml) + "_kv" + квартира («test10_kv9012»):
   # один аккаунт на квартиру. «Логин заявителя»: если заполнено — логин берётся из него
   # (сотрудник вписывает логин, если у жильца уже есть другой или нужный занят).
   login_field: UF_CRM_DEAL_1713849273576

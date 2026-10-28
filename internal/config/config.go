@@ -186,6 +186,18 @@ type Service struct {
 	// LoginField — код поля «Логин заявителя»: если заполнено, логин берётся из него
 	// (сотрудник вписывает логин, если сгенерированный был занят).
 	LoginField string `yaml:"login_field"`
+	// MailSender — адрес общего ящика УК, с которого сотрудники пишут жильцам из
+	// воронки (шаг 7.11, mail-sender); отправитель писем сервиса в живом режиме
+	// (шаг 8). Пусто — не задан.
+	MailSender string `yaml:"mail_sender"`
+	// MailSenderName — имя отправителя в письмах сервиса: «<имя> <mail_sender>».
+	MailSenderName string `yaml:"mail_sender_name"`
+	// MailResponsibleID — ответственный за письма жильцу (RESPONSIBLE_ID письма в CRM);
+	// 0 — ответственный по сделке.
+	MailResponsibleID int64 `yaml:"mail_responsible_id"`
+	// UnsupportedEmailDomains — домены email жильца, куда письма портала не доходят (шаг 8:
+	// Gmail). Заявку с таким email сервис не обрабатывает — только передаёт сотруднику.
+	UnsupportedEmailDomains []string `yaml:"unsupported_email_domains"`
 	// HousesFile — справочник домов.
 	HousesFile string `yaml:"houses_file"`
 	// TemplatesDir — каталог шаблонов писем и комментариев.
@@ -219,6 +231,19 @@ type Form struct {
 	ArchiveNotice string `yaml:"archive_notice"`
 	// RequireAccount — обязателен ли лицевой счёт; не задано — обязателен.
 	RequireAccount *bool `yaml:"require_account"`
+}
+
+// MailFrom — отправитель писем в формате «Имя <адрес>» (без имени — только адрес);
+// пусто — mail_sender не задан.
+func (s Service) MailFrom() string {
+	addr, name := strings.TrimSpace(s.MailSender), strings.TrimSpace(s.MailSenderName)
+	switch {
+	case addr == "":
+		return ""
+	case name == "":
+		return addr
+	}
+	return name + " <" + addr + ">"
 }
 
 // AccountRequired — отсутствие лицевого счёта у этой формы считается причиной.
@@ -258,7 +283,7 @@ func Default() Config {
 			RetryBaseDelay:    time.Second,
 			RetryMaxDelay:     30 * time.Second,
 			RequestTimeout:    60 * time.Second,
-			TestLogins:        []string{"test_auto_1"},
+			TestLogins:        []string{"test_s8_1", "test_s8_2", "test_s8_3"},
 			UserCheckInterval: 2 * time.Minute,
 			RemindAfter:       24 * time.Hour,
 			RemindEvery:       24 * time.Hour,
@@ -291,26 +316,27 @@ func Default() Config {
 			FlatField:           "UF_CRM_DEAL_1710859378555",
 		},
 		Service: Service{
-			Mode:                  ModeShadow,
-			PollInterval:          30 * time.Second,
-			CategoryID:            5,
-			SourceStage:           "C5:NEW",
-			Forms:                 DefaultForms(),
-			ReviewStage:           "C5:UC_10SFAP",
-			DocumentsStage:        "C5:UC_10SFAP",
-			ReasonGroups:          DefaultReasonGroups(),
-			ResidentEmailInterval: 24 * time.Hour,
-			AccountField:          "UF_CRM_DEAL_1713849448639",
-			LoginField:            "UF_CRM_DEAL_1713849273576",
-			HousesFile:            "houses.yaml",
-			TemplatesDir:          "templates",
-			DBPath:                "data/ipeye-access.db",
-			HTTPAddr:              "127.0.0.1:8085",
-			LogFile:               "logs/ipeye-access.log",
-			MaxAttempts:           8,
-			RetryBaseDelay:        time.Minute,
-			RetryMaxDelay:         30 * time.Minute,
-			ActionTimeout:         2 * time.Minute,
+			Mode:                    ModeShadow,
+			PollInterval:            30 * time.Second,
+			CategoryID:              5,
+			SourceStage:             "C5:NEW",
+			Forms:                   DefaultForms(),
+			ReviewStage:             "C5:UC_10SFAP",
+			DocumentsStage:          "C5:UC_10SFAP",
+			ReasonGroups:            DefaultReasonGroups(),
+			ResidentEmailInterval:   24 * time.Hour,
+			UnsupportedEmailDomains: []string{"gmail.com", "googlemail.com"},
+			AccountField:            "UF_CRM_DEAL_1713849448639",
+			LoginField:              "UF_CRM_DEAL_1713849273576",
+			HousesFile:              "houses.yaml",
+			TemplatesDir:            "templates",
+			DBPath:                  "data/ipeye-access.db",
+			HTTPAddr:                "127.0.0.1:8085",
+			LogFile:                 "logs/ipeye-access.log",
+			MaxAttempts:             8,
+			RetryBaseDelay:          time.Minute,
+			RetryMaxDelay:           30 * time.Minute,
+			ActionTimeout:           2 * time.Minute,
 		},
 		Log: Log{Level: "info"},
 	}
@@ -466,6 +492,15 @@ func (s Service) validate() error {
 	if err := s.ReasonGroups.validate(); err != nil {
 		return err
 	}
+	if s.MailSender != "" && (strings.Count(s.MailSender, "@") != 1 || strings.ContainsAny(s.MailSender, " 	,;<>")) {
+		return errors.New("service.mail_sender: ожидается один адрес электронной почты")
+	}
+	if strings.ContainsAny(s.MailSenderName, "<>@\"\r\n") {
+		return errors.New("service.mail_sender_name: имя без «<», «>», «@», кавычек и переводов строк")
+	}
+	if s.MailResponsibleID < 0 {
+		return errors.New("service.mail_responsible_id не может быть отрицательным")
+	}
 	if s.ResidentEmailInterval < 0 {
 		return errors.New("service.resident_email_interval не может быть отрицательным")
 	}
@@ -548,13 +583,14 @@ func DefaultReasonGroups() ReasonGroups {
 	return ReasonGroups{
 		Resident: []string{"passport_missing", "passport_not_recognized", "egrn_missing", "egrn_wrong_document",
 			"egrn_owners_not_found", "egrn_address_not_found", "egrn_address_no_flat", "flat_unknown",
-			"house_address_unknown", "owner_mismatch", "no_account"},
+			"house_address_unknown", "owner_mismatch", "no_account", "egrn_address_not_served",
+			"egrn_not_recognized", "passport_file_unsupported", "egrn_file_unsupported"},
 		Internal: []string{"house_not_found", "house_no_cameras", "house_cameras_unverified", "house_no_ipeye_group",
-			"house_no_ipeye_group_id", "house_ambiguous", "house_no_login_prefix", "ipeye_group_empty",
+			"house_no_ipeye_group_id", "house_ambiguous", "house_address_ambiguous", "house_no_login_prefix", "ipeye_group_empty",
 			"owner_uncertain", "owner_initials_only", "owner_partial", "egrn_owner_legal", "egrn_owner_hidden",
 			"passport_unsupported", "passport_error", "contact_no_name", "egrn_unsupported", "egrn_error",
-			"egrn_not_recognized", "form_address_incomplete", "address_mismatch", "no_contact",
-			"no_email", "check_failed", "ambiguous_action", "action_failed",
+			"form_address_incomplete", "address_mismatch", "no_contact",
+			"no_email", "email_domain_unsupported", "check_failed", "ambiguous_action", "action_failed",
 			// ФИО контакта ≠ паспорт — пока внутренняя (решение владельца, шаг 7.5).
 			"contact_mismatch"},
 	}

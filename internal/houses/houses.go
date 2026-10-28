@@ -45,7 +45,7 @@ type House struct {
 	// подъезда и этажа жильца (из остальных ipeye_group_ids): лишними они не считаются.
 	ManualExtra bool `yaml:"manual_extra,omitempty"`
 	// LoginPrefix — префикс логина IPEYE жильцов дома: логин = префикс + "_kv" +
-	// номер квартиры («edin10» → «edin10_kv12»). Один аккаунт на квартиру.
+	// номер квартиры («test10» → «test10_kv9012»). Один аккаунт на квартиру.
 	LoginPrefix string `yaml:"login_prefix,omitempty"`
 	// LoginPatterns — шаблоны логина жильца с {flat} (номер квартиры), если в ЛК
 	// встречается несколько форматов: существующий пользователь ищется по всем
@@ -249,6 +249,10 @@ const (
 	NotFound  Result = iota // такого дома в справочнике нет
 	Found                   // найден ровно один дом
 	Ambiguous               // подходит несколько домов
+	// CorpusUnknown — в адресе указан корпус или строение без номера («д. 1к»):
+	// в справочнике есть дома с этим номером, но какой из них — неизвестно.
+	// Ближайший дом не берётся.
+	CorpusUnknown
 )
 
 // Find ищет дом по адресу: сначала точное совпадение ключа, затем
@@ -261,6 +265,12 @@ func (d *Directory) Find(a docs.Address, maxDist int) (House, Result) {
 	// docs.CompareAddress, такое название ищется как улица.
 	if a.Street == "" && a.City != "" {
 		a.Street, a.StreetType, a.City = a.City, "", ""
+	}
+	if docs.HouseCorpusLost(a.House) {
+		if d.sameBaseHouse(a, maxDist) {
+			return House{}, CorpusUnknown
+		}
+		return House{}, NotFound
 	}
 	key := docs.HouseKey(a)
 	// Наборы — индексы домов: несколько синонимов одного дома — не неоднозначность.
@@ -285,6 +295,38 @@ func (d *Directory) Find(a docs.Address, maxDist int) (House, Result) {
 		return House{}, Ambiguous
 	}
 	return House{}, NotFound
+}
+
+// sameBaseHouse — в справочнике есть дом на той же улице (в том же городе, если он
+// указан) с тем же номером без учёта корпуса: «1», «1/1», «1/2» для адреса «1к».
+func (d *Directory) sameBaseHouse(a docs.Address, maxDist int) bool {
+	base := docs.HouseBase(a.House)
+	for _, ha := range d.addrs {
+		ref := ha.addr
+		if ref.House == "" || docs.HouseBase(ref.House) != base {
+			continue
+		}
+		probe := a
+		probe.House = ref.House // номер дома уже сверен: SameHouse сравнит улицу и город
+		if docs.SameHouse(probe, ref, maxDist) {
+			return true
+		}
+	}
+	return false
+}
+
+// ServesCity — населённый пункт входит в справочник: есть дом (или синоним) с
+// таким городом. Города, не указанного в адресе дома, в справочнике нет.
+func (d *Directory) ServesCity(city string, maxDist int) bool {
+	if d == nil || strings.TrimSpace(city) == "" {
+		return false
+	}
+	for _, ha := range d.addrs {
+		if ha.addr.City != "" && docs.SameCity(city, ha.addr.City, maxDist) {
+			return true
+		}
+	}
+	return false
 }
 
 // ByID ищет дом по id.

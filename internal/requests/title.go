@@ -1,6 +1,7 @@
 package requests
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -34,6 +35,14 @@ func NormalizeTitle(s string) string {
 	return b.String()
 }
 
+// testTagRe — метка тестовой сделки в конце названия («… [ТЕСТ ipeye-access]»).
+// Она не часть названия формы: в ней бывают слова, по которым распознаются формы
+// («ipeye»), поэтому перед сравнением метка отбрасывается.
+var testTagRe = regexp.MustCompile(`\s*\[тест[^\]]*\]\s*$`)
+
+// HasTestTag сообщает, что название оканчивается меткой тестовой сделки.
+func HasTestTag(title string) bool { return testTagRe.MatchString(NormalizeTitle(title)) }
+
 // TitleMatcher проверяет, что название содержит ВСЕ заданные подстроки
 // без учёта регистра и вида кавычек.
 type TitleMatcher struct {
@@ -54,7 +63,7 @@ func NewTitleMatcher(substrings []string) TitleMatcher {
 
 // Match сообщает, подходит ли название.
 func (m TitleMatcher) Match(title string) bool {
-	t := NormalizeTitle(title)
+	t := testTagRe.ReplaceAllString(NormalizeTitle(title), "")
 	for _, n := range m.needles {
 		if !strings.Contains(t, n) {
 			return false

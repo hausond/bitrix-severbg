@@ -40,3 +40,19 @@ func TestNormalizeTitle(t *testing.T) {
 		t.Fatalf("NormalizeTitle = %q, ожидалось %q", got, want)
 	}
 }
+
+func TestTitleMatcher_TestTag(t *testing.T) {
+	const frag = `Заполнение CRM-формы "Заявка на фрагмента видеозаписи" [ТЕСТ ipeye-access]`
+	const epd = `Заполнение CRM-формы "Заявка ... через приложение IPEYE" [ТЕСТ ipeye-access]`
+	ipeye := NewTitleMatcher([]string{"Заполнение CRM-формы", "IPEYE"})
+	fragment := NewTitleMatcher([]string{"Заполнение CRM-формы", "фрагмента видеозаписи"})
+	if ipeye.Match(frag) {
+		t.Error("метка теста не должна превращать форму фрагмента в IPEYE-форму")
+	}
+	if !fragment.Match(frag) || !ipeye.Match(epd) {
+		t.Error("формы с меткой теста должны распознаваться по названию формы")
+	}
+	if !HasTestTag(frag) || HasTestTag(`Заполнение CRM-формы "IPEYE"`) {
+		t.Error("HasTestTag")
+	}
+}

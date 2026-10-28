@@ -70,7 +70,7 @@ func TestIPEYECredentialsAndDefaults(t *testing.T) {
 		t.Fatal("без учётных данных IPEYE — ошибка")
 	}
 	if cfg.IPEYE.UserCheckInterval != 2*time.Minute || cfg.IPEYE.RemindAfter != 24*time.Hour ||
-		len(cfg.IPEYE.TestLogins) != 1 || cfg.IPEYE.TestLogins[0] != "test_auto_1" ||
+		len(cfg.IPEYE.TestLogins) != 3 || cfg.IPEYE.TestLogins[0] != "test_s8_1" ||
 		cfg.Service.LoginField != "UF_CRM_DEAL_1713849273576" {
 		t.Fatalf("значения по умолчанию: %+v %+v", cfg.IPEYE, cfg.Service)
 	}
@@ -204,5 +204,35 @@ func TestFormAccountRequired(t *testing.T) {
 	}
 	if f := DefaultForms()[1]; f.ArchiveNotice == "" || DefaultForms()[0].ArchiveNotice != "" {
 		t.Fatalf("archive_notice по умолчанию: %q", f.ArchiveNotice)
+	}
+}
+
+func TestMailSenderValidation(t *testing.T) {
+	cfg := Default()
+	cfg.WebhookURL = "https://x.test/webhook"
+	for _, ok := range []string{"", "box@example.test"} {
+		cfg.Service.MailSender = ok
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("mail_sender %q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"no-at", "a@b@c", "Имя <a@b.test>", "a@b.test, c@d.test"} {
+		cfg.Service.MailSender = bad
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("mail_sender %q должен быть отклонён", bad)
+		}
+	}
+}
+
+func TestServiceMailFrom(t *testing.T) {
+	s := Service{MailSender: "box@example.test", MailSenderName: "УК Пример"}
+	if got := s.MailFrom(); got != "УК Пример <box@example.test>" {
+		t.Errorf("MailFrom = %q", got)
+	}
+	if got := (Service{MailSender: "box@example.test"}).MailFrom(); got != "box@example.test" {
+		t.Errorf("без имени: %q", got)
+	}
+	if got := (Service{MailSenderName: "УК"}).MailFrom(); got != "" {
+		t.Errorf("без адреса: %q", got)
 	}
 }

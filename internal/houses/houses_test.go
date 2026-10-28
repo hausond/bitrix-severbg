@@ -256,3 +256,61 @@ func TestFindSettlementVariants(t *testing.T) {
 		}
 	}
 }
+
+func TestServesCity(t *testing.T) {
+	d := testDir()
+	for city, want := range map[string]bool{
+		"Тестоград":                true,
+		"тестоград":                true,
+		"Тестовый район Тестоград": true, // к городу прилипли слова соседних элементов
+		"Примерск":                 true,
+		"Дальний":                  false,
+		"":                         false,
+	} {
+		if got := d.ServesCity(docs.AddressFromParts(city, "", "", "").City, 2); got != want {
+			t.Errorf("ServesCity(%q) = %v, нужно %v", city, got, want)
+		}
+	}
+	if (*Directory)(nil).ServesCity("Тестоград", 2) {
+		t.Error("пустой справочник не обслуживает города")
+	}
+}
+
+// Корпус указан, а его номер потерян: ближайший дом не берётся.
+func TestFindCorpusUnknown(t *testing.T) {
+	d := New([]House{
+		{ID: "h1", City: "Тестоград", Street: "мкр 17", House: "1"},
+		{ID: "h2", City: "Тестоград", Street: "мкр 17", House: "1/1"},
+		{ID: "h3", City: "Тестоград", Street: "мкр 17", House: "1/2"},
+		{ID: "h4", City: "Тестоград", Street: "мкр 5", House: "9"},
+	})
+	for _, s := range []string{
+		"г. Тестоград, мкр 17, д. 1к, кв. 5",
+		"г. Тестоград, мкр 17, д. 1 корп., кв. 5",
+		"г. Тестоград, мкр 17, д. 1, корп.",
+	} {
+		if _, res := d.Find(docs.ParseAddress(s), 2); res != CorpusUnknown {
+			t.Errorf("%q: %v, ждали CorpusUnknown", s, res)
+		}
+	}
+	// Все записи корпуса находят свой дом.
+	for _, s := range []string{
+		"г. Тестоград, мкр 17, д. 1 корп. 2", "г. Тестоград, мкр 17, д. 1 к. 2", "г. Тестоград, мкр 17, д. 1к2",
+		"г. Тестоград, мкр 17, д. 1, корпус 2", "г. Тестоград, мкр 17, д. 1/2",
+	} {
+		if h, res := d.Find(docs.ParseAddress(s), 2); res != Found || h.ID != "h3" {
+			t.Errorf("%q: %v %s, ждали h3", s, res, h.ID)
+		}
+	}
+	// Без номера корпуса, но дом без корпуса есть.
+	if h, res := d.Find(docs.ParseAddress("г. Тестоград, мкр 17, д. 1, кв. 5"), 2); res != Found || h.ID != "h1" {
+		t.Errorf("дом без корпуса: %v %s", res, h.ID)
+	}
+	// Потерянный корпус у дома, которого нет на улице, — просто не найден.
+	if _, res := d.Find(docs.ParseAddress("г. Тестоград, мкр 5, д. 3к"), 2); res != NotFound {
+		t.Errorf("нет такого дома: %v", res)
+	}
+	if _, res := d.Find(docs.ParseAddress("г. Тестоград, мкр 5, д. 9к"), 2); res != CorpusUnknown {
+		t.Errorf("дом есть без корпуса: %v", res)
+	}
+}

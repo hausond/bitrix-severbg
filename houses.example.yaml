@@ -23,15 +23,15 @@ houses:
     deals: 37
   - id: h0002
     city: Тестоград
-    street: мкр 17                   # дом, адресуемый микрорайоном
+    street: мкр 99                   # дом, адресуемый микрорайоном
     house: 1/2
     cameras: true
     cameras_verified: true
     ipeye_group: ""                  # пусто — заявки уходят сотруднику (house_no_ipeye_group)
-    login_prefix: MKR17-1_2
+    login_prefix: MKR99-1_2
     # Несколько форматов логина в ЛК: существующий пользователь ищется по всем шаблонам
     # (без учёта регистра), новый создаётся по первому; {flat} — номер квартиры.
-    login_patterns: ['MKR17-1_2_kv{flat}', 'mkr17-1_2-{flat}kv']
+    login_patterns: ['MKR99-1_2_kv{flat}', 'mkr99-1_2-{flat}kv']
     deals: 12
   - id: h0004
     city: Тестоград
