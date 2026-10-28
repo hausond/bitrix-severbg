@@ -1,0 +1,1352 @@
+openapi: 3.1.0
+info:
+  title: UK Severnii Bereg - Parking & One Dashboard API
+  description: >
+    Официальная спецификация REST API для сервиса парковок и единой панели управления (One Dashboard).
+    Реализует версионирование /api/v1/..., формат ошибок RFC 9457 Problem Details,
+    поддержку трассировки запросов X-Request-ID и ролевой доступ (RBAC).
+  version: 1.0.0
+  contact:
+    name: УК «Северный Берег» (IT Automation)
+
+servers:
+  - url: /api/v1
+    description: Основной префикс версионированного API v1
+  - url: /
+    description: Корневой путь (включая legacy-эндпоинты /api/*)
+
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: Сессионная аутентификация и управление правами доступа (RBAC)
+  - name: System
+    description: Liveness/Readiness пробы, сбор метрик Prometheus и сквозной аудит
+  - name: Parking Cameras
+    description: Мониторинг сетевой доступности и чтение списков номеров камер Redline
+  - name: Parking Whitelist
+    description: Ручное управление шлагбаумом и добавление/удаление номеров в камеры
+  - name: Parking Sync
+    description: Управление движком автодобавления номеров из воронки 1 CRM Битрикс24
+  - name: Parking Backups
+    description: Резервное копирование номеров, восстановление и генерация CSV-шаблонов
+  - name: Video
+    description: Интеграция с сервисом видеонаблюдения IPEYE (воронка 5)
+  - name: Intercom
+    description: Мониторинг вызывных панелей Beward и автосбор журналов доступа
+
+paths:
+  # ---------------------------------------------------------------------------
+  # СЛУЖЕБНЫЕ ЭНДПОИНТЫ (Liveness, Readiness, Metrics, Contract)
+  # ---------------------------------------------------------------------------
+  /healthz:
+    get:
+      tags: [System]
+      summary: Liveness-проба процесса
+      description: Легковесная проверка живости процесса HTTP-сервера. Не требует авторизации.
+      security: []
+      responses:
+        '200':
+          description: Процесс активен и отвечает на запросы
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /readyz:
+    get:
+      tags: [System]
+      summary: Readiness-проба готовности сервиса
+      description: >
+        Комплексная проверка готовности к обработке трафика:
+        доступность SQLite-хранилища, статус пула сессий камер и фонового монитора.
+      security: []
+      responses:
+        '200':
+          description: Сервис полностью готов к работе
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyStatus'
+        '503':
+          description: База данных или критические службы недоступны
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  /metrics:
+    get:
+      tags: [System]
+      summary: Метрики в формате Prometheus
+      description: Текстовые метрики для системы мониторинга (Prometheus / Grafana).
+      security: []
+      responses:
+        '200':
+          description: Метрики сервиса в формате OpenMetrics/Prometheus 0.0.4
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: |
+                  # HELP parking_cameras_total Total number of registered cameras
+                  # TYPE parking_cameras_total gauge
+                  parking_cameras_total 3
+                  # HELP parking_plates_total Total count of known plates in database
+                  # TYPE parking_plates_total gauge
+                  parking_plates_total 128
+                  # HELP parking_autosync_running Status of autosync engine
+                  # TYPE parking_autosync_running gauge
+                  parking_autosync_running 0
+
+  /openapi.yaml:
+    get:
+      tags: [System]
+      summary: Спецификация OpenAPI 3.1
+      description: Отдает текущий файл контракта в формате YAML.
+      security: []
+      responses:
+        '200':
+          description: OpenAPI спецификация
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /system/status:
+    get:
+      tags: [System]
+      summary: Сводное состояние подсистем УК (One Dashboard)
+      description: Мониторинг доступности сервисов парковок (:8080), видеонаблюдения (:8082), OCR (:8011) и CRM.
+      responses:
+        '200':
+          description: Статус системных служб
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  services:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          example: "Парковки"
+                        port:
+                          type: integer
+                          example: 8080
+                        status:
+                          type: string
+                          example: "online"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /system/audit:
+    get:
+      tags: [System]
+      summary: Журнал аудита действий пользователей (Audit Trail)
+      description: Доступен только роли admin. Возвращает историю операций с фиксацией IP, роли и request_id.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 300
+      responses:
+        '200':
+          description: Список записей журнала аудита
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # АУТЕНТИФИКАЦИЯ И СЕССИИ (RBAC)
+  # ---------------------------------------------------------------------------
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Авторизация пользователя в веб-панели
+      description: Проверяет логин и пароль (PBKDF2). Устанавливает HttpOnly session_id cookie на 8 часов.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Успешный вход в систему
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: "session_id=abcdef0123456789; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800"
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Неверный логин или пароль
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Завершение сеанса пользователя
+      description: Инвалидирует текущую сессию в базе данных SQLite и очищает cookie.
+      responses:
+        '200':
+          description: Сессия успешно уничтожена
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: "session_id=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Проверка статуса текущей аутентификации
+      description: Возвращает данные текущего пользователя, его роль и оставшееся время жизни сессии.
+      security: []
+      responses:
+        '200':
+          description: Данные сессии пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSession'
+
+  # ---------------------------------------------------------------------------
+  # ПАРКОВКИ: КАМЕРЫ И МОНИТОРИНГ
+  # ---------------------------------------------------------------------------
+  /parking/status:
+    get:
+      tags: [Parking Cameras]
+      summary: Состояние ANPR-камер Redline
+      description: Возвращает карточки всех зарегистрированных камер, статус TCP/HTTP пинга и количество номеров.
+      responses:
+        '200':
+          description: Список камер с телеметрией
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CameraStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/cameras/check:
+    post:
+      tags: [Parking Cameras]
+      summary: Принудительный опрос доступности камер
+      description: Немедленный сетевой опрос всех камер (без ожидания фонового интервала).
+      responses:
+        '200':
+          description: Результат проверки
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checked:
+                    type: integer
+                    example: 3
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/plates:
+    get:
+      tags: [Parking Cameras]
+      summary: Получение кэшированного списка госномеров камеры
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Идентификатор камеры (например, 24.18)
+          schema:
+            type: string
+            example: "24.18"
+      responses:
+        '200':
+          description: Список номеров
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ts:
+                    type: integer
+                    example: 1729987200
+                  plates:
+                    type: array
+                    items:
+                      type: string
+                      example: "A000AA00"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/details:
+    get:
+      tags: [Parking Cameras]
+      summary: Полные реквизиты номеров с камеры (ФИО, телефон, машино-место)
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "24.18"
+      responses:
+        '200':
+          description: Детализированный реестр номеров
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ts:
+                    type: integer
+                  details:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PlateDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/cameras/load-details:
+    post:
+      tags: [Parking Cameras]
+      summary: Запуск фоновой выгрузки детальной информации с камеры
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "24.18"
+      responses:
+        '200':
+          description: Выгрузка инициирована
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: "выгрузка запущена в фоне"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ---------------------------------------------------------------------------
+  # ПАРКОВКИ: УПРАВЛЕНИЕ И БЕЛЫЕ СПИСКИ
+  # ---------------------------------------------------------------------------
+  /parking/manual-open:
+    post:
+      tags: [Parking Whitelist]
+      summary: Ручное открытие шлагбаума оператором
+      description: Открывает шлагбаум через API камеры с обязательной записью в журнал аудита.
+      parameters:
+        - name: cam_id
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "24.18"
+        - name: reason
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "Проезд спецтехники"
+      responses:
+        '200':
+          description: Команда на открытие передана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualOpenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/plates/manual:
+    post:
+      tags: [Parking Whitelist]
+      summary: Ручное добавление, изменение или удаление номера
+      description: Требует права роли admin. Применяет операцию к камере Redline и сохраняет аудит.
+      parameters:
+        - name: cam
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "24.18"
+        - name: op
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [add, remove, change]
+            example: "add"
+        - name: plate
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "A000AA00"
+        - name: new_plate
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "B000OP77"
+        - name: owner
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "Иванов Иван"
+        - name: phone
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "+79991234567"
+        - name: place
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "ММ-142"
+      responses:
+        '200':
+          description: Номер успешно обработан на камере
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualPlateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # ПАРКОВКИ: АВТОДОБАВЛЕНИЕ И СДЕЛКИ БИТРИКС24
+  # ---------------------------------------------------------------------------
+  /parking/deals:
+    get:
+      tags: [Parking Sync]
+      summary: Список сделок CRM из воронки 1 (Паркинг)
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "C1:NEW"
+      responses:
+        '200':
+          description: Список сделок
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    deal_id:
+                      type: integer
+                      example: 8671
+                    stage:
+                      type: string
+                      example: "C1:NEW"
+                    plates:
+                      type: array
+                      items:
+                        type: string
+                      example: ["A000AA00"]
+                    camera_id:
+                      type: string
+                      example: "24.18"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/requests:
+    get:
+      tags: [Parking Sync]
+      summary: Журнал обработанных заявок воркера
+      description: История вычисленных дельт add/remove/change по сделкам.
+      responses:
+        '200':
+          description: Список обработанных заявок
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/autosync:
+    get:
+      tags: [Parking Sync]
+      summary: Текущее состояние воркера синхронизации
+      responses:
+        '200':
+          description: Статус воркера
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutosyncState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Parking Sync]
+      summary: Управление воркером синхронизации (start, stop, dry-run)
+      description: Требует права роли admin. Позволяет включить/выключить боевой режим записи.
+      parameters:
+        - name: action
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [start, stop, once, set]
+        - name: dry_run
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["0", "1"]
+        - name: interval
+          in: query
+          required: false
+          schema:
+            type: integer
+            example: 60
+      responses:
+        '200':
+          description: Результат применения команды
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutosyncActionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/sync/trigger:
+    post:
+      tags: [Parking Sync]
+      summary: Однократный принудительный опрос воронки Битрикс24
+      description: Требует роль admin. Выполняет один такт синхронизации сделок с камерами.
+      responses:
+        '200':
+          description: Синхронизация завершена
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/emergency/stop:
+    post:
+      tags: [Parking Sync]
+      summary: Аварийная остановка синхронизации
+      description: Немедленно прерывает цикл автодобавления и переводит воркер в режим dry_run=1.
+      responses:
+        '200':
+          description: Аварийная остановка зафиксирована
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  stopped:
+                    type: boolean
+                    example: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # ПАРКОВКИ: РЕЗЕРВНОЕ КОПИРОВАНИЕ
+  # ---------------------------------------------------------------------------
+  /parking/backups:
+    get:
+      tags: [Parking Backups]
+      summary: Список файлов резервных копий
+      responses:
+        '200':
+          description: Реестр дампов баз номеров
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BackupItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /parking/backup/trigger:
+    post:
+      tags: [Parking Backups]
+      summary: Немедленный бэкап всех камер
+      description: Требует роль admin. Снимает полный список номеров с камер и сохраняет JSON + SHA256.
+      responses:
+        '200':
+          description: Бэкап создан
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  file:
+                    type: string
+                    example: "parking-backup-20261027-100000.json"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/backup/set:
+    post:
+      tags: [Parking Backups]
+      summary: Настройка планировщика автобэкапа
+      description: Требует роль admin. Задает время ночного бэкапа (HH:MM), глубину хранения и папку.
+      parameters:
+        - name: enabled
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["0", "1"]
+        - name: time
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "03:00"
+        - name: keep
+          in: query
+          required: false
+          schema:
+            type: integer
+            example: 30
+      responses:
+        '200':
+          description: Настройки сохранены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/backup/restore:
+    post:
+      tags: [Parking Backups]
+      summary: Восстановление номеров на камеру из бэкапа
+      description: Требует роль admin. Добавляет недостающие номера из дампа.
+      parameters:
+        - name: file
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "parking-backup-20261027-100000.json"
+        - name: camera
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "24.18"
+        - name: dry_run
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["0", "1"]
+            default: "1"
+      responses:
+        '200':
+          description: Результат восстановления
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupRestoreResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/backup-download:
+    get:
+      tags: [Parking Backups]
+      summary: Скачивание JSON-файла бэкапа
+      description: Требует роль admin.
+      parameters:
+        - name: file
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Файл дампа номеров
+          content:
+            application/json:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/backup-imports:
+    get:
+      tags: [Parking Backups]
+      summary: Список сформированных CSV-файлов для прямого импорта в камеры
+      description: Доступен администратору.
+      responses:
+        '200':
+          description: Список CSV-файлов
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dir:
+                    type: string
+                    example: "/import-for-camera"
+                  files:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/import-download:
+    get:
+      tags: [Parking Backups]
+      summary: Скачивание CSV-файла для камеры (UTF-8 с BOM)
+      description: Доступен роли admin.
+      parameters:
+        - name: file
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: CSV-файл для импорта в веб-интерфейс камеры Redline
+          content:
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # СМЕЖНЫЕ СИСТЕМЫ: ВИДЕОНАБЛЮДЕНИЕ И ДОМОФОНИЯ
+  # ---------------------------------------------------------------------------
+  /video/status:
+    get:
+      tags: [Video]
+      summary: Состояние сервиса видеонаблюдения (video-access)
+      description: Телеметрия связки с сервисом видеонаблюдения IPEYE и OCR.
+      responses:
+        '200':
+          description: Статус видеосервиса
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /video/deals:
+    get:
+      tags: [Video]
+      summary: Список заявок на видеонаблюдение (воронка 5)
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 200
+        - name: verdict
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [PASS, REVIEW, FAIL]
+      responses:
+        '200':
+          description: Список сделок на видеонаблюдение
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /video/sync/trigger:
+    post:
+      tags: [Video]
+      summary: Запуск цикла синхронизации видеонаблюдения
+      responses:
+        '200':
+          description: Команда передана сервису video-access
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /intercom/devices:
+    get:
+      tags: [Intercom]
+      summary: Реестр вызывных панелей Beward
+      responses:
+        '200':
+          description: Список панелей домофонии
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IntercomDevice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /intercom/logs-collect:
+    post:
+      tags: [Intercom]
+      summary: Принудительный сбор TXT-логов со всех вызывных панелей
+      description: Требует роль admin.
+      responses:
+        '200':
+          description: Результат автосбора логов
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  files:
+                    type: integer
+                    example: 12
+                  dir:
+                    type: string
+                    example: "/intercom-logs"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  headers:
+    X-Request-ID:
+      description: Сквозной идентификатор запроса (UUIDv4/UUIDv7)
+      schema:
+        type: string
+        example: "0192c3a4-7b12-789a-bcde-0123456789ab"
+
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session_id
+      description: Сессионная авторизация через HttpOnly cookie session_id
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Token
+      description: Межсервисная авторизация по статическому Bearer-токену (PANEL_BEARER_TOKEN)
+
+  responses:
+    Unauthorized:
+      description: Сессия отсутствует или недействительна (HTTP 401)
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: "about:blank"
+            title: "Требуется авторизация"
+            status: 401
+            code: "unauthorized"
+            detail: "Сессия отсутствует или истекла. Войдите в систему."
+            request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
+
+    Forbidden:
+      description: Недостаточно прав для выполнения действия (HTTP 403)
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: "about:blank"
+            title: "Доступ запрещен"
+            status: 403
+            code: "forbidden_by_guard"
+            detail: "Операция требует роли admin. Ваша роль: operator"
+            request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
+
+  schemas:
+    ProblemDetails:
+      type: object
+      description: Ошибка по стандарту RFC 9457 Problem Details
+      required: [type, title, status, code, detail, request_id]
+      properties:
+        type:
+          type: string
+          default: "about:blank"
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          description: Машиночитаемый код ошибки в snake_case (../docs/engineering-standards.md §6.4)
+          enum:
+            - validation_failed
+            - unauthorized
+            - forbidden_by_guard
+            - not_found
+            - deal_not_found
+            - camera_not_found
+            - conflict
+            - upstream_rate_limited
+            - upstream_unavailable
+            - database_unavailable
+            - outcome_unknown
+            - internal_error
+        detail:
+          type: string
+        request_id:
+          type: string
+
+    HealthStatus:
+      type: object
+      required: [status, service, version, time]
+      properties:
+        status:
+          type: string
+          example: "ok"
+        service:
+          type: string
+          example: "parking-access"
+        version:
+          type: string
+          example: "1.0.0"
+        time:
+          type: string
+          format: date-time
+
+    ReadyStatus:
+      type: object
+      required: [status, service, database, autosync_running, services, camera_sessions, time]
+      properties:
+        status:
+          type: string
+          example: "ready"
+        service:
+          type: string
+          example: "parking-access"
+        database:
+          type: string
+          example: "ok"
+        autosync_running:
+          type: boolean
+          example: false
+        services:
+          type: object
+          properties:
+            monitor_alive:
+              type: boolean
+              example: true
+            scheduler_alive:
+              type: boolean
+              example: true
+        camera_sessions:
+          type: object
+          properties:
+            active_sessions:
+              type: integer
+              example: 3
+            locked_cameras:
+              type: array
+              items:
+                type: string
+              example: []
+            banned_cooldowns:
+              type: object
+              example: {}
+        time:
+          type: string
+          format: date-time
+
+    LoginRequest:
+      type: object
+      required: [login, password]
+      properties:
+        login:
+          type: string
+          example: "admin"
+        password:
+          type: string
+          example: "change_me"
+
+    LoginResponse:
+      type: object
+      required: [ok, user, role, expires_at]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        user:
+          type: string
+          example: "admin"
+        role:
+          type: string
+          enum: [admin, operator]
+          example: "admin"
+        expires_at:
+          type: integer
+          example: 1730016000
+
+    UserSession:
+      type: object
+      required: [authenticated, user, role]
+      properties:
+        authenticated:
+          type: boolean
+          example: true
+        user:
+          type: string
+          nullable: true
+          example: "admin"
+        role:
+          type: string
+          nullable: true
+          enum: [admin, operator]
+          example: "admin"
+        expires_at:
+          type: integer
+          nullable: true
+          example: 1730016000
+
+    CameraStatus:
+      type: object
+      required: [camera_id, name, host, port, tcp_ok, http_ok, plates_count]
+      properties:
+        camera_id:
+          type: string
+          example: "24.18"
+        name:
+          type: string
+          example: "Въезд Паркинг (Север)"
+        host:
+          type: string
+          example: "11.100.24.18"
+        port:
+          type: integer
+          example: 80
+        tcp_ok:
+          type: boolean
+          example: true
+        tcp_ms:
+          type: number
+          nullable: true
+          example: 2.4
+        http_ok:
+          type: boolean
+          example: true
+        site_version:
+          type: string
+          example: "V21.45.8.2.3.4"
+        plates_count:
+          type: integer
+          example: 412
+        error:
+          type: string
+          nullable: true
+          example: null
+
+    PlateDetails:
+      type: object
+      properties:
+        Plate:
+          type: string
+          example: "A000AA00"
+        Owner:
+          type: string
+          example: "Иванов И.И."
+        Phone:
+          type: string
+          example: "+79991234567"
+        Domicile:
+          type: string
+          example: "ММ-142"
+        Remark:
+          type: string
+          example: "deal_8671"
+
+    ManualOpenResponse:
+      type: object
+      required: [ok, cam_id, operator]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        cam_id:
+          type: string
+          example: "24.18"
+        operator:
+          type: string
+          example: "operator"
+
+    ManualPlateResponse:
+      type: object
+      required: [ok, op, plate]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        op:
+          type: string
+          example: "add"
+        plate:
+          type: string
+          example: "A000AA00"
+        error:
+          type: string
+          nullable: true
+          example: null
+
+    AutosyncState:
+      type: object
+      properties:
+        running:
+          type: boolean
+          example: false
+        dry_run:
+          type: boolean
+          example: true
+        interval:
+          type: integer
+          example: 60
+        last_run:
+          type: string
+          nullable: true
+          example: "2026-10-27T10:00:00Z"
+        halted:
+          type: boolean
+          example: false
+        halt_reason:
+          type: string
+          nullable: true
+
+    AutosyncActionResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          example: true
+        action:
+          type: string
+          example: "start"
+        state:
+          $ref: '#/components/schemas/AutosyncState'
+
+    BackupState:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          example: true
+        time:
+          type: string
+          example: "03:00"
+        keep:
+          type: integer
+          example: 30
+        dir:
+          type: string
+          example: "/backups"
+
+    BackupItem:
+      type: object
+      properties:
+        file:
+          type: string
+          example: "parking-backup-20261027-100000.json"
+        size:
+          type: integer
+          example: 45120
+        mtime:
+          type: integer
+          example: 1729987200
+        cameras:
+          type: array
+          items:
+            type: string
+
+    BackupRestoreResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          example: true
+        file:
+          type: string
+          example: "parking-backup-20261027-100000.json"
+        added:
+          type: integer
+          example: 5
+        skipped:
+          type: integer
+          example: 140
+
+    AuditEntry:
+      type: object
+      required: [id, ts, user_login, role, client_ip, action_type]
+      properties:
+        id:
+          type: integer
+          example: 14
+        ts:
+          type: integer
+          example: 1729987200
+        user_login:
+          type: string
+          example: "admin"
+        role:
+          type: string
+          example: "admin"
+        client_ip:
+          type: string
+          example: "127.0.0.1"
+        action_type:
+          type: string
+          example: "login_success"
+        resource_id:
+          type: string
+          nullable: true
+          example: "24.18"
+        details:
+          type: string
+          nullable: true
+          example: "Вход в систему с ролью admin"
+        request_id:
+          type: string
+          example: "0192c3a4-7b12-789a-bcde-0123456789ab"
+
+    VideoStatus:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          example: true
+        service_url:
+          type: string
+          example: "http://127.0.0.1:8082"
+        ipeye_cloud:
+          type: string
+          example: "online"
+        ocr_engine:
+          type: string
+          example: "online"
+
+    IntercomDevice:
+      type: object
+      properties:
+        id:
+          type: string
+          example: "beward-gate-1"
+        name:
+          type: string
+          example: "Калитка 1 (Север)"
+        ip:
+          type: string
+          example: "11.100.18.247"
+        model:
+          type: string
+          example: "DKS20211"
