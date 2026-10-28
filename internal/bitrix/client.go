@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	b24 "github.com/bitrix24/b24gosdk"
@@ -42,6 +43,8 @@ var allowedMethods = map[string]struct{}{
 	"user.get":              {},
 	"crm.stagehistory.list": {},
 	"crm.activity.list":     {},
+	"user.current":          {}, // владелец вебхука — ответственный тестовых сделок (шаг 7.11)
+	"crm.activity.get":      {}, // одно дело целиком — диагностика писем (шаг 8.1)
 }
 
 // downloadMethods — методы скачивания файлов. Разрешены только для запросов,
@@ -126,6 +129,7 @@ type Client struct {
 	log     *slog.Logger
 	secrets []string // подстроки, которые нельзя выводить (URL вебхука, токен)
 	webhook *url.URL // секрет: только для сборки ссылок скачивания, не выводить
+	guard   *guardTransport
 }
 
 // New создаёт клиента по URL входящего вебхука вида
@@ -138,9 +142,10 @@ func New(webhookURL string, opts Options) (*Client, error) {
 	}
 	webhook, _ := url.Parse(strings.TrimSpace(webhookURL)) // формат уже проверен
 
+	guard := &guardTransport{next: opts.Transport}
 	httpClient := &http.Client{
 		Timeout:   opts.RequestTimeout,
-		Transport: &guardTransport{next: opts.Transport},
+		Transport: guard,
 	}
 	sdk := b24.NewClient(webhookURL,
 		b24.WithHTTPClient(httpClient),
@@ -156,6 +161,7 @@ func New(webhookURL string, opts Options) (*Client, error) {
 		log:     opts.Logger,
 		secrets: secrets,
 		webhook: webhook,
+		guard:   guard,
 	}, nil
 }
 
@@ -344,6 +350,8 @@ func sleep(ctx context.Context, d time.Duration) error {
 // хранилище файлов. Переадресация на REST-путь не пропускается.
 type guardTransport struct {
 	next http.RoundTripper
+	// registry — тестовые объекты, которые разрешено менять (см. testwrite.go).
+	registry atomic.Pointer[TestRegistry]
 }
 
 // downloadKey помечает контекст запросов Client.DownloadFile.
@@ -362,6 +370,9 @@ func (t *guardTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return t.next.RoundTrip(req)
 		}
 		return nil, fmt.Errorf("%w: %s", ErrMethodNotAllowed, method)
+	}
+	if g, ok := req.Context().Value(writeKey{}).(writeGrant); ok {
+		return t.roundTripWrite(req, g)
 	}
 	if !IsMethodAllowed(method) {
 		return nil, fmt.Errorf("%w: %s", ErrMethodNotAllowed, method)

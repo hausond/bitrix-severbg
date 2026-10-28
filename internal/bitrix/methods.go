@@ -381,6 +381,7 @@ type Contact struct {
 
 // Multifield — значение множественного поля (телефон, email).
 type Multifield struct {
+	ID        int64 // id значения (для замены в crm.contact.update)
 	Value     string
 	ValueType string // WORK, HOME, MOBILE, …
 }
@@ -430,7 +431,7 @@ func parseMultifield(raw json.RawMessage) []Multifield {
 		if v == "" {
 			continue
 		}
-		out = append(out, Multifield{Value: v, ValueType: rawString(row["VALUE_TYPE"])})
+		out = append(out, Multifield{ID: rawInt(row["ID"]), Value: v, ValueType: rawString(row["VALUE_TYPE"])})
 	}
 	return out
 }

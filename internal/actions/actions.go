@@ -172,11 +172,12 @@ func (u ShadowUsers) DeletePseudoUser(_ context.Context, login string) error {
 
 // Email — письмо жильцу через CRM (crm.activity.add, тип «письмо»).
 type Email struct {
-	DealID    int64
-	ContactID int64
-	To        string // ПДн — не логировать
-	Subject   string
-	Body      string // содержит пароль — не логировать
+	DealID        int64
+	ContactID     int64
+	ResponsibleID int64  // ответственный по сделке — ответственный за письмо
+	To            string // ПДн — не логировать
+	Subject       string
+	Body          string // содержит пароль — не логировать
 }
 
 // Todo — дело (универсальная активность) в сделке: crm.activity.todo.add.
