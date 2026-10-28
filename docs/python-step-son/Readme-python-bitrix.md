@@ -110,7 +110,7 @@
 Управление номерами вынесено в отдельный AI-транспорт:
 - `AddedPlates/GetId` — **полная выгрузка всех номеров группы за 1 запрос:**
   Запрос: `{"version":"0.8.0","data":{"MsgId":"","PlateInfo":[],"GrpId":[1]},"msgType":"AddedPlates/GetId"}`
-  Ответ: `{"data":{"Result":0,"Count":787,"PlatesId":["Y952XX86", "A123BC77", ...]}}`
+  Ответ: `{"data":{"Result":0,"Count":787,"PlatesId":["A000AA00", "A000AA01", ...]}}`
 - `AddedPlates/GetById` — пакетное чтение детальной информации по списку номеров (до 100 номеров за пачку): ФИО, телефон, машино-место, цвет.
 - `Plates/Add` — добавление одного или нескольких номеров в группу.
 - `Plates/Remove` — удаление номеров.
@@ -123,7 +123,7 @@
 
 ```json
 {
-  "Id": "A123BC77",
+  "Id": "A000AA00",
   "GrpId": 1,
   "PlateColor": 5,
   "Sex": 0,
@@ -189,7 +189,7 @@ flowchart TD
     CheckFields -->|Оба поля заполнены| OpChange["Операция CHANGE\n(Удаление старого + Добавление нового)"]
     CheckFields -->|Оба поля пусты| OpReview["REVIEW: Нет номеров\n(Перевод в C1:UC_RDQTJD)"]
 
-    OpAdd --> NormPlate["Нормализация госномеров\n(Кириллица -> Латиница, A123BC86)"]
+    OpAdd --> NormPlate["Нормализация госномеров\n(Кириллица -> Латиница, A000AA00)"]
     OpRemove --> NormPlate
     OpChange --> NormPlate
 
