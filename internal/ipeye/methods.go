@@ -81,7 +81,9 @@ type Device struct {
 	Devcode string
 	Name    string
 	GroupID int64 // группа устройств; 0 — вне групп
-	Online  bool
+	// Description — описание камеры из ЛК (может быть пустым).
+	Description string
+	Online      bool
 	// Permissions — права псевдопользователей: id псевдопользователя → права.
 	Permissions map[int64]Rights
 }
@@ -95,15 +97,18 @@ func (c *Client) ListDevices(ctx context.Context) ([]Device, error) {
 		Name        string          `json:"name"`
 		Status      json.RawMessage `json:"status"`
 		Group       flexInt         `json:"group"`
+		Description json.RawMessage `json:"description"`
 		Permissions json.RawMessage `json:"permissions"`
 	}
-	rq := request{method: "GET", path: "/devices", body: map[string]bool{"groups": true, "permissions": true}, retry: true}
+	rq := request{method: "GET", path: "/devices", body: map[string]bool{"groups": true, "permissions": true, "description": true}, retry: true}
 	if err := c.do(ctx, rq, &rows); err != nil {
 		return nil, err
 	}
 	out := make([]Device, 0, len(rows))
 	for _, r := range rows {
 		d := Device{Devcode: r.Devcode, Name: r.Name, GroupID: int64(r.Group), Online: truthy(r.Status)}
+		// Описание — строка; другой тип (null, объект) считаем отсутствием описания.
+		_ = json.Unmarshal(r.Description, &d.Description)
 		perms, err := parsePermissions(r.Permissions)
 		if err != nil {
 			return nil, &Error{Op: "GET /devices", Kind: KindUnexpectedResponse, Err: fmt.Errorf("права камеры: %v", err)}

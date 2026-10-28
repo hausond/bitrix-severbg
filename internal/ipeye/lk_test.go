@@ -69,7 +69,7 @@ func noSpecialFields(t *testing.T, srv *ipeyetest.LKServer) {
 
 func TestLKCreateUser(t *testing.T) {
 	srv := lkFixture(t)
-	srv.AddUser("EDIN10_kv1", 502)
+	srv.AddUser("TEST10_kv9001", 502)
 	lk, logs := newLK(t, srv, ipeye.LKOptions{})
 	ctx := context.Background()
 
@@ -121,7 +121,7 @@ func TestLKCreateRefusals(t *testing.T) {
 	ctx := context.Background()
 
 	// Не тестовый логин вне боевого режима — отказ без единого запроса.
-	_, err := lk.CreateUser(ctx, ipeye.NewUser{Login: "EDIN10_kv5", Password: "Pw12345abc", Devcodes: []string{"c1"}})
+	_, err := lk.CreateUser(ctx, ipeye.NewUser{Login: "TEST10_kv9005", Password: "example-pass-123", Devcodes: []string{"c1"}})
 	if !errors.Is(err, ipeye.ErrMutationNotAllowed) || !ipeye.IsNotApplied(err) || len(srv.Calls) != 0 {
 		t.Fatalf("не тестовый: %v, %v", err, srv.Calls)
 	}
@@ -225,7 +225,7 @@ func TestLKGrantWatch(t *testing.T) {
 	}
 	// Не тестовый логин — отказ без запросов; нет пользователя — ErrUserNotFound.
 	before := len(srv.Bodies)
-	if err := lk.GrantWatch(ctx, "EDIN10_kv1", []string{"c1"}); !errors.Is(err, ipeye.ErrMutationNotAllowed) || len(srv.Bodies) != before {
+	if err := lk.GrantWatch(ctx, "TEST10_kv9001", []string{"c1"}); !errors.Is(err, ipeye.ErrMutationNotAllowed) || len(srv.Bodies) != before {
 		t.Fatalf("не тестовый: %v", err)
 	}
 	if err := lk.GrantWatch(ctx, "test_auto_9", []string{"c1"}); !errors.Is(err, ipeye.ErrMutationNotAllowed) {
@@ -333,7 +333,7 @@ func TestLKGuardTransport(t *testing.T) {
 		"email":                     {"proc_sub_user_edit_multi", with(good, "email", ""), edit},
 		"другое право":              {"proc_sub_user_edit_multi", with(good, "permissions[dev_edit][dev_edit]", "1"), edit},
 		"право не 1":                {"proc_sub_user_edit_multi", with(good, "permissions[online_play][online_play]", "0"), edit},
-		"чужой логин":               {"proc_sub_user_edit_multi", with(good, "login", "EDIN10_kv1"), edit},
+		"чужой логин":               {"proc_sub_user_edit_multi", with(good, "login", "TEST10_kv9001"), edit},
 		"чужой sub_user":            {"proc_sub_user_edit_multi", with(good, "sub_user", "43"), edit},
 		"правка с group_id":         {"proc_sub_user_edit_multi", with(good, "group_id", "502"), edit},
 		"чужая группа":              {"proc_sub_user_add", with(newUser, "group_id", "501"), add},
