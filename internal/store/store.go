@@ -182,6 +182,14 @@ CREATE TABLE IF NOT EXISTS actions (
 	finished_at INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (deal_id, step)
 );
+CREATE TABLE IF NOT EXISTS test_objects (
+	kind       TEXT    NOT NULL,
+	id         INTEGER NOT NULL,
+	label      TEXT    NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	deleted_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (kind, id)
+);
 `
 
 // Open открывает (и при необходимости создаёт) базу.
@@ -455,6 +463,27 @@ func (s *Store) GetAction(ctx context.Context, dealID int64, step Status) (Actio
 	}
 	a.StartedAt, a.FinishedAt = fromMS(started), fromMS(finished)
 	return a, true, nil
+}
+
+// Actions — журнал действий заявки в порядке начала.
+func (s *Store) Actions(ctx context.Context, dealID int64) ([]Action, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT step, state, result, mode, started_at, finished_at FROM actions
+		WHERE deal_id = ? ORDER BY started_at, rowid`, dealID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Action
+	for rows.Next() {
+		a := Action{DealID: dealID}
+		var started, finished int64
+		if err := rows.Scan(&a.Step, &a.State, &a.Result, &a.Mode, &started, &finished); err != nil {
+			return nil, err
+		}
+		a.StartedAt, a.FinishedAt = fromMS(started), fromMS(finished)
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // StartAction фиксирует начало действия — до вызова внешней системы.

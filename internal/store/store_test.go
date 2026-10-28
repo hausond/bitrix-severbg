@@ -180,3 +180,28 @@ func TestNewAttemptKeepsJournalHistory(t *testing.T) {
 		t.Fatalf("незавершённые: %+v", u)
 	}
 }
+
+func TestTestObjects(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	for _, o := range []struct {
+		kind string
+		id   int64
+	}{{"contact", 1}, {"deal", 2}, {"deal", 2}} {
+		if err := st.AddTestObject(ctx, o.kind, o.id, "A"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.MarkTestObjectDeleted(ctx, "deal", 2); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := st.TestObjects(ctx, true)
+	all, _ := st.TestObjects(ctx, false)
+	if len(live) != 1 || live[0].Kind != "contact" || len(all) != 2 {
+		t.Errorf("live=%v all=%v", live, all)
+	}
+}
