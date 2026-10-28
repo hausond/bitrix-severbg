@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"ipeye-access/internal/config"
+	"ipeye-access/internal/houses"
 	"ipeye-access/internal/ipeye"
 	"ipeye-access/internal/password"
 )
@@ -23,6 +24,7 @@ const ipeyeUsage = `ipeye-access ipeye <действие> [флаги]
 
 Действия:
   info                       количество псевдопользователей, камер и групп (только чтение)
+  audit                      мкр 17 и привязка камер к домам houses.yaml: группы и камеры с «17»/«мкр», камеры вне групп (только чтение)
   groups                     группы устройств: позиция, родитель, id (или кандидаты), камер
   access  --login <логин>    права псевдопользователя на камеры по группам (только чтение)
   passwd  --login <логин> [--password <пароль>]
@@ -130,6 +132,18 @@ func runIPEYE(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			return err
 		}
 		printGroups(stdout, snap)
+		return nil
+
+	case "audit":
+		snap, err := c.Snapshot(ctx)
+		if err != nil {
+			return err
+		}
+		dir, err := houses.Load(cfg.Service.HousesFile)
+		if err != nil {
+			return err
+		}
+		printAudit(stdout, snap, dir)
 		return nil
 
 	case "access":

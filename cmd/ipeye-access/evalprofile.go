@@ -259,7 +259,7 @@ func writeSummary(c *plainCSV, row evalRow, hc *houseCheck) error {
 	house := "-"
 	if hc != nil {
 		h, r := hc.decideHouse(row)
-		house = map[houses.Result]string{houses.Found: "found", houses.Ambiguous: "ambiguous", houses.NotFound: "not_found"}[r]
+		house = map[houses.Result]string{houses.Found: "found", houses.Ambiguous: "ambiguous", houses.CorpusUnknown: "corpus_unknown", houses.NotFound: "not_found"}[r]
 		if r == houses.Found {
 			house += ":" + h.ID
 		}

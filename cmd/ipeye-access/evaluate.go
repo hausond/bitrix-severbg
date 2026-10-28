@@ -51,6 +51,7 @@ func runEvaluate(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		padMaxSide  int
 		passMaxSide int
 		fbMode      string
+		debugHouse  bool
 	)
 	common.register(fs)
 	fs.IntVar(&limit, "limit", 5, "сколько сделок проверить (сначала новые)")
@@ -73,6 +74,7 @@ func runEvaluate(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	fs.IntVar(&padMaxSide, "paddle-max-side", -1, "то же перед запасным PaddleOCR (по умолчанию — из конфига)")
 	fs.IntVar(&passMaxSide, "passport-max-side", -1, "то же для паспорта (по умолчанию — из конфига)")
 	fs.StringVar(&fbMode, "fallback-mode", "", "какие файлы перечитывать запасным OCR: needed | all (по умолчанию — из конфига)")
+	fs.BoolVar(&debugHouse, "debug-house", false, "только адрес дома из ЕГРН (город, улица или мкр, дом — без квартиры) и ближайший дом справочника; отчёты и кэш не пишутся (нужен --set)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "ipeye-access evaluate — пробная проверка документов на архивных сделках (только чтение)")
 		fs.PrintDefaults()
@@ -94,6 +96,10 @@ func runEvaluate(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	case "", "address", "owners", "any", "mismatch":
 	default:
 		fmt.Fprintln(stderr, "--debug-filter: address | owners | any | mismatch")
+		return errUsage
+	}
+	if debugHouse && (setPath == "" || useCache || ocrCache) {
+		fmt.Fprintln(stderr, "--debug-house: нужен --set и нельзя --cache/--ocr-cache (ничего не сохраняется)")
 		return errUsage
 	}
 	if setPath != "" && makeSet != "" {
@@ -246,6 +252,10 @@ func runEvaluate(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		done, failed := ev.prefetch(ctx, picked, prefetch)
 		fmt.Fprintf(stdout, "Скачано в кэш: %d файлов, ошибок %d\n", done, failed)
 		return nil
+	}
+
+	if debugHouse {
+		return debugHouses(ctx, ev, a, picked, stdout)
 	}
 
 	// CSV-отчёт.

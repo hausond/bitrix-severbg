@@ -82,34 +82,34 @@ func TestBuildProposals(t *testing.T) {
 // без логинов — по образцу (транслит улицы + номер, мкр — mkr<N>-<дом>).
 func TestHousePrefixes(t *testing.T) {
 	dir := houses.New([]houses.House{
-		{ID: "h1", City: "пгт Тестовый", Street: "Единства", House: "10"},
-		{ID: "h2", City: "пгт Тестовый", Street: "Кубанская", House: "10"},
-		{ID: "h3", City: "г. Тестоград", Street: "мкр 17", House: "1/2"},
+		{ID: "h1", City: "пгт Тестовый", Street: "Тестовая", House: "10"},
+		{ID: "h2", City: "пгт Тестовый", Street: "Учебная", House: "10"},
+		{ID: "h3", City: "г. Тестоград", Street: "мкр 99", House: "1/2"},
 		{ID: "h4", City: "г. Тестоград", Street: "Высоковольтная", House: "6/1"},
-		{ID: "h5", City: "г. Тестоград", Street: "мкр 17", House: "11/1"},
+		{ID: "h5", City: "г. Тестоград", Street: "мкр 99", House: "11/1"},
 	})
 	snap := &ipeye.Snapshot{Users: []ipeye.PseudoUser{
-		{ID: 1, Login: "Edin10_kv1"}, {ID: 2, Login: "edin10_kv22"}, {ID: 3, Login: "Edin10_kv3"}, {ID: 4, Login: "edin10"},
-		{ID: 5, Login: "kub10_a"}, {ID: 6, Login: "mkr17-1_2-15kv"}, {ID: 7, Login: "policy_05"},
+		{ID: 1, Login: "Test10_kv9001"}, {ID: 2, Login: "test10_kv9022"}, {ID: 3, Login: "Test10_kv9003"}, {ID: 4, Login: "test10"},
+		{ID: 5, Login: "uch10_a"}, {ID: 6, Login: "mkr99-1_2-9015kv"}, {ID: 7, Login: "policy_05"},
 	}}
 	rows := housePrefixes(snap, dir)
 	got := map[string]prefixRow{}
 	for _, r := range rows {
 		got[r.house.ID] = r
 	}
-	if r := got["h1"]; r.prefix != "Edin10" || r.source != "логины" || r.logins != 4 || r.matched != 4 || r.kv != 3 {
+	if r := got["h1"]; r.prefix != "Test10" || r.source != "логины" || r.logins != 4 || r.matched != 4 || r.kv != 3 {
 		t.Fatalf("h1: %+v", r)
 	}
-	if r := got["h2"]; r.prefix != "kub10" || r.source != "логины (не _kv)" {
+	if r := got["h2"]; r.prefix != "uch10" || r.source != "логины (не _kv)" {
 		t.Fatalf("h2: %+v", r)
 	}
-	if r := got["h3"]; r.prefix != "mkr17-1_2" || r.kv != 0 {
+	if r := got["h3"]; r.prefix != "mkr99-1_2" || r.kv != 0 {
 		t.Fatalf("h3: %+v", r)
 	}
 	if r := got["h4"]; r.prefix != "VYSO6-1" || r.source != "предложен" {
 		t.Fatalf("h4: %+v", r)
 	}
-	if r := got["h5"]; r.prefix != "MKR17-11_1" || r.source != "предложен" {
+	if r := got["h5"]; r.prefix != "MKR99-11_1" || r.source != "предложен" {
 		t.Fatalf("h5: %+v", r)
 	}
 }
@@ -117,31 +117,31 @@ func TestHousePrefixes(t *testing.T) {
 // Шаблон логина — номер квартиры рядом с «kv» заменён на {flat}; поиск без учёта регистра.
 func TestLoginTemplates(t *testing.T) {
 	for in, want := range map[string]string{
-		"EDIN10_kv12":      "EDIN10_kv{flat}",
-		"mkr17-1_2-15kv":   "mkr17-1_2-{flat}kv",
-		"fadeeva30_999_kv": "fadeeva30_{flat}_kv",
-		"A_10_kv_7":        "A_10_kv_{flat}",
-		"ZK_KRL_6-1-2P":    "",
-		"SAYMA142_KV":      "SAYMA{flat}_KV", // без префикса дома граница не видна
-		"kub10_a":          "",
+		"TEST10_kv9012":        "TEST10_kv{flat}",
+		"mkr99-1_2-9015kv":     "mkr99-1_2-{flat}kv",
+		"teststreet30_9001_kv": "teststreet30_{flat}_kv",
+		"A_10_kv_9007":         "A_10_kv_{flat}",
+		"TESTZK_6-1-2P":        "",
+		"TESTA19042_KV":        "TESTA{flat}_KV", // без префикса дома граница не видна
+		"uch10_a":              "",
 	} {
 		if got := loginTemplate(in); got != want {
 			t.Errorf("loginTemplate(%q) = %q, ждали %q", in, got, want)
 		}
 	}
-	tpl := []string{"MKR17-1_2_kv{flat}", "mkr17-1_2-{flat}kv"}
-	for login, want := range map[string]bool{"MKR17-1_2-15KV": true, "mkr17-1_2_kv7a": true, "mkr17-1_2-kv": false, "mkr17-1_3-15kv": false} {
+	tpl := []string{"MKR99-1_2_kv{flat}", "mkr99-1_2-{flat}kv"}
+	for login, want := range map[string]bool{"MKR99-1_2-9015KV": true, "mkr99-1_2_kv9007a": true, "mkr99-1_2-kv": false, "mkr99-1_3-9015kv": false} {
 		if got := matchTemplates(login, tpl); got != want {
 			t.Errorf("matchTemplates(%q) = %v", login, got)
 		}
 	}
 	// Дом по префиксу справочника: самый длинный префикс.
 	dir := houses.New([]houses.House{
-		{ID: "h1", City: "г. Тестоград", Street: "мкр 17", House: "1", LoginPrefix: "MKR17-1"},
-		{ID: "h2", City: "г. Тестоград", Street: "мкр 17", House: "1/2", LoginPrefix: "MKR17-1_2"},
-		{ID: "h3", City: "пгт Тестовый", Street: "Высоковольтная", House: "6/1", LoginPrefix: "ZK_KRL_6-1"},
+		{ID: "h1", City: "г. Тестоград", Street: "мкр 99", House: "1", LoginPrefix: "MKR99-1"},
+		{ID: "h2", City: "г. Тестоград", Street: "мкр 99", House: "1/2", LoginPrefix: "MKR99-1_2"},
+		{ID: "h3", City: "пгт Тестовый", Street: "Высоковольтная", House: "6/1", LoginPrefix: "TESTZK_6-1"},
 	})
-	for login, want := range map[string]string{"mkr17-1_2-15": "h2", "MKR17-1-3": "h1", "zk_krl_6-1-2p": "h3", "zk_krl_6-12": ""} {
+	for login, want := range map[string]string{"mkr99-1_2-9015": "h2", "MKR99-1-9003": "h1", "testzk_6-1-2p": "h3", "testzk_6-12": ""} {
 		h, kind := loginHouse(login, dir)
 		if got := h.ID; kind != "house" && got != "" || got != want {
 			t.Errorf("loginHouse(%q) = %q (%s), ждали %q", login, got, kind, want)
@@ -152,20 +152,20 @@ func TestLoginTemplates(t *testing.T) {
 // Логин псевдопользователя → дом справочника.
 func TestLoginHouse(t *testing.T) {
 	dir := houses.New([]houses.House{
-		{ID: "h1", City: "пгт Тестовый", Street: "Единства", House: "10"},
-		{ID: "h2", City: "г. Тестоград", Street: "мкр 17", House: "1/2"},
-		{ID: "h3", City: "г. Тестоград", Street: "мкр 17", House: "1"},
+		{ID: "h1", City: "пгт Тестовый", Street: "Тестовая", House: "10"},
+		{ID: "h2", City: "г. Тестоград", Street: "мкр 99", House: "1/2"},
+		{ID: "h3", City: "г. Тестоград", Street: "мкр 99", House: "1"},
 		{ID: "h4", City: "пгт Тестовый", Street: "Высоковольтная", House: "6/1"},
 	})
 	for login, want := range map[string]string{
-		"edin10_kv45":     "h1",
-		"Edin10":          "h1",
-		"mkr17-1_2-123kv": "h2",
-		"mkr17-1-15":      "h3",
-		"vysok6-1_kv3":    "h4",
-		"parking_st1_12":  "parking",
-		"policy_05":       "service",
-		"ivanov":          "",
+		"test10_kv9045":    "h1",
+		"Test10":           "h1",
+		"mkr99-1_2-9123kv": "h2",
+		"mkr99-1-9015":     "h3",
+		"vysok6-1_kv9003":  "h4",
+		"parking_st1_9012": "parking",
+		"policy_05":        "service",
+		"ivanov":           "",
 	} {
 		h, kind := loginHouse(login, dir)
 		got := h.ID
@@ -219,14 +219,14 @@ func TestCheckHouses(t *testing.T) {
 }
 
 func TestLoginTemplateForPrefix(t *testing.T) {
-	if got := loginTemplateFor("SAYMA142_KV", "SAYMA1"); got != "SAYMA1{flat}_KV" {
+	if got := loginTemplateFor("TESTA19042_KV", "TESTA1"); got != "TESTA1{flat}_KV" {
 		t.Fatalf("с префиксом дома: %q", got)
 	}
-	if got := loginTemplateFor("edinstva_10_kv_7", "EDIN10"); got != "edinstva_10_kv_{flat}" {
+	if got := loginTemplateFor("teststreet_10_kv_9007", "TEST10"); got != "teststreet_10_kv_{flat}" {
 		t.Fatalf("не с префикса: %q", got)
 	}
 	// Логин без квартиры: номер дома не принимается за квартиру.
-	if got := loginTemplateFor("SAYMA1_KV", "SAYMA1"); got != "" {
+	if got := loginTemplateFor("TESTA1_KV", "TESTA1"); got != "" {
 		t.Fatalf("без квартиры: %q", got)
 	}
 }

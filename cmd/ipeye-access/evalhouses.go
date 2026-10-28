@@ -41,6 +41,8 @@ func findLabel(r houses.Result) string {
 		return "найден"
 	case houses.Ambiguous:
 		return "несколько совпадений"
+	case houses.CorpusUnknown:
+		return "корпус не определён"
 	}
 	return "не найден"
 }

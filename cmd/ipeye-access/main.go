@@ -40,6 +40,10 @@ const usage = `ipeye-access — заявки на доступ к видеона
   ipeye-access houses-ipeye [--summary <csv>]... [--stages C5:WON,C5:FINAL_INVOICE] [--out <файл>] [общие флаги]
   ipeye-access forms [общие флаги]
   ipeye-access staff-letters [--stage C5:UC_10SFAP] [--days 365] [--samples 12] [общие флаги]
+  ipeye-access mail-sender [--limit 3000] [--top 6] [--format <адрес>] [общие флаги]
+  ipeye-access mail-diag --ids A=<id>,... [--staff <адреса>] [--n 3] [общие флаги] (шаг 8.1: сравнение писем, чтение)
+  ipeye-access mail-incoming [--deal N] [--contact C] [--mailbox <адрес> --since 1h] [общие флаги] (входящие письма, чтение)
+  ipeye-access testdeals sources|create|show|cleanup [флаги] (шаг 7.11: тестовые сделки, запись в CRM)
 
 Общие флаги:
   --config <путь>     YAML-конфиг (по умолчанию config.yaml, необязателен)
@@ -87,6 +91,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = runForms(ctx, args[1:], stdout, stderr)
 	case "staff-letters":
 		err = runStaffLetters(ctx, args[1:], stdout, stderr)
+	case "mail-sender":
+		err = runMailSender(ctx, args[1:], stdout, stderr)
+	case "mail-diag":
+		err = runMailDiag(ctx, args[1:], stdout, stderr)
+	case "mail-incoming":
+		err = runMailIncoming(ctx, args[1:], stdout, stderr)
+	case "testdeals":
+		err = runTestDeals(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

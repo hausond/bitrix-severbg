@@ -76,7 +76,7 @@ func evalOCR(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body any
 		switch r.URL.Path {
-		case "/health":
+		case "/readyz":
 			body = map[string]any{"status": "ok", "engines": []string{"passport", "pdf", "tesseract"}}
 		case "/v1/passport":
 			body = map[string]any{"documents": []any{map[string]any{"doc_type": "INTPASSPORT_2011",

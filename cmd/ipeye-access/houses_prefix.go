@@ -16,11 +16,11 @@ import (
 )
 
 // Префиксы логинов домов. Логин жильца — префикс дома + "_kv" + квартира
-// («edin10_kv12»), как уже принято в ЛК. Префикс дома берётся из существующих
+// («test10_kv9012»), как уже принято в ЛК. Префикс дома берётся из существующих
 // логинов его жильцов (самый частый в формате «…_kvN»), а для домов без логинов
 // предлагается по тому же образцу: транслит улицы (4 буквы) + номер дома
-// («6/1» → «6-1»), микрорайон — «MKR<номер>-<дом>» («мкр 17, д. 1/2» → «MKR17-1_2»);
-// заглавными, как в ЛК («EDIN10_kv12»: 29 из 31 логина «…_kvN», проверено 2026-10-26).
+// («6/1» → «6-1»), микрорайон — «MKR<номер>-<дом>» («мкр 99, д. 1/2» → «MKR99-1_2»);
+// заглавными, как в ЛК («TEST10_kv9012»).
 // Выводятся только префиксы (это дома) и количества — не логины.
 
 var (
@@ -189,13 +189,13 @@ func matchTemplates(login string, templates []string) bool {
 }
 
 var (
-	kvAfterRe  = regexp.MustCompile(`(?i)^(.*kv[_-]?)([0-9]+[\p{L}]?)$`) // EDIN10_kv12, A_10_kv_999
+	kvAfterRe  = regexp.MustCompile(`(?i)^(.*kv[_-]?)([0-9]+[\p{L}]?)$`) // TEST10_kv9012, A_10_kv_9999
 	kvBeforeRe = regexp.MustCompile(`(?i)^(.*?[_-]?)([0-9]+[\p{L}]?)([_-]?kv)$`)
 )
 
 // loginTemplate — шаблон логина: номер квартиры рядом с «kv» заменён на {flat}
-// («EDIN10_kv12» → «EDIN10_kv{flat}», «mkr17-1_2-15kv» → «mkr17-1_2-{flat}kv»);
-// "" — квартиры в логине нет («ZK_KRL_6-1-2P», «kub10_a»).
+// («TEST10_kv9012» → «TEST10_kv{flat}», «mkr99-1_2-9015kv» → «mkr99-1_2-{flat}kv»);
+// "" — квартиры в логине нет («TESTZK_6-1-2P», «uch10_a»).
 func loginTemplate(login string) string {
 	if m := kvAfterRe.FindStringSubmatch(login); m != nil {
 		return m[1] + houses.FlatPlaceholder
@@ -213,8 +213,8 @@ var (
 )
 
 // loginTemplateFor — шаблон логина с учётом префикса дома: номер квартиры
-// начинается сразу после префикса («SAYMA1<кв>_KV» → «SAYMA1{flat}_KV», а не
-// «SAYMA{flat}_KV»). Логин не с префикса — как loginTemplate.
+// начинается сразу после префикса («TESTA1<кв>_KV» → «TESTA1{flat}_KV», а не
+// «TESTA{flat}_KV»). Логин не с префикса — как loginTemplate.
 func loginTemplateFor(login, prefix string) string {
 	if p := len(prefix); p > 0 && len(login) > p && strings.EqualFold(login[:p], prefix) {
 		rest := login[p:]
@@ -225,7 +225,7 @@ func loginTemplateFor(login, prefix string) string {
 			return login[:p] + m[1] + houses.FlatPlaceholder + m[3]
 		}
 		if !isAlnumByte(rest[0]) || len(rest) >= 2 && strings.EqualFold(rest[:2], "kv") {
-			// Логин с префикса дома, но без квартиры («SAYMA1_KV»): номер дома — не квартира.
+			// Логин с префикса дома, но без квартиры («TESTA1_KV»): номер дома — не квартира.
 			return ""
 		}
 	}

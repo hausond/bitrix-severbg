@@ -13,8 +13,8 @@ import (
 )
 
 // Дом псевдопользователя по его логину. Сотрудники составляли логины из
-// сокращения улицы, номера дома и квартиры: «edin10_kv…», «fad30_kv…»,
-// «mkr17-1_2-…kv» (мкр 17, д. 1/2), «sayma1_kv…» (проверено 2026-10-26 по
+// сокращения улицы, номера дома и квартиры: «test10_kv…», «test30_kv…»,
+// «mkr99-1_2-…kv» (мкр 99, д. 1/2), «testa1_kv…» (проверено 2026-10-26 по
 // частым фрагментам логинов, без вывода самих логинов). Улица сравнивается с
 // транслитом названия из справочника (от 3 букв, по началу), номер — с номером дома.
 // Квартира и прочие части логина не используются и не выводятся.
@@ -25,13 +25,13 @@ var loginStop = map[string]bool{"kv": true, "fl": true, "st": true, "zk": true, 
 
 // loginHouse — дом по логину; kind: house (найден дом), parking, service (служебный), "" — не понят.
 func loginHouse(login string, dir *houses.Directory) (houses.House, string) {
-	// Сначала — по справочнику: шаблоны логина дома или его префикс («ZK_KRL_6-1-2P»).
+	// Сначала — по справочнику: шаблоны логина дома или его префикс («TESTZK_6-1-2P»).
 	for _, h := range dir.Houses {
 		if matchTemplates(login, h.LoginTemplates()) {
 			return h, "house"
 		}
 	}
-	best, bestLen := houses.House{}, 0 // самый длинный подходящий префикс («MKR17-1_2» важнее «MKR17-1»)
+	best, bestLen := houses.House{}, 0 // самый длинный подходящий префикс («MKR99-1_2» важнее «MKR99-1»)
 	for _, h := range dir.Houses {
 		if p := strings.TrimSpace(h.LoginPrefix); p != "" && len(p) > bestLen && len(login) > len(p) &&
 			strings.EqualFold(login[:len(p)], p) && !isAlnumByte(login[len(p)]) {

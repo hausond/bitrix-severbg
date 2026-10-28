@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,16 +35,20 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	var (
 		common   commonFlags
 		shadow   bool
+		liveTest bool
 		once     bool
 		stages   stringsFlag
+		dealIDs  dealsFlag
 		limit    int
 		dbPath   string
 		httpAddr string
 	)
 	common.register(fs)
 	fs.BoolVar(&shadow, "shadow", false, "теневой режим: ничего не менять, только логировать (перекрывает service.mode)")
+	fs.BoolVar(&liveTest, "live-test", false, "шаг 8: живой режим только для тестовых сделок из test_objects (нужны --deal и --once)")
 	fs.BoolVar(&once, "once", false, "обработать текущую очередь и выйти")
 	fs.Var(&stages, "stage", "исходная стадия (можно несколько раз; по умолчанию service.source_stage)")
+	fs.Var(&dealIDs, "deal", "обработать только эту сделку (можно несколько раз)")
 	fs.IntVar(&limit, "limit", 0, "сколько заявок обработать за цикл (0 — все)")
 	fs.StringVar(&dbPath, "db", "", "база состояния (по умолчанию service.db_path)")
 	fs.StringVar(&httpAddr, "http", "", "адрес /healthz и /metrics (по умолчанию service.http_addr; \"off\" — не поднимать)")
@@ -72,9 +77,15 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if shadow {
 		mode = config.ModeShadow
 	}
-	if mode == config.ModeLive {
-		return errors.New("режим live ещё не реализован: запись в CRM не включена " +
-			"(whitelist Битрикс24 — только чтение). Запустите с --shadow или service.mode: shadow")
+	switch {
+	case liveTest && (shadow || !once || len(dealIDs) == 0):
+		fmt.Fprintln(stderr, "--live-test: нужны --once и --deal N (по одной сделке), без --shadow")
+		return errUsage
+	case liveTest:
+		mode = config.ModeLive
+	case mode == config.ModeLive:
+		return errors.New("режим live для всех сделок не включён: на шаге 8 живой режим — только " +
+			"run --live-test --once --deal N для тестовых сделок. Запустите с --shadow или service.mode: shadow")
 	}
 	// IPEYE читается и в теневом режиме: по нему решается, повторная ли заявка.
 	if err := cfg.RequireIPEYE(); err != nil {
@@ -108,7 +119,8 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	ipc, err := newIPEYE(cfg, logger, mode == config.ModeLive)
+	// IPEYE: изменения — только для ipeye.test_logins (Live=false), и в --live-test тоже.
+	ipc, err := newIPEYE(cfg, logger, false)
 	if err != nil {
 		return err
 	}
@@ -184,44 +196,30 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 
 	// Изменения: в теневом режиме — только лог (CRM, пароль IPEYE); дело
 	// сотруднику — через CRM, логин в тексте дела маскирован (текст попадает в лог).
-	crm := actions.ShadowCRM{Log: log}
-	var users actions.UserAdmin = actions.ShadowUsers{Log: log}
+	shadowCRM := actions.ShadowCRM{Log: log}
+	shadowProv := newProvisioner(cfg, tmpl, log, shadowCRM, actions.ShadowUsers{Log: log}, nil)
+	crm, provisioner := actions.CRMWriter(shadowCRM), shadowProv
+	var liveDeals map[int64]bool
 	if mode == config.ModeLive {
-		users = ipc
-	}
-	todo := actions.TodoProvisioner{
-		CRM: crm, Users: users, Templates: tmpl, Deadline: cfg.IPEYE.TodoDeadline, MaskLogin: mode != config.ModeLive,
-	}
-	var provisioner actions.Provisioner = todo
-	if cfg.IPEYE.CreateVia == config.CreateViaLK {
-		// Веб-ЛК: в теневом режиме — только лог, клиент не создаётся.
-		lkp := actions.LKProvisioner{Fallback: todo, NewPassword: password.Generate, Shadow: mode != config.ModeLive, Log: log}
-		if mode == config.ModeLive {
-			lkc, err := newLK(cfg, logger, true)
-			if err != nil {
-				return err
-			}
-			lkp.LK = lkc
+		lw, err := liveWriters(ctx, liveParams{cfg: cfg, a: a, st: st, ipc: ipc, tmpl: tmpl, log: log, logger: logger, deals: dealIDs})
+		if err != nil {
+			return err
 		}
-		provisioner = lkp
+		crm, provisioner, liveDeals = lw.crm, lw.prov, lw.deals
 	}
 
-	forms := make([]service.Form, 0, len(sc.Forms))
-	for _, f := range sc.Forms {
-		forms = append(forms, service.Form{ID: f.ID, Title: requests.NewTitleMatcher(f.TitleContains),
-			ServiceName: f.ServiceName, PassStage: f.PassStage,
-			ArchiveNotice: strings.TrimSpace(f.ArchiveNotice), RequireAccount: f.AccountRequired()})
-	}
+	forms := serviceForms(sc)
 	eng, err := service.New(service.Options{
-		Mode:                  mode,
-		CategoryID:            sc.CategoryID,
-		SourceStages:          stages,
-		Forms:                 forms,
-		ReviewStage:           sc.ReviewStage,
-		DocumentsStage:        sc.DocumentsStage,
-		ResidentReasons:       sc.ReasonGroups.Resident,
-		ResidentEmailInterval: sc.ResidentEmailInterval,
-		TodoDeadline:          cfg.IPEYE.TodoDeadline,
+		Mode:                    mode,
+		CategoryID:              sc.CategoryID,
+		SourceStages:            stages,
+		Forms:                   forms,
+		ReviewStage:             sc.ReviewStage,
+		DocumentsStage:          sc.DocumentsStage,
+		ResidentReasons:         sc.ReasonGroups.Resident,
+		ResidentEmailInterval:   sc.ResidentEmailInterval,
+		UnsupportedEmailDomains: sc.UnsupportedEmailDomains,
+		TodoDeadline:            cfg.IPEYE.TodoDeadline,
 		Fields: service.Fields{
 			Passport: dc.PassportField, EGRN: dc.EGRNField, City: dc.CityField, Streets: dc.StreetFields,
 			Districts: dc.DistrictFields, DistrictCities: dc.DistrictCities,
@@ -239,22 +237,26 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		RetryMax:          sc.RetryMaxDelay,
 		ActionTimeout:     sc.ActionTimeout,
 		Limit:             limit,
+		OnlyDeals:         dealIDs.set(),
+		LiveDeals:         liveDeals,
 		UserCheckInterval: cfg.IPEYE.UserCheckInterval,
 		RemindAfter:       cfg.IPEYE.RemindAfter,
 		RemindEvery:       cfg.IPEYE.RemindEvery,
 	}, service.Deps{
-		Portal:      a.client,
-		Lookup:      lk,
-		Proc:        proc,
-		OCR:         ocr,
-		Store:       st,
-		Houses:      func() (*houses.Directory, error) { return houses.Load(sc.HousesFile) },
-		IPEYE:       ipc,
-		Provisioner: provisioner,
-		CRM:         crm,
-		Templates:   tmpl,
-		Log:         logger,
-		NewPassword: password.Generate,
+		Portal:            a.client,
+		Lookup:            lk,
+		Proc:              proc,
+		OCR:               ocr,
+		Store:             st,
+		Houses:            func() (*houses.Directory, error) { return houses.Load(sc.HousesFile) },
+		IPEYE:             ipc,
+		Provisioner:       provisioner,
+		CRM:               crm,
+		ShadowProvisioner: shadowProv,
+		ShadowCRM:         shadowCRM,
+		Templates:         tmpl,
+		Log:               logger,
+		NewPassword:       password.Generate,
 	})
 	if err != nil {
 		return err
@@ -358,4 +360,35 @@ func newServiceLogger(level, file string, console io.Writer) (*slog.Logger, func
 		w, closeFn = io.MultiWriter(console, f), func() { f.Close() }
 	}
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: l})), closeFn, nil
+}
+
+// dealsFlag — повторяемый флаг с ID сделок.
+type dealsFlag []int64
+
+func (f *dealsFlag) String() string {
+	parts := make([]string, len(*f))
+	for i, id := range *f {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
+}
+
+func (f *dealsFlag) Set(s string) error {
+	id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || id <= 0 {
+		return errors.New("ожидается положительный ID сделки")
+	}
+	*f = append(*f, id)
+	return nil
+}
+
+func (f dealsFlag) set() map[int64]bool {
+	if len(f) == 0 {
+		return nil
+	}
+	m := make(map[int64]bool, len(f))
+	for _, id := range f {
+		m[id] = true
+	}
+	return m
 }
