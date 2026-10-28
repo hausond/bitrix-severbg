@@ -1,0 +1,64 @@
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+config.yaml
+config.yaml.*
+config-*.yaml
+houses.yaml
+houses.yaml.*
+.session_cookie*
+
+# Базы данных
+*.db
+*.db-wal
+*.db-shm
+
+# Данные, выгрузки, логи
+out/
+logs/
+data/
+*.log
+
+# Документы и выгрузки с персональными данными
+*.pdf
+*.jpg
+*.jpeg
+*.heic
+*.csv
+*.xlsx
+*.xls
+*.har
+
+# Бэкапы и временные файлы
+*.bak
+*.bak-*
+*.bak.*
+*.bak[0-9]*
+*.before-*
+*.tmp
+*.swp
+
+# Сборка и окружения
+*.exe
+*.test
+bin/
+dist/
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Языковые данные и модели распознавания
+tessdata/
+
+# Исследования и черновики — только локально
+research/
+
+# IDE и система
+.idea/
+.vscode/
+desktop.ini
+Thumbs.db
