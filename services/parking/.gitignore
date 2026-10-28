@@ -1,0 +1,40 @@
+# Секреты и токены авторизации
+.env
+.env.*
+!.env.example
+.session_cookie
+.session_cookie.*
+
+# Базы данных SQLite и файлы WAL/SHM
+*.db
+*.db-wal
+*.db-shm
+dashboard/data/
+data/
+
+# Резервные копии и дампы камер (содержат ПДн — госномера)
+backups/
+backups-after/
+import-for-camera/
+*.csv
+
+# Логи и временные файлы
+*.log
+intercom-logs/
+tmp/
+
+# Артефакты Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+
+# Настройки IDE
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace

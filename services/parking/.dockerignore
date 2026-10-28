@@ -1,0 +1,39 @@
+# Секреты и конфигурации окружения
+.env
+.env.*
+!.env.example
+.session_cookie*
+
+# Базы данных SQLite и файлы блокировок
+*.db
+*.db-wal
+*.db-shm
+dashboard/data/
+data/
+
+# Резервные копии и дампы камер
+backups/
+backups-after/
+import-for-camera/
+recon/*.json
+recon/*.txt
+_pre_merge_backup/
+*.csv
+
+# Логи и временные файлы
+*.log
+intercom-logs/
+tmp/
+
+# Кэш Python и тесты
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+dashboard/test_*.py
+
+# Git и IDE
+.git/
+.gitignore
+.vscode/
+.idea/

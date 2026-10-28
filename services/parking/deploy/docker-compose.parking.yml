@@ -1,0 +1,55 @@
+# docker-compose.parking.yml — развертывание сервиса парковок в Docker (Linux)
+# Согласно TARGET_ARCHITECTURE.md и docs/engineering-standards.md §14
+
+version: "3.8"
+
+services:
+  parking:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: bitrix-parking
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      - PORT=8080
+      - HOST=0.0.0.0
+      - DATA_DIR=/data
+      - DB_PATH=/data/dashboard.db
+      - BACKUP_DIR=/backups
+      - IMPORT_DIR=/import-for-camera
+      - INTERCOM_LOGS_DIR=/intercom-logs
+      - SESSION_FILE=/data/.session_cookie
+      - CAMERA_USER=${CAMERA_USER:-admin}
+      - CAMERA_PASSWORD=${CAMERA_PASSWORD:-}
+      - B24_WEBHOOK_URL=${B24_WEBHOOK_URL:-}
+      - B24_WRITE_WHITELIST=${B24_WRITE_WHITELIST:-}
+      - PANEL_ADMIN_LOGIN=${PANEL_ADMIN_LOGIN:-admin}
+      - PANEL_ADMIN_PASSWORD=${PANEL_ADMIN_PASSWORD:-admin}
+      - PANEL_OPERATOR_LOGIN=${PANEL_OPERATOR_LOGIN:-operator}
+      - PANEL_OPERATOR_PASSWORD=${PANEL_OPERATOR_PASSWORD:-operator}
+      - PANEL_BEARER_TOKEN=${PANEL_BEARER_TOKEN:-}
+      - ALLOWED_IPS=${ALLOWED_IPS:-}
+    volumes:
+      # ВАЖНО: SQLite размещается ТОЛЬКО на локальном томе (не по сети SMB!).
+      - parking-data:/data
+      - parking-backups:/backups
+      - parking-imports:/import-for-camera
+      - parking-logs:/intercom-logs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  parking-data:
+    name: bitrix-parking-data
+  parking-backups:
+    name: bitrix-parking-backups
+  parking-imports:
+    name: bitrix-parking-imports
+  parking-logs:
+    name: bitrix-parking-logs

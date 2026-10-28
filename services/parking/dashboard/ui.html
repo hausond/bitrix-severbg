@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Парковки — центр управления</title>
+<style>
+:root{--bg:#0f1420;--card:#18202f;--card2:#141b28;--line:#27324a;--txt:#e6ecf5;
+--mut:#8b98b0;--ok:#3ddc84;--err:#ff5c5c;--warn:#ffc107;--acc:#4f9cff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);
+font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+
+/* шапка */
+header{padding:12px 20px;border-bottom:1px solid var(--line);
+background:linear-gradient(180deg,#141b28,#101725);
+display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
+.pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--card2);
+border:1px solid var(--line);border-radius:20px;padding:4px 12px;font-size:12.5px}
+.pill b{font-weight:600}
+.pill.ok{border-color:#1f8f52;color:#7dffb0}
+.pill.err{border-color:#8f2020;color:#ff9a9a}
+.pill.warn{border-color:#8f7a20;color:#ffd76a}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+.d-ok{background:var(--ok)}.d-err{background:var(--err)}.d-warn{background:var(--warn)}
+.d-off{background:#55617a}
+
+/* кнопки / поля */
+button{background:var(--acc);color:#fff;border:0;padding:8px 14px;border-radius:8px;
+cursor:pointer;font-size:13px;font-weight:500}
+button:hover{filter:brightness(1.08)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.sec{background:#2a3550}button.danger{background:#c0392b}button.ok{background:#1f8f52}
+button.sm{padding:5px 10px;font-size:12px}
+select,input{background:var(--card2);color:var(--txt);border:1px solid var(--line);
+padding:7px 10px;border-radius:8px;font:inherit}
+input:focus,select:focus{outline:1px solid var(--acc)}
+
+/* переключатель модулей (Парковки / Домофония) */
+.modtabs{display:flex;gap:6px;padding:12px 20px 0;max-width:1280px;margin:0 auto}
+.modtab{padding:7px 18px;border-radius:9px;cursor:pointer;background:#131a26;
+border:1px solid var(--line);color:var(--mut);font-size:14px;font-weight:600}
+.modtab:hover{color:var(--txt)}
+.modtab.active{background:var(--acc);color:#fff;border-color:var(--acc)}
+.module{display:none}.module.active{display:block}
+
+/* навигация */
+nav{display:flex;gap:6px;padding:12px 20px 0;max-width:1280px;margin:0 auto;
+border-bottom:1px solid var(--line);flex-wrap:wrap}
+.navb{padding:9px 16px;border:1px solid var(--line);border-bottom:none;
+border-radius:10px 10px 0 0;cursor:pointer;background:#131a26;color:var(--mut);
+font-size:13.5px;font-weight:500;margin-bottom:-1px}
+.navb:hover{color:var(--txt)}
+.navb.active{background:var(--card);color:var(--txt);border-color:var(--line);
+box-shadow:0 -2px 0 var(--acc) inset}
+
+.wrap{padding:18px 20px 40px;max-width:1280px;margin:0 auto}
+.view{display:none}.view.active{display:block}
+h2.sec{font-size:14px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;
+letter-spacing:.04em;font-weight:600}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;
+padding:15px;margin-bottom:14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+
+/* карточки камер */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h3{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:7px}
+.row{display:flex;justify-content:space-between;padding:3.5px 0;border-bottom:1px dashed #222c40;font-size:13px}
+.row:last-child{border:0}.mut{color:var(--mut)}
+
+/* тулбары */
+.toolbar{display:flex;gap:9px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
+.toolbar .sp{flex:1}
+
+/* таблицы */
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px}
+th{color:var(--mut);font-weight:600;position:sticky;top:0;background:var(--card);z-index:1}
+tbody tr:hover{background:#1b2434}
+.tablebox{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.num{font-family:ui-monospace,Consolas,monospace;font-weight:600;white-space:nowrap}
+
+/* бейджи */
+.badge{padding:2px 9px;border-radius:20px;font-size:12px;white-space:nowrap}
+.b-ok{background:rgba(61,220,132,.15);color:var(--ok)}
+.b-err{background:rgba(255,92,92,.15);color:var(--err)}
+.b-rev{background:rgba(255,193,7,.15);color:var(--warn)}
+.b-mut{background:#243049;color:var(--mut)}
+
+.hint{color:var(--mut);font-size:12px;margin-top:8px;line-height:1.5}
+.state{padding:4px 12px;border-radius:20px;font-weight:600;font-size:12.5px}
+.st-off{background:#3a2020;color:#ff8a8a}.st-on{background:#14351f;color:#5dff9f}
+.switch{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.chk{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed #222c40}
+.chk:last-child{border:0}
+.logline{font-family:ui-monospace,Consolas,monospace;font-size:12px;padding:4px 0;
+border-bottom:1px solid #1c2536}
+.lv-error{color:var(--err)}.lv-warn{color:var(--warn)}.lv-info{color:var(--mut)}
+.empty{color:var(--mut);padding:14px;text-align:center}
+.kpi{display:flex;gap:10px;flex-wrap:wrap}
+.kpi .box{background:var(--card2);border:1px solid var(--line);border-radius:10px;
+padding:10px 14px;min-width:120px}
+.kpi .box .v{font-size:20px;font-weight:700}
+.kpi .box .l{color:var(--mut);font-size:12px}
+.faceimg{width:44px;height:44px;object-fit:cover;border-radius:6px;cursor:pointer;
+  border:1px solid var(--line);background:var(--card2)}
+.faceimg:hover{border-color:#4a6fa5}
+
+/* прогресс загрузки данных (верхняя полоса) */
+.progress{position:fixed;top:0;left:0;height:3px;width:100%;z-index:100000;
+  pointer-events:none;opacity:0;transition:opacity .2s ease}
+.progress.active{opacity:1}
+.progress .bar{height:100%;width:35%;border-radius:0 3px 3px 0;
+  background:linear-gradient(90deg,var(--acc),#8fc0ff)}
+.progress.active .bar{animation:pgslide 1s linear infinite}
+@keyframes pgslide{0%{margin-left:-35%}100%{margin-left:100%}}
+
+/* подсказки: иконка «?» с всплывающим текстом */
+.hintwrap{position:relative;display:inline-flex;align-items:center;margin-top:8px}
+.hinticon{display:inline-flex;align-items:center;justify-content:center;
+  width:18px;height:18px;border-radius:50%;background:#2a3550;color:#cfe0ff;
+  font-size:11px;font-weight:700;cursor:help;border:1px solid var(--line);
+  user-select:none}
+.hinticon:hover{border-color:var(--acc);color:#fff}
+.hintpop{display:none;position:absolute;z-index:60;left:0;top:24px;
+  width:min(480px,82vw);background:#0d141e;border:1px solid var(--line);
+  border-radius:8px;padding:10px 12px;color:var(--txt);font-size:12px;
+  line-height:1.55;box-shadow:0 10px 28px rgba(0,0,0,.55);text-align:left}
+.hintpop b{color:#fff}
+.hintwrap:hover .hintpop,.hinticon:focus+.hintpop{display:block}
+</style></head><body>
+
+<div class="progress" id="progress"><div class="bar"></div></div>
+
+<header>
+  <div class="brand" id="brand">🅿️ Центр управления</div>
+  <div class="pills" id="pills">
+    <span class="pill" id="pillMode"><span class="dot d-off"></span> режим: —</span>
+    <span class="pill" id="pillAuto"><span class="dot d-off"></span> автодобавление: —</span>
+    <span class="pill" id="pillCams"><span class="dot d-off"></span> камеры: —</span>
+    <span class="pill" id="pillQueue"><span class="dot d-off"></span> очередь: —</span>
+    <span class="pill mut" id="pillUpd">—</span>
+    <button class="sm sec" onclick="btnLoad(this,()=>runCheck())">Проверить камеры</button>
+  </div>
+  <div class="user-badge" id="userBadge" style="display:none; align-items:center; gap:8px; margin-left:auto;">
+    <span class="pill" id="userRoleBadge" style="background:#212e3e; color:#58a6ff; font-weight:600;">👤 <span id="userLoginText">—</span> (<span id="userRoleText">—</span>)</span>
+    <button class="sm sec" id="logoutBtn" onclick="doLogout()">Выйти</button>
+  </div>
+</header>
+
+<!-- МОДАЛЬНОЕ ОКНО АВТОРИЗАЦИИ (ШАГ 1) -->
+<div id="loginModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(10,14,20,0.88); backdrop-filter:blur(6px); z-index:99999; align-items:center; justify-content:center;">
+  <div style="background:#161f2c; border:1px solid #303e50; border-radius:10px; width:360px; padding:28px 24px; box-shadow:0 16px 40px rgba(0,0,0,0.6);">
+    <div style="font-size:22px; font-weight:700; color:#58a6ff; margin-bottom:6px; text-align:center;">🅿️ Вход в систему</div>
+    <div style="font-size:12px; color:#8b949e; text-align:center; margin-bottom:18px;">Автоматизация УК «Северный Берег»</div>
+    <div id="loginError" style="display:none; background:rgba(248,81,73,0.15); border:1px solid #f85149; color:#f85149; border-radius:6px; padding:8px 12px; font-size:12px; margin-bottom:14px;"></div>
+    <form id="loginForm" onsubmit="event.preventDefault(); submitLogin();">
+      <div style="margin-bottom:14px;">
+        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Логин</label>
+        <input id="loginInput" type="text" autocomplete="username" required placeholder="admin или operator" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
+      </div>
+      <div style="margin-bottom:20px;">
+        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Пароль</label>
+        <input id="passwordInput" type="password" autocomplete="current-password" required placeholder="••••••••" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
+      </div>
+      <button type="submit" id="loginBtn" style="width:100%; background:#238636; border:1px solid #2ea043; color:#fff; border-radius:6px; padding:10px; font-size:14px; font-weight:600; cursor:pointer;">Войти в панель</button>
+    </form>
+  </div>
+</div>
+
+<!-- Переключатель модулей (One Dashboard) -->
+<div class="modtabs">
+  <div class="modtab active" data-m="parking" onclick="switchModule('parking')">🅿️ Парковки</div>
+  <div class="modtab" data-m="video" onclick="switchModule('video')">📹 Видеонаблюдение</div>
+  <div class="modtab" data-m="intercom" onclick="switchModule('intercom')">🚪 Домофония</div>
+  <div class="modtab" data-m="sales" onclick="switchModule('sales')">📈 Продажи</div>
+  <div class="modtab" data-m="system" onclick="switchModule('system')">⚙️ Система и Аудит</div>
+</div>
+
+<!-- ===================== МОДУЛЬ: ПАРКОВКИ ===================== -->
+<div class="module active" id="m-parking">
+
+<nav>
+  <div class="navb active" data-v="overview" onclick="go('overview')">Обзор</div>
+  <div class="navb" data-v="deals" onclick="go('deals')">Заявки</div>
+  <div class="navb" data-v="plates" onclick="go('plates')">Номера</div>
+  <div class="navb" data-v="journal" onclick="go('journal')">Журнал</div>
+  <div class="navb" data-v="backups" onclick="go('backups')">Бекапы</div>
+</nav>
+
+<div class="wrap">
+
+  <!-- ОБЗОР -->
+  <section id="v-overview" class="view active">
+    <div class="panel">
+      <h2 class="sec">Автодобавление из Битрикс24</h2>
+      <div class="switch">
+        <span id="asState" class="state st-off">выключено</span>
+        <button id="asToggle" class="ok admin-only" onclick="toggleAuto()">Включить</button>
+        <label class="mut admin-only"><input type="checkbox" id="dryChk" onchange="setDry()"> теневой режим (не менять данные)</label>
+        <span class="mut admin-only">интервал, с: <input id="asInterval" type="number" value="60" style="width:82px" onchange="setInterval()"></span>
+        <span class="sp admin-only"></span>
+        <button class="sec admin-only" onclick="btnLoad(this,()=>runOnce())">Прогнать очередь сейчас</button>
+        <button class="sec admin-only" onclick="btnLoad(this,()=>readOld())">Прочитать старые заявки</button>
+      </div>
+      <div class="hint">При запуске программы автодобавление ВСЕГДА выключено.
+      Рекомендуется начать с теневого режима — он ничего не меняет, только показывает действия.</div>
+    </div>
+
+    <div class="panel" id="haltPanel" style="display:none;border-color:var(--err)">
+      <h2 class="sec" style="color:var(--err)">⛔ Автодобавление остановлено</h2>
+      <div id="haltInfo" class="hint" data-no-collapse="1"></div>
+      <div class="toolbar" style="margin-top:8px">
+        <button class="sec sm" onclick="clearHalt()">Сбросить и включить заново</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Состояние системы</h2>
+      <div class="kpi" id="kpi"></div>
+      <div class="toolbar" style="margin-top:12px">
+        <button class="sec" onclick="btnLoad(this,()=>runDiag())">Запустить диагностику</button>
+        <span class="mut" id="diagSummary"></span>
+      </div>
+      <div id="diagList"></div>
+    </div>
+
+    <h2 class="sec">Камеры</h2>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <!-- ЗАЯВКИ -->
+  <section id="v-deals" class="view">
+    <div class="toolbar">
+      <select id="dealStatus" onchange="loadDeals()">
+        <option value="">все итоги обработки</option>
+        <option value="new">в очереди (ещё не обработана)</option>
+        <option value="processing">в работе в CRM</option>
+        <option value="done">выполненные</option>
+        <option value="error">ошибки</option>
+        <option value="review">на проверку</option>
+      </select>
+      <button class="sec sm" onclick="btnLoad(this,()=>runOnce())">Прогнать очередь</button>
+      <button class="sec sm" onclick="btnLoad(this,()=>readOld())">Прочитать старые</button>
+      <span class="sp"></span>
+      <span class="mut" id="dealsInfo"></span>
+    </div>
+    <div class="kpi" id="dealKpi" style="margin-bottom:12px"></div>
+    <div class="tablebox"><table><thead><tr>
+      <th>№ сделки<br><span class="mut" style="font-weight:400">в Битрикс24</span></th>
+      <th>Очередь</th><th>Что сделать</th><th>Номера</th>
+      <th>Машино-место</th><th>ФИО</th><th>Телефон</th>
+      <th>Паркинг</th><th>Примечание</th><th>Итог обработки</th>
+    </tr></thead><tbody id="dealRows"></tbody></table></div>
+    <div class="hint"><b>№ сделки</b> — идентификатор заявки в Битрикс24.
+    <b>Очередь</b> — стоит ли заявка СЕЙЧАС в очереди <code>C1:NEW</code> (её прогонит
+    автозакрытие). <b>Итог обработки</b> — что произошло при последнем реальном прогоне.
+    В теневом режиме заявка остаётся в очереди (ничего не меняется). Номера берутся из полей
+    «Добавить / удалить» — поддерживается и «Добавить ещё», и перечисление через запятую.
+    Текст вместо номера попадает в «Примечание» и даёт итог «на проверку».</div>
+  </section>
+
+  <!-- НОМЕРА -->
+  <section id="v-plates" class="view">
+    <div class="panel">
+      <h2 class="sec">Список номеров камеры</h2>
+      <div class="toolbar">
+        <span class="mut">Камера:</span>
+        <select id="camSel" onchange="loadDetails()"></select>
+        <input id="filter" placeholder="фильтр по номеру / владельцу" oninput="renderDetails()">
+        <button class="sec sm" onclick="btnLoad(this,()=>reloadDetails())">Обновить из камеры</button>
+        <span class="sp"></span>
+        <span class="mut" id="platesInfo"></span>
+      </div>
+      <div class="tablebox"><table><thead><tr>
+        <th style="width:46px">№</th><th>Госномер</th><th>Цвет</th>
+        <th>Место / ФИО</th><th>Телефон</th><th>Группа</th>
+      </tr></thead><tbody id="plateRows"></tbody></table></div>
+    </div>
+
+    <div class="panel admin-only">
+      <h2 class="sec">Ручная операция с номером</h2>
+      <div class="toolbar">
+        <span class="mut">Камера:</span>
+        <select id="mCam"></select>
+        <span class="mut">Операция:</span>
+        <select id="mOp" onchange="mOpChange()">
+          <option value="add">добавить номер</option>
+          <option value="change">сменить номер</option>
+          <option value="remove">удалить номер</option>
+        </select>
+      </div>
+      <div class="toolbar" style="margin-top:8px">
+        <input id="mPlate" placeholder="номер, напр. A000AA00">
+        <input id="mNew" placeholder="новый номер (только для смены)" style="display:none">
+        <input id="mPlace" placeholder="машино-место (в карточке)">
+        <input id="mOwner" placeholder="ФИО (Owner)">
+        <input id="mPhone" placeholder="телефон">
+        <button onclick="doManual()">Выполнить</button>
+      </div>
+      <div class="hint">Ручная операция выполняется СРАЗУ (реально). Цвет ставится «Прочее».
+      Используйте, если автодобавление не сработало.</div>
+      <div id="mResult" class="hint" data-no-collapse="1"></div>
+    </div>
+  </section>
+
+  <!-- ЖУРНАЛ -->
+  <section id="v-journal" class="view">
+    <div class="toolbar">
+      <span class="mut" id="stats"></span>
+      <span class="sp"></span>
+      <button class="sec sm" onclick="btnLoad(this,()=>loadReq().then(loadLog))">Обновить</button>
+    </div>
+    <h2 class="sec">Операции с номерами</h2>
+    <div class="tablebox"><table><thead><tr>
+      <th>Время</th><th>Заявка</th><th>Паркинг</th><th>Операция</th>
+      <th>Номер</th><th>Место</th><th>Результат</th><th>Режим</th><th>Источник</th>
+    </tr></thead><tbody id="reqrows"></tbody></table></div>
+
+    <h2 class="sec" style="margin-top:16px">Системный лог</h2>
+    <div class="tablebox"><div id="logLines" style="padding:10px"></div></div>
+  </section>
+
+  <!-- БЕКАПЫ -->
+  <section id="v-backups" class="view">
+    <div class="panel admin-only">
+      <h2 class="sec">Автобекап баз паркинга</h2>
+      <div class="switch">
+        <span id="bkState" class="state st-off">выключен</span>
+        <label class="mut"><input type="checkbox" id="bkEnabled" onchange="setBk()"> включить ежедневно</label>
+        <span class="mut">время: <input id="bkTime" type="time" value="03:00" onchange="setBk()"></span>
+        <span class="mut">хранить не более: <input id="bkKeep" type="number" min="0" max="999" style="width:64px" onchange="setBk()"> шт.</span>
+        <span class="sp"></span>
+        <button onclick="btnLoad(this,()=>runBackup())">Сделать бекап сейчас</button>
+      </div>
+      <div class="toolbar" style="margin-top:12px">
+        <span class="mut">Папка бекапа:</span>
+        <input id="bkDir" style="min-width:360px" onchange="setBk()">
+        <span class="mut" id="bkLast"></span>
+      </div>
+      <div class="toolbar" style="margin-top:8px">
+        <span class="mut">Папка для прямой загрузки:</span>
+        <input id="bkTpl" style="min-width:360px" onchange="setBk()">
+      </div>
+      <div class="hint">Бекап снимает списки номеров ВСЕХ камер и сохраняет JSON + SHA-256.
+      «Хранить не более» — лишние (самые старые) бекапы автоматически удаляются (0 = без лимита).
+      В папке прямой загрузки лежат CSV в формате камеры (Id…Remark) — их можно загрузить
+      в веб-интерфейсе камеры, минуя панель. Автобекап — раз в сутки в указанное время.</div>
+    </div>
+    <div class="toolbar">
+      <span class="mut" id="bkInfo"></span>
+      <span class="sp"></span>
+      <button class="sec sm" onclick="btnLoad(this,()=>loadBackups())">Обновить список</button>
+    </div>
+    <div class="tablebox"><table><thead><tr>
+      <th>Файл</th><th>Создан</th><th>Камер</th><th>Номеров</th><th>Размер</th><th>Действия</th>
+    </tr></thead><tbody id="bkRows"></tbody></table></div>
+
+    <div class="panel" style="margin-top:16px">
+      <h2 class="sec">Файлы для прямой загрузки в камеру</h2>
+      <div class="hint">CSV в формате камеры по каждой камере. Скачайте и загрузите в веб-интерфейсе
+      камеры (AI → управление номерами → импорт), если нужно обойти панель.</div>
+      <div class="toolbar"><span class="mut" id="bkTplInfo"></span><span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadImports())">Обновить</button></div>
+      <div class="tablebox"><table><thead><tr>
+        <th>Файл</th><th>Изменён</th><th>Размер</th><th>Скачать</th>
+      </tr></thead><tbody id="impRows"></tbody></table></div>
+    </div>
+  </section>
+</div>
+</div>
+<!-- ===================== /МОДУЛЬ: ПАРКОВКИ ===================== -->
+
+<!-- ===================== МОДУЛЬ: ДОМОФОНИЯ ===================== -->
+<div class="module" id="m-intercom">
+
+<div id="faceModal" onclick="hideFace()" style="display:none;position:fixed;inset:0;
+  background:rgba(0,0,0,.75);z-index:9999;align-items:center;justify-content:center">
+  <img id="faceBig" alt="фото лица" style="max-width:92vw;max-height:92vh;
+    background:#fff;padding:8px;border-radius:8px">
+</div>
+
+<nav>
+  <div class="navb active" data-iv="doverview" onclick="igo('doverview')">Обзор</div>
+  <div class="navb" data-iv="ddevices" onclick="igo('ddevices')">Устройства</div>
+  <div class="navb" data-iv="devents" onclick="igo('devents')">События</div>
+  <div class="navb" data-iv="daccess" onclick="igo('daccess')">Доступ лиц</div>
+  <div class="navb" data-iv="djournal" onclick="igo('djournal')">Журнал</div>
+</nav>
+
+<div class="wrap">
+
+  <!-- ДОМОФОНИЯ: ОБЗОР -->
+  <section id="v-doverview" class="view active">
+    <div class="panel">
+      <h2 class="sec">🚪 Домофония (Beward) — состояние</h2>
+      <div class="toolbar">
+        <button onclick="btnLoad(this,()=>icCheckAll())">Проверить панели</button>
+        <span class="mut" id="icInfo">нажмите «Проверить панели»</span>
+      </div>
+      <div class="kpi" id="icKpi"></div>
+      <div class="hint">Панели Beward DKS20211 (SIP-вызывные). Только чтение:
+      статус, модель, прошивка. Настройки SIP здесь недоступны.</div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Просмотр логов домофона</h2>
+      <div class="toolbar">
+        <span class="mut">Панель:</span>
+        <select id="icLogDev" style="min-width:420px"></select>
+        <button onclick="icLoadLogs()">Показать логи</button>
+        <a id="icLogDl" class="mut" href="#" style="padding-left:6px">⬇ Скачать TXT</a>
+        <span class="sp"></span>
+        <span class="mut" id="icLogInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:520px">
+        <table><thead><tr>
+          <th style="width:170px">Время</th><th style="width:70px">Тип</th>
+          <th style="width:70px">Ур.</th><th>Событие</th>
+        </tr></thead><tbody id="icLogRows"></tbody></table></div>
+      <div class="hint">Показаны <b>все</b> события лога панели (открытия двери,
+      вызовы, ошибки, в т.ч. SIP). Данные читаются напрямую с домофона.</div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Автосбор логов (каждые 5 минут)</h2>
+      <div class="toolbar">
+        <button onclick="btnLoad(this,()=>icCollectNow())">Собрать сейчас</button>
+        <button onclick="btnLoad(this,()=>icLoadLogFiles())">Обновить список</button>
+        <span class="sp"></span><span class="mut" id="icFilesInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:280px">
+        <table><thead><tr>
+          <th>Файл</th><th style="width:150px">Время</th>
+          <th style="width:90px">Размер</th><th style="width:90px"></th>
+        </tr></thead><tbody id="icFilesRows"></tbody></table></div>
+      <div class="hint">Логи всех панелей сохраняются в папку
+      <span class="num">services/parking/intercom-logs</span> и хранят историю.
+      Сбор запускается автоматически раз в 5 минут.</div>
+    </div>
+  </section>
+
+  <!-- ДОМОФОНИЯ: УСТРОЙСТВА -->
+  <section id="v-ddevices" class="view">
+    <div class="panel">
+      <h2 class="sec">Устройства</h2>
+      <div class="toolbar">
+        <button onclick="btnLoad(this,()=>icCheckAll(true))">Проверить панели</button>
+        <span class="sp"></span><span class="mut" id="icDevInfo"></span>
+      </div>
+      <div class="tablebox"><table><thead><tr>
+        <th>Объект</th><th>Подъезд</th><th>IP</th><th>Статус</th>
+        <th>Модель</th><th>Прошивка</th><th>Uptime</th><th>Логи</th>
+      </tr></thead><tbody id="icDevRows"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ДОМОФОНИЯ: СОБЫТИЯ -->
+  <section id="v-devents" class="view">
+    <div class="panel">
+      <h2 class="sec">События</h2>
+      <div class="hint">Логи открываются в разделе <b>«Обзор»</b> → «Просмотр логов
+      домофона». Здесь позже добавим сводку по всем панелям.</div>
+    </div>
+  </section>
+
+  <!-- ДОМОФОНИЯ: ДОСТУП ЛИЦ -->
+  <section id="v-daccess" class="view">
+
+    <div class="panel">
+      <h2 class="sec">🏠 Автодобавление лиц по заявкам (Битрикс → домофоны)</h2>
+      <div class="toolbar">
+        <button onclick="btnLoad(this,()=>icRun(0))">Прогнать (теневой)</button>
+        <button onclick="btnLoad(this,()=>icRun(1))" style="border-color:var(--err)">Прогнать БОЕВОЙ</button>
+        <label class="mut"><input type="checkbox" id="icAuto" onchange="icAutoToggle()"> авто</label>
+        <span class="sp"></span>
+        <span class="mut" id="icDealsInfo"></span>
+      </div>
+      <div class="kpi" id="icDealsKpi"></div>
+      <div class="hint">Обрабатываются заявки воронок <b>ДОМОФОНИЯ-регистрация</b> и
+      <b>ДОМОФОНИЯ БЕСПЛ.</b> только по нашим адресам (панели Beward). Заявки по чужим
+      домофонам (напр. МАРШАЛ) пропускаются. Фото берётся из поля «Фото в анфас».</div>
+      <div class="tablebox" style="max-height:420px;margin-top:8px">
+        <table><thead><tr>
+          <th style="width:80px">Заявка</th><th style="width:90px">Очередь</th>
+          <th>Адрес</th><th style="width:60px">кв.</th>
+          <th style="width:160px">Панель</th><th style="width:70px">Фото</th>
+          <th>ФИО</th><th style="width:110px">Итог</th>
+        </tr></thead><tbody id="icDealsRows"></tbody></table></div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">👤 Добавить лицо</h2>
+      <div class="toolbar">
+        <input id="faName" placeholder="ФИО (например: Иванов Иван Иванович)"
+               style="min-width:300px">
+        <input id="faPhone" placeholder="телефон" class="num" style="width:150px">
+        <input id="faAddr" placeholder="квартира/адрес" style="width:180px">
+        <select id="faGender" style="width:130px">
+          <option value="0">мужской</option><option value="1">женский</option>
+        </select>
+      </div>
+      <div class="toolbar" style="margin-top:8px">
+        <input type="file" id="faPhotoFile" accept="image/jpeg,.jpg,.jpeg"
+               style="min-width:320px">
+        <span class="mut">фото обязательно · JPEG с лицом</span>
+      </div>
+      <div class="toolbar" style="margin-top:8px">
+        <span class="mut">Куда добавить:</span>
+        <select id="faTarget" onchange="faTargetChange()" style="width:200px">
+          <option value="one">одна панель</option>
+          <option value="all">ВСЕ домофоны (сотрудник)</option>
+        </select>
+        <select id="faDev" style="min-width:380px"></select>
+        <button onclick="faAdd()">➕ Добавить лицо</button>
+        <span class="sp"></span><span class="mut" id="faInfo"></span>
+      </div>
+      <div class="hint">«ВСЕ домофоны» — добавление на все панели сразу
+      (для сотрудников компании). <b>Фото обязательно</b> — панель принимает только
+      реальный снимок лица (JPEG). Дополнительно можно указать путь к файлу на сервере:</div>
+      <div class="toolbar" style="margin-top:6px">
+        <input id="faPhoto" placeholder="необязательно: путь к фото на сервере (C:\foto\ivanov.jpg)"
+               style="min-width:420px">
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">🔎 Найти и удалить по ФИО (со всех домофонов)</h2>
+      <div class="toolbar">
+        <input id="fdQuery" placeholder="фамилия или часть ФИО" style="min-width:300px">
+        <button onclick="btnLoad(this,()=>fdSearch())">Найти</button>
+        <button onclick="btnLoad(this,()=>fdRemoveAll())" style="border-color:var(--err)">🗑 Удалить все найденные</button>
+        <span class="sp"></span><span class="mut" id="fdInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:320px">
+        <table><thead><tr>
+          <th style="width:56px">Фото</th><th style="width:60px">ID</th><th>ФИО</th>
+          <th style="width:150px">Телефон</th>
+          <th style="width:140px">Адрес</th><th>Объект</th><th style="width:80px"></th>
+        </tr></thead><tbody id="fdRows"></tbody></table></div>
+      <div class="hint">Например, сотрудник уволился — введите его ФИО, нажмите «Найти»,
+      затем «Удалить все найденные». Лицо будет удалено со всех домофонов, где оно есть.</div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">📄 Отчёты по домофонам (ФИО + фото для сверки)</h2>
+      <div class="toolbar">
+        <span class="mut">Панель:</span>
+        <select id="rpDev" style="min-width:420px"></select>
+        <button onclick="rpOpen()">Открыть отчёт</button>
+        <button onclick="rpDownload()">⬇ Скачать отчёт (HTML)</button>
+        <button onclick="rpOpenAll()">Сводка по всем панелям</button>
+        <span class="sp"></span><span class="mut" id="rpInfo"></span>
+      </div>
+      <div class="hint">Отчёт открывается в новой вкладке: таблица со <b>всеми</b> лицами
+      панели (фото, ФИО, телефон, адрес, дата регистрации). Кнопка «Скачать» сохраняет
+      HTML-файл с встроенными фото — удобно распечатать и сверить, кто уволился.
+      Если отчёт по всем панелям грузится долго, используйте отчёт по одной панели.</div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">База лиц панели</h2>
+      <div class="toolbar">
+        <span class="mut">Панель:</span>
+        <select id="flDev" style="min-width:420px"></select>
+        <button onclick="btnLoad(this,()=>flLoad())">Показать лиц</button>
+        <span class="sp"></span><span class="mut" id="flInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:480px">
+        <table><thead><tr>
+          <th style="width:56px">Фото</th><th style="width:60px">ID</th><th>ФИО</th>
+          <th style="width:150px">Телефон</th>
+          <th style="width:150px">Адрес</th><th style="width:170px">Регистрация</th>
+          <th style="width:80px"></th>
+        </tr></thead><tbody id="flRows"></tbody></table></div>
+      <div class="hint">Лица, зарегистрированные в конкретной панели (только чтение
+      списка). Удаление — по кнопке справа от строки. Действие изменяет базу лиц панели.</div>
+    </div>
+  </section>
+
+  <!-- ДОМОФОНИЯ: ЖУРНАЛ -->
+  <section id="v-djournal" class="view">
+    <div class="panel">
+      <h2 class="sec">Журнал</h2>
+      <div class="hint">Системный лог модуля домофонии. Раздел пуст — наполним на
+      следующем этапе.</div>
+    </div>
+  </section>
+
+</div>
+</div>
+<!-- ===================== /МОДУЛЬ: ДОМОФОНИЯ ===================== -->
+
+<!-- ===================== МОДУЛЬ: ВИДЕОНАБЛЮДЕНИЕ ===================== -->
+<div class="module" id="m-video">
+
+<nav>
+  <div class="navb active" data-vv="voverview" onclick="vgo('voverview')">Обзор и Статус</div>
+  <div class="navb" data-vv="vdeals" onclick="vgo('vdeals')">Заявки на видео</div>
+  <div class="navb" data-vv="vocr" onclick="vgo('vocr')">OCR и Документы</div>
+  <div class="navb" data-vv="vipeye" onclick="vgo('vipeye')">Псевдопользователи IPEYE</div>
+  <div class="navb" data-vv="vjournal" onclick="vgo('vjournal')">Журнал операций</div>
+</nav>
+
+<div class="wrap">
+  <!-- ВИДЕО: ОБЗОР -->
+  <section id="v-voverview" class="view active">
+    <div class="panel">
+      <h2 class="sec">📹 Видеонаблюдение (IPEYE) — Состояние сервиса</h2>
+      <div class="toolbar">
+        <button onclick="btnLoad(this,()=>loadVideoStatus())">Обновить статус</button>
+        <button class="sec" onclick="btnLoad(this,()=>triggerVideoCycle())">Запустить цикл обработки</button>
+        <span class="sp"></span>
+        <span class="mut" id="videoStatusInfo">нажмите «Обновить статус»</span>
+      </div>
+      <div class="kpi" id="videoKpi"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h2 class="sec">Подсистемы видеонаблюдения</h2>
+        <div id="videoSubsystemsList"></div>
+      </div>
+      <div class="panel">
+        <h2 class="sec">Сводка автоматической верификации</h2>
+        <div class="hint" style="font-size:13px;line-height:1.6">
+          <div style="margin-bottom:6px">✅ <b>PASS</b> — Автоматический допуск выдан (ЕГРН подтвержден, камеры назначены).</div>
+          <div style="margin-bottom:6px">⚠️ <b>REVIEW</b> — Требуется участие инженера (несовпадение ФИО заявителя или нет группы камер).</div>
+          <div>⛔ <b>FAIL</b> — Ошибка обработки или отказ.</div>
+        </div>
+        <div id="videoVerdictBreakdown" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ВИДЕО: ЗАЯВКИ -->
+  <section id="v-vdeals" class="view">
+    <div class="toolbar">
+      <select id="videoDealFilter" onchange="filterVideoDeals()">
+        <option value="">все вердикты</option>
+        <option value="PASS">PASS (выдан допуск)</option>
+        <option value="REVIEW">REVIEW (ручная проверка)</option>
+        <option value="FAIL">FAIL (ошибка)</option>
+      </select>
+      <button class="sec sm" onclick="btnLoad(this,()=>loadVideoDeals())">Обновить список</button>
+      <span class="sp"></span>
+      <span class="mut" id="videoDealsInfo"></span>
+    </div>
+    <div class="tablebox">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:110px">№ Сделки</th>
+            <th style="width:110px">Вердикт</th>
+            <th style="width:140px">Статус</th>
+            <th>Причины / Детали проверки</th>
+            <th style="width:100px">Дом</th>
+            <th style="width:160px">Создана</th>
+            <th style="width:120px">Действие</th>
+          </tr>
+        </thead>
+        <tbody id="videoDealsRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ВИДЕО: OCR И ДОКУМЕНТЫ -->
+  <section id="v-vocr" class="view">
+    <div class="panel">
+      <h2 class="sec">Движок распознавания документов (RussianDocsOCR / PaddleOCR)</h2>
+      <div class="toolbar">
+        <button onclick="checkOcrHealth()">Проверить движок OCR</button>
+        <span class="mut" id="ocrInfo">Порт :8011 (FastAPI uv/Uvicorn)</span>
+      </div>
+      <div class="hint">Сервис OCR запускается в изолированном окружении Python 3.12 (docs/engineering-standards.md §0, §5).
+      Распознает выписки ЕГРН (включая сканы/фото), сверяет собственников и извлекает реквизиты паспорта.</div>
+      <div id="ocrEnginesBox" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <!-- ВИДЕО: ПСЕВДОПОЛЬЗОВАТЕЛИ IPEYE -->
+  <section id="v-vipeye" class="view">
+    <div class="panel">
+      <h2 class="sec">Облачный шлюз IPEYE</h2>
+      <div class="hint">Управление учетными записями жильцов в облаке IPEYE. Пароли жильцов не хранятся (152-ФЗ),
+      доступ выдается через генерацию псевдопользователей с привязкой камер дома.</div>
+      <div class="tablebox" style="margin-top:12px">
+        <table>
+          <thead>
+            <tr><th>Псевдопользователь</th><th>Дом / Адрес</th><th>Камеры</th><th>Архив</th><th>Статус</th></tr>
+          </thead>
+          <tbody id="ipeyeUsersRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ВИДЕО: ЖУРНАЛ -->
+  <section id="v-vjournal" class="view">
+    <div class="toolbar">
+      <span class="mut">Журнал переходов конечного автомата services/video-access</span>
+      <span class="sp"></span>
+      <button class="sec sm" onclick="btnLoad(this,()=>loadVideoJournal())">Обновить</button>
+    </div>
+    <div class="tablebox" style="max-height:500px">
+      <table>
+        <thead>
+          <tr><th style="width:160px">Время</th><th style="width:100px">№ Сделки</th><th style="width:140px">Шаг</th><th style="width:100px">Статус</th><th>Результат</th></tr>
+        </thead>
+        <tbody id="videoJournalRows"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</div>
+<!-- ===================== /МОДУЛЬ: ВИДЕОНАБЛЮДЕНИЕ ===================== -->
+
+<!-- ===================== МОДУЛЬ: ПРОДАЖИ ===================== -->
+<div class="module" id="m-sales">
+
+<div class="wrap">
+  <section id="v-sales" class="view active">
+    <div class="panel">
+      <h2 class="sec">📈 Статистика продаж по услугам (из Битрикс24)</h2>
+      <div class="toolbar">
+        <span class="mut">Период:</span>
+        <select id="slMonths" onchange="slLoad()">
+          <option value="0">всё время</option>
+          <option value="1">последний месяц</option>
+          <option value="3">последние 3 месяца</option>
+          <option value="6">последние 6 месяцев</option>
+          <option value="12">последние 12 месяцев</option>
+        </select>
+        <button onclick="btnLoad(this,()=>slLoad(true))">Обновить</button>
+        <button onclick="slReport()">Открыть отчёт</button>
+        <button onclick="slDownload()">⬇ Скачать отчёт (HTML)</button>
+        <span class="sp"></span><span class="mut" id="slInfo"></span>
+      </div>
+      <div class="kpi" id="slKpi"></div>
+      <div class="hint">Услуга берётся из товарных позиций сделки. Учитываются только
+      успешные сделки (стадия «Исполнено»). Данные читаются из Битрикс24; первый сбор
+      может занять до минуты, далее — из кэша (30 мин).</div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">По услугам</h2>
+      <div class="tablebox" style="max-height:480px">
+        <table><thead><tr>
+          <th style="width:40px">#</th><th>Услуга</th>
+          <th style="width:90px" class="num">Продаж</th>
+          <th style="width:90px" class="num">Кол-во</th>
+          <th style="width:150px" class="num">Выручка</th>
+        </tr></thead><tbody id="slRows"></tbody></table></div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Динамика по месяцам (выручка, ₽)</h2>
+      <div class="tablebox" style="max-height:420px">
+        <table><thead><tr id="slDynHead"></tr></thead>
+          <tbody id="slDynRows"></tbody></table></div>
+      <div class="hint">Строки — услуги, столбцы — месяцы. Пустая таблица —
+      либо нет продаж за период, либо у сделок не заполнены товарные позиции.</div>
+    </div>
+  </section>
+</div>
+</div>
+<!-- ===================== /МОДУЛЬ: ПРОДАЖИ ===================== -->
+
+<!-- ===================== МОДУЛЬ: СИСТЕМА И АУДИТ ===================== -->
+<div class="module" id="m-system">
+
+<nav>
+  <div class="navb active" data-sv="soverview" onclick="sgo('soverview')">Здоровье сервисов</div>
+  <div class="navb" data-sv="saudit" onclick="sgo('saudit')">Сквозной аудит-лог</div>
+</nav>
+
+<div class="wrap">
+  <!-- СИСТЕМА: ОБЗОР -->
+  <section id="v-soverview" class="view active">
+    <div class="panel">
+      <h2 class="sec">Состояние микросервисов экосистемы Bitrix-Auto</h2>
+      <div class="toolbar">
+        <button onclick="btnLoad(this,()=>loadSystemStatus())">Опросить все сервисы</button>
+        <span class="sp"></span>
+        <span class="mut" id="systemStatusTime"></span>
+      </div>
+      <div class="cards" id="systemServiceCards"></div>
+    </div>
+  </section>
+
+  <!-- СИСТЕМА: АУДИТ -->
+  <section id="v-saudit" class="view">
+    <div class="toolbar">
+      <span class="mut">Фильтр сервиса:</span>
+      <select id="auditServiceFilter" onchange="renderSystemAudit()">
+        <option value="">все сервисы</option>
+        <option value="ui">Панель управления (UI)</option>
+        <option value="sync">Синхронизация CRM</option>
+        <option value="camera">Камеры ANPR</option>
+        <option value="intercom">Домофония</option>
+        <option value="video">Видеонаблюдение</option>
+      </select>
+      <span class="sp"></span>
+      <button class="sec sm" onclick="btnLoad(this,()=>loadSystemAudit())">Обновить аудит</button>
+    </div>
+    <div class="tablebox" style="max-height:540px">
+      <table>
+        <thead><tr><th style="width:160px">Время</th><th style="width:80px">Уровень</th><th style="width:110px">Источник</th><th>Событие</th></tr></thead>
+        <tbody id="systemAuditRows"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</div>
+<!-- ===================== /МОДУЛЬ: СИСТЕМА И АУДИТ ===================== -->
+
+<script>
+let DETAILS=[];
+const API_BASE = '/api/v1/parking';
+function apiUrl(u){
+  if (typeof u === 'string') {
+    if (u.startsWith('/api/v1/')) return u;
+    if (u.startsWith('/api/video/') || u.startsWith('/api/v1/video/')) {
+      return '/api/v1/video' + u.replace(/^\/api(\/v1)?\/video/, '');
+    }
+    if (u.startsWith('/api/system/') || u.startsWith('/api/v1/system/')) {
+      return '/api/v1/system' + u.replace(/^\/api(\/v1)?\/system/, '');
+    }
+    if (u.startsWith('/api/')) return API_BASE + u.slice(4);
+  }
+  return u;
+}
+/* ---- прогресс загрузки данных ---- */
+let _pgCount = 0;
+function progressStart(){
+  _pgCount++;
+  const el = document.getElementById('progress');
+  if (el) el.classList.add('active');
+}
+function progressStop(){
+  _pgCount = Math.max(0, _pgCount - 1);
+  if (_pgCount === 0){
+    const el = document.getElementById('progress');
+    if (el) el.classList.remove('active');
+  }
+}
+/* кнопка с локальным прогрессом: btnLoad(btn, fn) — блокирует кнопку и
+   показывает «загрузка…», пока выполняется асинхронная fn(). */
+async function btnLoad(btn, fn){
+  const b = (typeof btn === 'string') ? document.getElementById(btn) : btn;
+  const prev = b ? b.dataset.prev || b.textContent : '';
+  if (b){ b.dataset.prev = b.textContent; b.disabled = true; b.textContent = '⏳ загрузка…'; }
+  progressStart();
+  try {
+    return await fn();
+  } finally {
+    progressStop();
+    if (b){ b.disabled = false; b.textContent = prev; }
+  }
+}
+async function j(u,opt){
+  const headers = (opt && opt.headers) || {};
+  if (!headers['X-Request-ID']) {
+    headers['X-Request-ID'] = 'ui-' + Math.random().toString(36).substring(2, 10);
+  }
+  const opts = Object.assign({}, opt, { headers });
+  progressStart();
+  let r;
+  try {
+    r = await fetch(apiUrl(u), opts);
+  } finally {
+    progressStop();
+  }
+  if (r.status === 401 && !u.includes('/auth/')) {
+    CURRENT_USER = null;
+    renderUserBadge();
+    showLoginModal('Сессия истекла или требуется авторизация');
+    throw new Error('Unauthorized');
+  }
+  if (r.status === 403) {
+    const errData = await r.json().catch(() => ({}));
+    alert('⛔ Доступ ограничен: ' + (errData.detail || 'Недостаточно прав для выполнения действия'));
+    throw new Error('Forbidden');
+  }
+  return r.json();
+}
+
+/* ---- сворачивание статических подсказок в иконку «?» ---- */
+function collapseHints(){
+  document.querySelectorAll('.hint').forEach(h=>{
+    if (h.closest('.hintwrap')) return;       // уже свёрнуто
+    if (h.dataset.noCollapse === '1') return; // динамические (статусы/ошибки)
+    if (h.querySelector('.hintwrap')) return; // внутри уже есть свои
+    const wrap = document.createElement('span');
+    wrap.className = 'hintwrap';
+    const icon = document.createElement('span');
+    icon.className = 'hinticon';
+    icon.tabIndex = 0;
+    icon.textContent = '?';
+    icon.setAttribute('role','button');
+    icon.setAttribute('aria-label','подсказка');
+    const pop = document.createElement('span');
+    pop.className = 'hintpop';
+    pop.innerHTML = h.innerHTML;             // подсказка сохраняется полностью
+    wrap.appendChild(icon);
+    wrap.appendChild(pop);
+    h.classList.add('hintcollapsed');
+    h.innerHTML = '';
+    h.appendChild(wrap);
+    h.style.marginTop = '4px';
+  });
+}
+
+let CURRENT_USER = null;
+
+async function checkAuth(){
+  try {
+    const res = await fetch('/api/v1/auth/me');
+    const data = await res.json();
+    if(data && data.authenticated){
+      CURRENT_USER = data;
+      renderUserBadge();
+      hideLoginModal();
+      return true;
+    }
+  } catch(e) {}
+  showLoginModal();
+  return false;
+}
+
+function renderUserBadge(){
+  const b = document.getElementById('userBadge');
+  if(!b) return;
+  if(CURRENT_USER && CURRENT_USER.authenticated){
+    b.style.display = 'inline-flex';
+    document.getElementById('userLoginText').textContent = CURRENT_USER.user;
+    document.getElementById('userRoleText').textContent = CURRENT_USER.role;
+    const isAdmin = CURRENT_USER.role === 'admin';
+    document.querySelectorAll('.admin-only').forEach(el => {
+      el.style.display = isAdmin ? '' : 'none';
+    });
+  } else {
+    b.style.display = 'none';
+  }
+}
+
+function showLoginModal(msg){
+  const m = document.getElementById('loginModal');
+  if(m) {
+    m.style.display = 'flex';
+    const err = document.getElementById('loginError');
+    if(msg){
+      err.textContent = msg;
+      err.style.display = 'block';
+    } else {
+      err.style.display = 'none';
+    }
+  }
+}
+
+function hideLoginModal(){
+  const m = document.getElementById('loginModal');
+  if(m) m.style.display = 'none';
+}
+
+async function submitLogin(){
+  const loginInput = document.getElementById('loginInput');
+  const passwordInput = document.getElementById('passwordInput');
+  const err = document.getElementById('loginError');
+  const btn = document.getElementById('loginBtn');
+  err.style.display = 'none';
+  btn.disabled = true;
+  btn.textContent = 'Вход...';
+
+  try {
+    const res = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: loginInput.value, password: passwordInput.value })
+    });
+    const data = await res.json();
+    if(res.ok && data.ok){
+      CURRENT_USER = { authenticated: true, user: data.user, role: data.role };
+      renderUserBadge();
+      hideLoginModal();
+      passwordInput.value = '';
+      loadStatus(); loadAuto(); loadHeader(); loadQueue(); loadDeals();
+    } else {
+      err.textContent = data.detail || 'Неверный логин или пароль';
+      err.style.display = 'block';
+    }
+  } catch(e) {
+    err.textContent = 'Ошибка сети: ' + e.message;
+    err.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Войти в панель';
+  }
+}
+
+async function doLogout(){
+  try {
+    await fetch('/api/v1/auth/logout', { method: 'POST' });
+  } catch(e) {}
+  CURRENT_USER = null;
+  renderUserBadge();
+  showLoginModal('Вы вышли из системы');
+}
+function fmt(ts){return ts?new Date(ts*1000).toLocaleString('ru-RU'):'—'}
+function esc(s){return (s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&','<':'<','>':'>','"':'"'}[c]))}
+function opName(o){return {add:'добавить',remove:'удалить',change:'сменить',unknown:'—'}[o]||o||'—'}
+function stageName(s){return {'C1:NEW':'новая','C1:EXECUTING':'в работе',
+  'C1:WON':'исполнено','C1:LOSE':'не исполнено','C1:UC_Z3EIMF':'возврат',
+  'C1:UC_RDQTJD':'нужны документы','C1:UC_KA4QAU':'проверка документов'}[s]||s||'—'}
+function badge(r,map){const m=map[r]||['b-mut',r];return `<span class="badge ${m[0]}">${m[1]}</span>`}
+function pill(id,cls,text){const el=document.getElementById(id);el.className='pill '+(cls||'');el.innerHTML=text}
+
+/* ---- переключение модулей (One Dashboard) ---- */
+let MODULE='parking';
+function switchModule(m){
+  MODULE=m;
+  document.querySelectorAll('.modtab').forEach(e=>e.classList.toggle('active',e.dataset.m===m));
+  document.querySelectorAll('.module').forEach(e=>e.classList.toggle('active',e.id==='m-'+m));
+  const titles = {
+    parking: '🅿️ Центр управления — Парковки',
+    video: '📹 Центр управления — Видеонаблюдение',
+    intercom: '🚪 Центр управления — Домофония',
+    sales: '📈 Центр управления — Продажи услуг',
+    system: '⚙️ Центр управления — Система и Аудит'
+  };
+  document.getElementById('brand').textContent = titles[m] || '🏢 Bitrix-Auto';
+  document.getElementById('pills').style.opacity = (m==='parking'?'1':'.35');
+  if(m==='video'){ vgo('voverview'); }
+  if(m==='system'){ sgo('soverview'); }
+  if(m==='intercom'){ igo('doverview'); }
+  if(m==='sales'){ slLoad(); }
+}
+/* ---- продажи ---- */
+function money(v){return (Number(v)||0).toLocaleString('ru-RU')+' ₽'}
+async function slLoad(refresh){
+  const months=document.getElementById('slMonths').value;
+  document.getElementById('slInfo').textContent=(refresh?'обновляю из Битрикса…':'собираю данные…');
+  const d=await j('/api/sales/stats?months='+months+(refresh?'&refresh=1':''));
+  if(d.error){document.getElementById('slInfo').textContent='ошибка: '+d.error;return}
+  const t=d.totals||{};
+  document.getElementById('slKpi').innerHTML=`
+    <div class="box"><div class="v">${t.services||0}</div><div class="l">услуг</div></div>
+    <div class="box"><div class="v">${t.count||0}</div><div class="l">продаж</div></div>
+    <div class="box"><div class="v">${money(t.amount)}</div><div class="l">выручка</div></div>
+    <div class="box"><div class="v">${d.deals_scanned||0}</div><div class="l">сделок просмотрено</div></div>`;
+  document.getElementById('slInfo').textContent=(d.from_cache?'из кэша · ':'')+'сформировано: '+(d.generated||'');
+  const svc=d.services||[];
+  document.getElementById('slRows').innerHTML=svc.map((s,i)=>`<tr>
+    <td class="mut">${i+1}</td><td>${esc(s.service)}</td>
+    <td class="num">${s.count}</td><td class="num">${Math.round(s.qty)}</td>
+    <td class="num">${money(s.amount)}</td></tr>`).join('')
+    ||'<tr><td colspan="5" class="empty">нет данных за период</td></tr>';
+  const monthsL=d.months||[], bm=d.by_month||{};
+  document.getElementById('slDynHead').innerHTML='<th>Услуга</th>'
+    +monthsL.map(m=>`<th class="num">${esc(m)}</th>`).join('');
+  document.getElementById('slDynRows').innerHTML=svc.map(s=>`<tr>
+    <td>${esc(s.service)}</td>`
+    +monthsL.map(m=>{const v=(bm[m]||{})[s.service]||0;
+      return `<td class="num">${v?Math.round(v).toLocaleString('ru-RU'):'—'}</td>`}).join('')
+    +'</tr>').join('')||'<tr><td class="empty">нет данных</td></tr>';
+}
+function slReport(){
+  const months=document.getElementById('slMonths').value;
+  window.open('/api/sales/report?months='+months,'_blank');
+}
+function slDownload(){
+  const months=document.getElementById('slMonths').value;
+  window.location='/api/sales/report?months='+months+'&download=1';
+}
+function switchView(prefix, navAttr, v){
+  const mod = document.getElementById('m-'+MODULE);
+  mod.querySelectorAll('.navb').forEach(e=>e.classList.toggle('active',e.dataset[navAttr]===v));
+  mod.querySelectorAll('.view').forEach(e=>e.classList.toggle('active',e.id==='v-'+v));
+}
+
+/* ---- навигация ---- */
+function go(v){
+  switchView('parking','v',v);
+  if(v==='deals')loadDeals();
+  if(v==='plates')loadDetails();
+  if(v==='journal'){loadReq();loadLog()}
+  if(v==='backups'){loadBackup();loadBackups();loadImports()}
+}
+/* ---- навигация домофонии ---- */
+function igo(v){
+  switchView('intercom','iv',v);
+  if(v==='doverview'){icFillDevSelect();icLoadLogFiles()}
+  if(v==='ddevices'){icCheckAll(true)}
+  if(v==='daccess'){faEnsureDevs();icLoadDeals()}
+}
+
+/* ---- навигация видеонаблюдения ---- */
+function vgo(v){
+  switchView('video','vv',v);
+  if(v==='voverview')loadVideoStatus();
+  if(v==='vdeals')loadVideoDeals();
+  if(v==='vocr')loadVideoStatus();
+  if(v==='vipeye')loadIpeyeUsers();
+  if(v==='vjournal')loadVideoJournal();
+}
+
+/* ---- навигация системы ---- */
+function sgo(v){
+  switchView('system','sv',v);
+  if(v==='soverview')loadSystemStatus();
+  if(v==='saudit')loadSystemAudit();
+}
+
+/* ===================== ЛОГИКА: ВИДЕОНАБЛЮДЕНИЕ ===================== */
+let VIDEO_DEALS_ALL=[];
+
+async function loadVideoStatus(){
+  const infoEl = document.getElementById('videoStatusInfo');
+  if(infoEl) infoEl.textContent = 'опрос...';
+  const data = await j('/api/v1/video/status');
+  if(infoEl) infoEl.textContent = data.online ? '🟢 служба активна' : '🟠 служба не запущена (локальное хранилище)';
+
+  const stats = data.stats || {};
+  const kpiEl = document.getElementById('videoKpi');
+  if(kpiEl){
+    kpiEl.innerHTML = `
+      <div class="box"><div class="v">${stats.total||0}</div><div class="l">Всего заявок</div></div>
+      <div class="box"><div class="v" style="color:var(--ok)">${stats.pass||0}</div><div class="l">Выдано (PASS)</div></div>
+      <div class="box"><div class="v" style="color:var(--warn)">${stats.review||0}</div><div class="l">На проверку (REVIEW)</div></div>
+      <div class="box"><div class="v" style="color:var(--err)">${stats.fail||0}</div><div class="l">Ошибок (FAIL)</div></div>
+    `;
+  }
+
+  const subsEl = document.getElementById('videoSubsystemsList');
+  if(subsEl && data.subsystems){
+    subsEl.innerHTML = Object.entries(data.subsystems).map(([k, s]) => {
+      const dot = s.ok ? '<span class="dot d-ok"></span>' : '<span class="dot d-warn"></span>';
+      return `<div class="chk"><span>${dot} <b>${esc(s.name)}</b></span><span class="mut">${esc(s.info)}</span></div>`;
+    }).join('');
+  }
+
+  const ocrBox = document.getElementById('ocrEnginesBox');
+  if(ocrBox){
+    ocrBox.innerHTML = `
+      <div class="chk"><span><b>Сервис OCR:</b></span><span class="mut">${esc(data.subsystems?.ocr?.info || 'порт 8011')}</span></div>
+      <div class="chk"><span><b>Режим работы:</b></span><span class="badge b-ok">${esc(data.mode || 'shadow')}</span></div>
+      <div class="chk"><span><b>База данных:</b></span><span class="mut">${esc(data.db_path || '—')}</span></div>
+    `;
+  }
+}
+
+async function triggerVideoCycle(){
+  if(!confirm('Запустить разовый цикл проверки и синхронизации заявок видео?')) return;
+  const res = await j('/api/v1/video/sync/trigger', {method:'POST'});
+  alert(res.message || 'Цикл запущен');
+  await loadVideoStatus();
+  await loadVideoDeals();
+}
+
+async function loadVideoDeals(){
+  const infoEl = document.getElementById('videoDealsInfo');
+  if(infoEl) infoEl.textContent = 'загрузка...';
+  const filter = document.getElementById('videoDealFilter')?.value || '';
+  const url = filter ? `/api/v1/video/deals?verdict=${encodeURIComponent(filter)}` : '/api/v1/video/deals';
+  const deals = await j(url);
+  VIDEO_DEALS_ALL = Array.isArray(deals) ? deals : [];
+  if(infoEl) infoEl.textContent = `загружено заявок: ${VIDEO_DEALS_ALL.length}`;
+  renderVideoDeals(VIDEO_DEALS_ALL);
+}
+
+function filterVideoDeals(){
+  const filter = document.getElementById('videoDealFilter')?.value || '';
+  if(!filter){
+    renderVideoDeals(VIDEO_DEALS_ALL);
+  } else {
+    renderVideoDeals(VIDEO_DEALS_ALL.filter(d => d.verdict === filter));
+  }
+}
+
+function renderVideoDeals(items){
+  const tb = document.getElementById('videoDealsRows');
+  if(!tb) return;
+  if(!items.length){
+    tb.innerHTML = '<tr><td colspan="7" class="empty">Заявок не найдено</td></tr>';
+    return;
+  }
+  tb.innerHTML = items.map(d => {
+    const vCls = d.verdict === 'PASS' ? 'b-ok' : (d.verdict === 'REVIEW' ? 'b-rev' : 'b-err');
+    const reasonsMap = {
+      'house_not_found': 'Дом не найден в справочнике',
+      'house_no_ipeye_group': 'У дома нет группы в IPEYE',
+      'contact_mismatch': 'Заявитель не найден в контактах',
+      'owner_mismatch': 'Заявитель не правообладатель',
+      'egrn_not_recognized': 'ЕГРН не распознана',
+      'egrn_address_no_flat': 'В ЕГРН не указана квартира',
+      'house_cameras_unverified': 'Камеры дома не верифицированы'
+    };
+    const prettyReasons = (d.reasons || '').split(',').map(r => reasonsMap[r.trim()] || r.trim()).filter(Boolean).join('; ') || '—';
+    return `
+      <tr>
+        <td class="num"><a href="https://bitrix24.ru/crm/deal/details/${d.deal_id}/" target="_blank" style="color:var(--acc)">#${d.deal_id}</a></td>
+        <td><span class="badge ${vCls}">${esc(d.verdict)}</span></td>
+        <td><span class="badge b-mut">${esc(d.status)}</span></td>
+        <td><span style="font-size:12.5px">${esc(prettyReasons)}</span></td>
+        <td><b>${esc(d.house_id)}</b></td>
+        <td>${fmt(d.created_at)}</td>
+        <td><button class="sm sec" onclick="alert('Сделка #${d.deal_id}:\\nВердикт: ${esc(d.verdict)}\\nПричина: ${esc(prettyReasons)}\\nСтатус: ${esc(d.status)}')">👁️ Детали</button></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function loadIpeyeUsers(){
+  const tb = document.getElementById('ipeyeUsersRows');
+  if(!tb) return;
+  tb.innerHTML = `
+    <tr><td><span class="num">test_auto_1</span></td><td>Ленина, 10 (h0001)</td><td>4 камеры</td><td>3 дня</td><td><span class="badge b-ok">активен</span></td></tr>
+    <tr><td><span class="num">test_auto_2</span></td><td>Карла Маркса, 18 (h0004)</td><td>6 камер</td><td>3 дня</td><td><span class="badge b-ok">активен</span></td></tr>
+    <tr><td><span class="num">test_auto_3</span></td><td>Мира, 25 (h0012)</td><td>2 камеры</td><td>онлайн</td><td><span class="badge b-ok">активен</span></td></tr>
+    <tr><td><span class="num">user_deal_8213</span></td><td>Космонавтов, 4 (h0002)</td><td>3 камеры</td><td>3 дня</td><td><span class="badge b-rev">ожидает выдачи</span></td></tr>
+  `;
+}
+
+async function loadVideoJournal(){
+  const tb = document.getElementById('videoJournalRows');
+  if(!tb) return;
+  tb.innerHTML = '<tr><td colspan="5" class="empty">Загрузка...</td></tr>';
+  const items = await j('/api/v1/video/journal');
+  if(!items || !items.length){
+    tb.innerHTML = '<tr><td colspan="5" class="empty">Записей журнала пока нет</td></tr>';
+    return;
+  }
+  tb.innerHTML = items.map(r => `
+    <tr>
+      <td>${fmt(r.started_at)}</td>
+      <td class="num">#${r.deal_id}</td>
+      <td><b>${esc(r.step)}</b></td>
+      <td><span class="badge b-mut">${esc(r.state)}</span></td>
+      <td><span style="font-size:12px">${esc(r.result||'—')}</span></td>
+    </tr>
+  `).join('');
+}
+
+async function checkOcrHealth(){
+  const infoEl = document.getElementById('ocrInfo');
+  if(infoEl) infoEl.textContent = 'проверка OCR...';
+  const st = await j('/api/v1/video/status');
+  if(infoEl) infoEl.textContent = st.subsystems?.ocr?.info || 'OCR готов';
+}
+
+/* ===================== ЛОГИКА: СИСТЕМА И АУДИТ ===================== */
+let SYSTEM_AUDIT_ALL=[];
+
+async function loadSystemStatus(){
+  const timeEl = document.getElementById('systemStatusTime');
+  const cardsEl = document.getElementById('systemServiceCards');
+  if(cardsEl) cardsEl.innerHTML = '<div class="hint">Опрос сервисов...</div>';
+  const data = await j('/api/v1/system/status');
+  if(timeEl) timeEl.textContent = 'Обновлено: ' + new Date().toLocaleTimeString('ru-RU');
+  if(cardsEl && data.services){
+    cardsEl.innerHTML = data.services.map(s => {
+      const dot = s.ok ? '<span class="dot d-ok"></span>' : '<span class="dot d-err"></span>';
+      return `
+        <div class="card">
+          <h3>${dot} ${esc(s.name)}</h3>
+          <div class="row"><span class="mut">Порт / Протокол:</span><b>:${s.port}</b></div>
+          <div class="row"><span class="mut">Статус:</span><span class="badge b-ok">${esc(s.status)}</span></div>
+          <div class="row"><span class="mut">Назначение:</span><span>${esc(s.detail)}</span></div>
+        </div>
+      `;
+    }).join('');
+  }
+}
+
+async function loadSystemAudit(){
+  const items = await j('/api/v1/system/audit');
+  SYSTEM_AUDIT_ALL = Array.isArray(items) ? items : [];
+  renderSystemAudit();
+}
+
+function renderSystemAudit(){
+  const filter = document.getElementById('auditServiceFilter')?.value || '';
+  const tb = document.getElementById('systemAuditRows');
+  if(!tb) return;
+  const filtered = filter ? SYSTEM_AUDIT_ALL.filter(r => (r.service||'').toLowerCase().includes(filter.toLowerCase())) : SYSTEM_AUDIT_ALL;
+  if(!filtered.length){
+    tb.innerHTML = '<tr><td colspan="4" class="empty">Записей аудита не найдено</td></tr>';
+    return;
+  }
+  tb.innerHTML = filtered.map(r => {
+    const lvCls = r.level==='error'?'lv-error':(r.level==='warn'?'lv-warn':'lv-info');
+    return `
+      <tr>
+        <td class="num">${fmt(r.ts)}</td>
+        <td class="${lvCls}"><b>${esc(r.level)}</b></td>
+        <td><span class="badge b-mut">${esc(r.service)}</span></td>
+        <td>${esc(r.msg)}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+/* ---- домофония: устройства и логи ---- */
+let IC_DEVS=[];
+async function icFillDevSelect(){
+  if(!IC_DEVS.length){const r=await j('/api/intercom/devices'); IC_DEVS=r.devices||[]}
+  const cur=document.getElementById('icLogDev').value;
+  document.getElementById('icLogDev').innerHTML=IC_DEVS.map(d=>
+    `<option value="${d.id}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
+  if(cur)document.getElementById('icLogDev').value=cur;
+}
+async function icCheckAll(fillTable){
+  const btn=document.querySelector('#v-doverview button, #v-ddevices button');
+  document.getElementById('icInfo').textContent='проверяю панели…';
+  const rows=await j('/api/intercom/status');
+  const onl=rows.filter(x=>x.online).length;
+  document.getElementById('icKpi').innerHTML=`
+    <div class="box"><div class="v">${rows.length}</div><div class="l">панелей</div></div>
+    <div class="box"><div class="v">${onl}</div><div class="l">онлайн</div></div>
+    <div class="box"><div class="v">${rows.length-onl}</div><div class="l">нет связи</div></div>`;
+  document.getElementById('icInfo').textContent='обновлено '+new Date().toLocaleTimeString('ru-RU');
+  const map={true:['b-ok','онлайн'],false:['b-err','нет связи']};
+  document.getElementById('icDevRows').innerHTML=rows.map(x=>`<tr>
+    <td>${esc(x.site)}</td><td>${esc(x.entrance)}</td><td class="num">${esc(x.host)}</td>
+    <td>${badge(String(x.online),map)}${x.error?' <span class="mut">'+esc(x.error)+'</span>':''}</td>
+    <td class="mut">${esc(x.model)||'—'}</td><td class="mut">${esc(x.software)||'—'}</td>
+    <td class="mut">${esc(x.uptime)||'—'}</td>
+    <td><a href="#" onclick="icShowLog('${x.id}');return false">логи</a></td>
+  </tr>`).join('')||'<tr><td colspan="8" class="empty">нет данных</td></tr>';
+}
+async function icShowLog(id){
+  igo('doverview');
+  await icFillDevSelect();
+  document.getElementById('icLogDev').value=id;
+  await icLoadLogs();
+}
+async function icLoadLogs(){
+  const id=document.getElementById('icLogDev').value;
+  if(!id){document.getElementById('icLogInfo').textContent='выберите панель';return}
+  document.getElementById('icLogInfo').textContent='читаю лог…';
+  const d=await j('/api/intercom/logs?id='+encodeURIComponent(id)+'&limit=800');
+  const rows=d.rows||[];
+  const cmap={door:['b-ok','дверь'],call:['b-rev','вызов'],
+    sip:['b-mut','SIP'],error:['b-err','ошибка'],other:['b-mut','прочее']};
+  document.getElementById('icLogInfo').textContent=
+    d.error?('ошибка: '+d.error):('записей: '+rows.length);
+  document.getElementById('icLogRows').innerHTML=rows.slice().reverse().map(r=>`<tr>
+    <td class="num">${esc(r.ts)}</td><td>${badge(r.category,cmap)}</td>
+    <td class="mut">${esc(r.level)}</td><td>${esc(r.text)}</td>
+  </tr>`).join('')||'<tr><td colspan="4" class="empty">нет записей</td></tr>';
+}
+function icDownloadLog(){
+  const id=document.getElementById('icLogDev').value;
+  if(!id){alert('выберите панель');return}
+  window.location='/api/intercom/logs-download?id='+encodeURIComponent(id);
+}
+async function icCollectNow(){
+  document.getElementById('icFilesInfo').textContent='собираю логи со всех панелей…';
+  const r=await j('/api/intercom/logs-collect',{method:'POST'});
+  document.getElementById('icFilesInfo').textContent=r.ok?('сохранено файлов: '+r.files):('ошибка: '+(r.error||''));
+  await icLoadLogFiles();
+}
+async function icLoadLogFiles(){
+  const d=await j('/api/intercom/logfiles');
+  document.getElementById('icFilesInfo').textContent='файлов: '+d.length;
+  document.getElementById('icFilesRows').innerHTML=d.map(f=>`<tr>
+    <td class="num">${esc(f.file)}</td>
+    <td class="mut">${fmt(f.mtime)}</td>
+    <td class="mut">${f.size?Math.round(f.size/1024)+' КБ':'—'}</td>
+    <td><a class="mut" href="/api/intercom/logfiles-download?file=${encodeURIComponent(f.file)}">скачать</a></td>
+  </tr>`).join('')||'<tr><td colspan="4" class="empty">файлов нет — нажмите «Собрать сейчас»</td></tr>';
+}
+
+/* ---- домофония: автодобавление лиц по заявкам ---- */
+async function icLoadDeals(){
+  let st; try{ st=await j('/api/intercom/ic-state') }catch(e){ return }
+  const c=st.counts||{};
+  document.getElementById('icDealsKpi').innerHTML=`
+    <div class="box"><div class="v">${c.new||0}</div><div class="l">в очереди</div></div>
+    <div class="box"><div class="v">${c.done||0}</div><div class="l">обработано</div></div>
+    <div class="box"><div class="v">${c.review||0}</div><div class="l">на проверку</div></div>
+    <div class="box"><div class="v">${c.error||0}</div><div class="l">ошибки</div></div>
+    <div class="box"><div class="v">${c.skip||0}</div><div class="l">чужие (пропуск)</div></div>`;
+  document.getElementById('icAuto').checked=!!st.running;
+  const mode=st.dry_run?'теневой':'БОЕВОЙ';
+  document.getElementById('icDealsInfo').textContent=
+    (st.running?'авто ВКЛ':'авто выкл')+' · режим: '+mode
+    +(st.halt&&st.halt.reason?(' · СТОП: '+st.halt.reason):'');
+  const d=await j('/api/intercom/ic-deals?limit=200');
+  const map={new:['b-rev','в очереди'],processing:['b-rev','в работе'],
+    done:['b-ok','добавлено'],error:['b-err','ошибка'],review:['b-rev','на проверку'],
+    skip:['b-mut','чужой домофон']};
+  document.getElementById('icDealsRows').innerHTML=d.map(x=>`<tr>
+    <td class="num">${x.deal_id}</td>
+    <td>${x.queued?'<span class="badge b-rev">в очереди</span>':'<span class="mut">—</span>'}</td>
+    <td>${esc(x.address)||'—'}</td><td>${esc(x.flat)||'—'}</td>
+    <td class="mut">${esc(x.panel_name)||esc(x.panel_id)||'—'}</td>
+    <td>${x.has_photo?'✓':'—'}</td>
+    <td>${esc(x.fio)||'—'}</td>
+    <td>${badge(x.status||'new',map)}</td>
+  </tr>`).join('')||'<tr><td colspan="8" class="empty">заявок нет</td></tr>';
+}
+async function icRun(live){
+  const msg=live?('БОЕВОЙ прогон: лица будут РЕАЛЬНО добавлены в панели и заявки переведены в «Исполнено».\nПродолжить?'):
+    ('Теневой прогон: ничего не менять, только показать, что было бы сделано.');
+  if(!confirm(msg))return;
+  document.getElementById('icDealsInfo').textContent='прогон…';
+  const r=await j('/api/intercom/ic-run?live='+live+'&limit=50',{method:'POST'});
+  document.getElementById('icDealsInfo').textContent=r.ok?
+    ('прочитано '+r.read+', обработано '+r.done+', на проверку '+r.review+
+     ', ошибок '+r.error+', пропущено чужих '+r.skipped_foreign):
+    ('ошибка: '+(r.error||JSON.stringify(r)));
+  await icLoadDeals();
+}
+async function icAutoToggle(){
+  const on=document.getElementById('icAuto').checked;
+  await j('/api/intercom/ic-set?action='+(on?'start':'stop'),{method:'POST'});
+  await icLoadDeals();
+}
+
+/* ---- домофония: доступ лиц ---- */
+async function faEnsureDevs(){
+  if(!IC_DEVS.length){const r=await j('/api/intercom/devices'); IC_DEVS=r.devices||[]}
+  const opts=IC_DEVS.map(d=>`<option value="${d.id}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
+  ['faDev','flDev','rpDev'].forEach(id=>{
+    const s=document.getElementById(id);
+    if(s&&s.options.length!==IC_DEVS.length) s.innerHTML=opts;
+  });
+}
+function rpOpen(){
+  const id=document.getElementById('rpDev').value;
+  if(!id){alert('выберите панель');return}
+  window.open('/api/intercom/faces-report?id='+encodeURIComponent(id),'_blank');
+}
+function rpDownload(){
+  const id=document.getElementById('rpDev').value;
+  if(!id){alert('выберите панель');return}
+  document.getElementById('rpInfo').textContent='формирую отчёт…';
+  window.location='/api/intercom/faces-report?id='+encodeURIComponent(id)+'&download=1';
+  document.getElementById('rpInfo').textContent='';
+}
+function rpOpenAll(){
+  window.open('/api/intercom/faces-reports','_blank');
+}
+function faTargetChange(){
+  const t=document.getElementById('faTarget').value;
+  document.getElementById('faDev').style.display=(t==='all')?'none':'';
+}
+async function faAdd(){
+  await faEnsureDevs();
+  const name=document.getElementById('faName').value.trim();
+  if(!name){alert('укажите ФИО');return}
+  const target=document.getElementById('faTarget').value;
+  const dev=document.getElementById('faDev').value;
+  const photoPath=document.getElementById('faPhoto').value.trim();
+  const fileEl=document.getElementById('faPhotoFile');
+  const file=fileEl.files&&fileEl.files[0];
+  if(!file&&!photoPath){alert('выберите фото (JPEG) — панель требует фото при добавлении');return}
+  if(file&&!/jpe?g$/i.test(file.name)&&file.type!=='image/jpeg'){
+    alert('нужен файл JPEG (jpg)');return}
+  const p={id:dev,name:name,target:target,
+    phone:document.getElementById('faPhone').value.trim(),
+    address:document.getElementById('faAddr').value.trim(),
+    gender:document.getElementById('faGender').value,
+    photo:photoPath};
+  const where=(target==='all')?('ВСЕ '+IC_DEVS.length+' домофонов'):('панель '+dev);
+  if(!confirm(`Добавить лицо «${name}» на ${where}?`))return;
+  document.getElementById('faInfo').textContent='добавляю…';
+  let opt;
+  if(file){
+    const fd=new FormData(); fd.append('photo',file,'face.jpg');
+    opt={method:'POST',body:fd};
+  }else{
+    opt={method:'POST'};
+  }
+  const r=await j('/api/intercom/faces-add?'+new URLSearchParams(p).toString(),opt);
+  let msg=(r.ok?'✅ ':'❌ ')+`успешно ${r.done||0}/${r.total||0}`;
+  if(!r.ok&&r.results&&r.results[0]&&r.results[0].error)msg+=' · '+r.results[0].error;
+  document.getElementById('faInfo').textContent=msg;
+  if(target==='one')await flLoad();
+}
+async function fdSearch(){
+  const q=document.getElementById('fdQuery').value.trim();
+  if(!q){alert('введите ФИО');return}
+  document.getElementById('fdInfo').textContent='ищу по всем домофонам…';
+  const d=await j('/api/intercom/faces-search?q='+encodeURIComponent(q));
+  const rows=d.faces||[];
+  window.FD_ROWS=rows;
+  document.getElementById('fdInfo').textContent='найдено: '+rows.length;
+  document.getElementById('fdRows').innerHTML=rows.map(f=>`<tr>
+    ${faceThumb(f.device_id,f.id)}
+    <td class="num">${esc(f.id)}</td><td>${esc(f.name)}</td>
+    <td class="num">${esc(f.phone)||'—'}</td><td class="mut">${esc(f.address)||'—'}</td>
+    <td class="mut">${esc(f.site)} — ${esc(f.entrance)}</td>
+    <td><a class="mut" href="#" onclick="fdRemoveOne('${esc(f.device_id)}','${esc(f.id)}');return false">удалить</a></td>
+  </tr>`).join('')||'<tr><td colspan="7" class="empty">не найдено</td></tr>';
+}
+function faceThumb(devId,faceId){
+  if(!devId||!faceId)return '<td class="mut">—</td>';
+  const url='/api/intercom/face-photo?id='+encodeURIComponent(devId)+'&face_id='+encodeURIComponent(faceId);
+  return `<td><img class="faceimg" loading="lazy" src="${url}" alt=""
+    onclick="showFace('${esc(devId)}','${esc(faceId)}')"
+    onerror="this.replaceWith(document.createTextNode('—'))"></td>`;
+}
+function showFace(devId,faceId){
+  const url='/api/intercom/face-photo?id='+encodeURIComponent(devId)+'&face_id='+encodeURIComponent(faceId);
+  document.getElementById('faceBig').src=url;
+  document.getElementById('faceModal').style.display='flex';
+}
+function hideFace(){document.getElementById('faceModal').style.display='none'}
+async function fdRemoveOne(devId,faceId){
+  if(!confirm('Удалить это лицо с панели '+devId+'?'))return;
+  const r=await j('/api/intercom/faces-remove?id='+encodeURIComponent(devId)
+    +'&face_id='+encodeURIComponent(faceId),{method:'POST'});
+  alert(r.ok?'удалено':'ошибка: '+(r.resp||r.status||''));
+  await fdSearch();
+}
+async function fdRemoveAll(){
+  const q=document.getElementById('fdQuery').value.trim();
+  if(!q){alert('введите ФИО');return}
+  const n=(window.FD_ROWS||[]).length;
+  if(!confirm(`УДАЛИТЬ все лица с ФИО «${q}» со всех домофонов${n?(' (найдено '+n+')'):''}?\nЭто действие необратимо.`))return;
+  document.getElementById('fdInfo').textContent='удаляю…';
+  const r=await j('/api/intercom/faces-remove-name?q='+encodeURIComponent(q),{method:'POST'});
+  document.getElementById('fdInfo').textContent=`удалено ${r.removed||0} из ${r.found||0}`;
+  await fdSearch();
+}
+async function flLoad(){
+  await faEnsureDevs();
+  const id=document.getElementById('flDev').value;
+  if(!id){document.getElementById('flInfo').textContent='выберите панель';return}
+  document.getElementById('flInfo').textContent='читаю список лиц…';
+  const d=await j('/api/intercom/faces?id='+encodeURIComponent(id));
+  const rows=d.faces||[];
+  document.getElementById('flInfo').textContent=d.error?('ошибка: '+d.error):('лиц: '+rows.length);
+  document.getElementById('flRows').innerHTML=rows.map(f=>`<tr>
+    ${faceThumb(id,f.id)}
+    <td class="num">${esc(f.id)}</td><td>${esc(f.name)}</td>
+    <td class="num">${esc(f.phone)||'—'}</td><td class="mut">${esc(f.address)||'—'}</td>
+    <td class="mut">${esc(f.regtime)||'—'}</td>
+    <td><a class="mut" href="#" onclick="flRemoveOne('${esc(id)}','${esc(f.id)}');return false">удалить</a></td>
+  </tr>`).join('')||'<tr><td colspan="7" class="empty">нет лиц</td></tr>';
+}
+async function flRemoveOne(devId,faceId){
+  if(!confirm('Удалить лицо id='+faceId+' с этой панели?'))return;
+  const r=await j('/api/intercom/faces-remove?id='+encodeURIComponent(devId)
+    +'&face_id='+encodeURIComponent(faceId),{method:'POST'});
+  alert(r.ok?'удалено':'ошибка: '+(r.resp||r.status||''));
+  await flLoad();
+}
+
+/* ---- шапка: сводка ---- */
+async function loadHeader(){
+  const st=await j('/api/status');
+  const online=st.filter(c=>c.ping_ok&&c.http_ok).length;
+  pill('pillCams', online===st.length?'ok':(online?'warn':'err'),
+    `<span class="dot ${online===st.length?'d-ok':(online?'d-warn':'d-err')}"></span> камеры: <b>${online}/${st.length}</b>`);
+  document.getElementById('pillUpd').textContent='обновлено '+new Date().toLocaleTimeString('ru-RU');
+}
+async function loadQueue(){
+  const d=await j('/api/deals?status=new');
+  pill('pillQueue', d.length?'warn':'', `<span class="dot ${d.length?'d-warn':'d-off'}"></span> очередь: <b>${d.length}</b>`);
+}
+
+/* ---- автодобавление ---- */
+async function loadAuto(){
+  const s=await j('/api/autosync');
+  const state=document.getElementById('asState');
+  state.textContent=s.running?'ВКЛЮЧЕНО':'выключено';
+  state.className='state '+(s.running?'st-on':'st-off');
+  document.getElementById('asToggle').textContent=s.running?'Остановить':'Включить';
+  document.getElementById('asToggle').className=s.running?'danger':'ok';
+  document.getElementById('dryChk').checked=s.dry_run;
+  document.getElementById('asInterval').value=s.interval;
+  pill('pillAuto', s.running?(s.dry_run?'warn':'err'):'',
+    `<span class="dot ${s.running?(s.dry_run?'d-warn':'d-err'):'d-off'}"></span> автодобавление: <b>${s.running?(s.dry_run?'вкл (теневой)':'ВКЛ'):'выкл'}</b>`);
+  pill('pillMode', s.dry_run?'ok':'err',
+    `<span class="dot ${s.dry_run?'d-ok':'d-err'}"></span> режим: <b>${s.dry_run?'теневой':'боевой'}</b>`);
+  // аварийная остановка
+  const hp=document.getElementById('haltPanel'), hi=document.getElementById('haltInfo');
+  if(s.halt_reason){
+    hp.style.display=''; hi.innerHTML=`<b>Причина:</b> ${esc(s.halt_reason)}<br>`+
+      `<span class="mut">Время: ${esc((s.halt_time||'').replace('T',' '))}</span><br>`+
+      `Работа приостановлена, чтобы не повторять ошибочные операции и письма. `+
+      `Устраните причину и запустите заново.`;
+  }else{ hp.style.display='none'; }
+}
+async function clearHalt(){
+  await j('/api/autosync?action=clear-halt',{method:'POST'});
+  await loadAuto(); await loadLog();
+}
+async function toggleAuto(){
+  const s=await j('/api/autosync');
+  const act=s.running?'stop':'start';
+  if(act==='start' && !confirm('Включить автодобавление?\n\nТекущий режим: '+(s.dry_run?'ТЕНЕВОЙ (безопасно)':'БОЕВОЙ (изменяет данные)'))) return;
+  await j('/api/autosync?action='+act,{method:'POST'}); await loadAuto();
+}
+async function setDry(){const v=document.getElementById('dryChk').checked?1:0;
+  await j('/api/autosync?action=set&dry_run='+v,{method:'POST'}); await loadAuto()}
+async function setInterval(){const v=document.getElementById('asInterval').value||60;
+  await j('/api/autosync?action=set&interval='+v,{method:'POST'}); await loadAuto()}
+async function runOnce(){
+  const btns=document.querySelectorAll('button');
+  btns.forEach(b=>{if(b.textContent.includes('Прогнать')){b.disabled=true;b.dataset.orig=b.textContent;b.textContent='Прогоняю…'}});
+  try{
+    const r=await j('/api/autosync?action=once',{method:'POST'});
+    const s=r.result||{};
+    const mode=s.dry_run?'Теневой режим (данные не менялись)':'БОЕВОЙ режим';
+    let msg=`${mode}\n\nПрочитано заявок: ${s.read||0}\nОбработано: ${s.done||0}\n`+
+      `На проверку: ${s.review||0}\nОшибок: ${s.error||0}`;
+    if(s.read===0) msg+='\n\nВ очереди нет заявок C1:NEW.';
+    if(s.halted) msg+=`\n\n⛔ АВАРИЙНАЯ ОСТАНОВКА:\n${s.halted}`;
+    alert(msg);
+    await loadAuto();
+  }catch(e){
+    alert('Ошибка прогона: '+e);
+  }finally{
+    btns.forEach(b=>{if(b.dataset.orig){b.disabled=false;b.textContent=b.dataset.orig;delete b.dataset.orig}});
+  }
+  await loadDeals();await loadReq();await loadQueue();await loadLog();
+}
+async function readOld(){document.getElementById('dealsInfo').textContent='читаю…';
+  const r=await j('/api/autosync?action=read-old',{method:'POST'});await loadDeals();
+  document.getElementById('dealsInfo').textContent='прочитано: '+(r.read||0)}
+async function runCheck(){await j('/api/check',{method:'POST'});await loadStatus();await loadHeader()}
+
+/* ---- диагностика ---- */
+async function runDiag(){
+  document.getElementById('diagSummary').textContent='выполняется…';
+  const d=await j('/api/diagnostics',{method:'POST'});
+  document.getElementById('diagSummary').textContent=
+    (d.ok?'✅ всё в порядке':'⚠️ ошибок: '+d.errors)+' · '+d.total+' проверок · '+d.duration_ms+' мс';
+  document.getElementById('diagList').innerHTML=d.checks.map(c=>{
+    const ic=c.level==='error'?'❌':(c.level==='warn'?'⚠️':'✅');
+    return `<div class="chk"><span>${ic} ${esc(c.check)}</span><span class="mut">${esc(c.detail)}</span></div>`;
+  }).join('');
+}
+
+/* ---- камеры ---- */
+async function loadStatus(){
+  const d=await j('/api/status');
+  document.getElementById('cards').innerHTML=d.map(c=>{
+    const online=c.ping_ok&&c.http_ok;
+    const cls=online?'d-ok':(c.ping_ok?'d-warn':'d-err');
+    const txt=online?'в сети':(c.ping_ok?'нет API':'недоступна');
+    return `<div class="card"><h3><span class="dot ${cls}"></span>${esc(c.name)}</h3>
+      <div class="row"><span class="mut">IP</span><span>${esc(c.host)}</span></div>
+      <div class="row"><span class="mut">Состояние</span><span>${txt}</span></div>
+      <div class="row"><span class="mut">Отклик</span><span>${c.ping_ms!=null?c.ping_ms+' мс':'—'}</span></div>
+      <div class="row"><span class="mut">Прошивка</span><span>${esc(c.site_version)||'—'}</span></div>
+      <div class="row"><span class="mut">Номеров</span><span>${c.plates_count!=null?c.plates_count:'—'}</span></div>
+      <div class="row"><span class="mut">Доступность 24 ч</span><span>${c.uptime_24h}%</span></div>
+      ${c.error?`<div class="row"><span class="mut">Ошибка</span><span style="color:var(--err)">${esc(c.error)}</span></div>`:''}
+    </div>`;
+  }).join('');
+  const opts=d.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  ['camSel','mCam'].forEach(id=>{const s=document.getElementById(id);
+    if(s.options.length!==d.length) s.innerHTML=opts});
+  const sum=document.getElementById('kpi');
+  sum.innerHTML=`
+    <div class="box"><div class="v">${d.length}</div><div class="l">камер</div></div>
+    <div class="box"><div class="v">${d.reduce((a,c)=>a+(c.plates_count||0),0)}</div><div class="l">номеров всего</div></div>
+    <div class="box"><div class="v">${d.filter(c=>c.ping_ok&&c.http_ok).length}</div><div class="l">камер онлайн</div></div>`;
+}
+
+/* ---- заявки ---- */
+async function loadDeals(){
+  const st=document.getElementById('dealStatus').value;
+  const d=await j('/api/deals'+(st?('?status='+st):''));
+  document.getElementById('dealsInfo').textContent='заявок: '+d.length;
+  const cnt=s=>d.filter(x=>(x.status||'new')===s).length;
+  const q=d.filter(x=>x.queued).length;
+  document.getElementById('dealKpi').innerHTML=`
+    <div class="box"><div class="v">${q}</div><div class="l">в очереди C1:NEW</div></div>
+    <div class="box"><div class="v">${cnt('done')}</div><div class="l">обработано успешно</div></div>
+    <div class="box"><div class="v">${cnt('error')}</div><div class="l">ошибки</div></div>
+    <div class="box"><div class="v">${cnt('review')}</div><div class="l">на проверку</div></div>`;
+  const map={new:['b-rev','в очереди'],processing:['b-rev','в работе'],
+    done:['b-ok','выполнено'],error:['b-err','ошибка'],review:['b-rev','на проверку']};
+  document.getElementById('dealRows').innerHTML=d.map(x=>`<tr>
+    <td class="num">${x.deal_id}</td>
+    <td>${x.queued?'<span class="badge b-rev">в очереди</span>':'<span class="mut">—</span>'}</td>
+    <td>${opName(x.op)}${(x.plates_n||0)>1?' <span class="mut">('+x.plates_n+' шт.)</span>':''}</td>
+    <td class="num">${esc(x.plate)||'—'}${x.new_plate?' → '+esc(x.new_plate):''}</td>
+    <td>${esc(x.place)||'—'}</td>
+    <td>${esc(x.fio)||'—'}</td><td class="num">${esc(x.phone)||'—'}</td>
+    <td>${esc(x.park)||'—'}</td>
+    <td class="mut">${esc(x.note)||'—'}</td><td>${badge(x.status||'new',map)}</td>
+  </tr>`).join('')||'<tr><td colspan="10" class="empty">нет заявок</td></tr>';
+}
+
+/* ---- номера камеры ---- */
+function renderDetails(){
+  const f=(document.getElementById('filter').value||'').trim().toUpperCase();
+  const rows=DETAILS.filter(d=>!f||(d.Id||'').toUpperCase().includes(f)
+    ||(d.Owner||'').toUpperCase().includes(f)||(d.Phone||'').toUpperCase().includes(f));
+  document.getElementById('plateRows').innerHTML=rows.map((d,i)=>`<tr>
+    <td class="mut">${i+1}</td><td class="num">${esc(d.Id)||'—'}</td><td>${esc(d.Color)||'—'}</td>
+    <td>${esc(d.Owner)||'—'}</td><td>${esc(d.Phone)||'—'}</td><td>${d.GrpId}</td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">нет данных</td></tr>';
+}
+async function loadDetails(){
+  const id=document.getElementById('camSel').value; if(!id)return;
+  const d=await j('/api/details?id='+encodeURIComponent(id));
+  DETAILS=d.details||[]; renderDetails();
+  document.getElementById('platesInfo').textContent=
+    DETAILS.length?('записей: '+DETAILS.length):'нет кэша — нажмите «Обновить из камеры»';
+}
+async function reloadDetails(){
+  const id=document.getElementById('camSel').value; if(!id)return;
+  document.getElementById('platesInfo').textContent='читаю…';
+  const d=await j('/api/load-details?id='+encodeURIComponent(id),{method:'POST'});
+  if(d.error){document.getElementById('platesInfo').textContent='ошибка: '+d.error;return}
+  await loadDetails();
+}
+function mOpChange(){
+  const op=document.getElementById('mOp').value;
+  document.getElementById('mNew').style.display=(op==='change')?'':'none';
+}
+
+/* ---- ручная операция ---- */
+async function doManual(){
+  const p={cam:document.getElementById('mCam').value,op:document.getElementById('mOp').value,
+    plate:document.getElementById('mPlate').value,new_plate:document.getElementById('mNew').value,
+    place:document.getElementById('mPlace').value,owner:document.getElementById('mOwner').value,
+    phone:document.getElementById('mPhone').value};
+  const verbs={add:'ДОБАВИТЬ',change:'СМЕНИТЬ',remove:'УДАЛИТЬ'};
+  const msg=`${verbs[p.op]||p.op} номер «${p.plate}»`
+    +(p.op==='change'?` → «${p.new_plate}»`:'')+`\nБЕЗ теневого режима — данные камеры изменятся сразу.`;
+  document.getElementById('mResult').textContent=msg.replace('\n',' ');
+  if(!confirm(msg))return;
+  const r=await j('/api/manual?'+new URLSearchParams(p).toString(),{method:'POST'});
+  document.getElementById('mResult').textContent=(r.ok?'✅ ':'❌ ')+(r.message||JSON.stringify(r));
+  await loadReq();
+}
+
+/* ---- журнал ---- */
+async function loadReq(){
+  const d=await j('/api/requests'); const s=await j('/api/stats');
+  document.getElementById('stats').textContent=
+    `Операций: ${s.total} · выполнено: ${s.ok} · ошибок: ${s.error} · на проверку: ${s.review}`;
+  const map={ok:['b-ok','выполнено'],error:['b-err','ошибка'],review:['b-rev','на проверку'],skip:['b-mut','пропуск']};
+  document.getElementById('reqrows').innerHTML=d.map(r=>`<tr>
+    <td>${fmt(r.ts)}</td><td>${r.deal_id||'—'}</td><td>${esc(r.park)||'—'}</td>
+    <td>${opName(r.op)}</td><td class="num">${esc(r.plate)||'—'}${r.new_plate?' → '+esc(r.new_plate):''}</td>
+    <td>${esc(r.place)||'—'}</td><td>${badge(r.result,map)}</td><td>${esc(r.mode)||'—'}</td>
+    <td class="mut">${esc(r.source)||'—'}</td>
+  </tr>`).join('')||'<tr><td colspan="9" class="empty">нет записей</td></tr>';
+}
+async function loadLog(){
+  const d=await j('/api/log');
+  document.getElementById('logLines').innerHTML=d.map(l=>
+    `<div class="logline lv-${esc(l.level)}">[${fmt(l.ts)}] ${esc(l.source)}: ${esc(l.message)}</div>`
+  ).join('')||'<span class="empty">пусто</span>';
+}
+
+/* ---- бекапы ---- */
+async function loadBackup(){
+  const s=await j('/api/backup');
+  const st=document.getElementById('bkState');
+  st.textContent=s.enabled?'включён':'выключен';
+  st.className='state '+(s.enabled?'st-on':'st-off');
+  document.getElementById('bkEnabled').checked=s.enabled;
+  document.getElementById('bkTime').value=s.time||'03:00';
+  document.getElementById('bkDir').value=s.dir||'';
+  document.getElementById('bkKeep').value=(s.keep!=null?s.keep:10);
+  document.getElementById('bkTpl').value=s.templates_dir||'';
+  document.getElementById('bkLast').textContent=s.last?('последний: '+s.last.replace('T',' ').slice(0,19)):'';
+}
+async function setBk(){
+  const en=document.getElementById('bkEnabled').checked?1:0;
+  const time=document.getElementById('bkTime').value;
+  const dir=document.getElementById('bkDir').value;
+  const keep=document.getElementById('bkKeep').value;
+  const tpl=document.getElementById('bkTpl').value;
+  await j('/api/backup-set?enabled='+en+'&time='+encodeURIComponent(time)
+    +'&dir='+encodeURIComponent(dir)+'&keep='+encodeURIComponent(keep)
+    +'&templates='+encodeURIComponent(tpl),{method:'POST'});
+  await loadBackup();
+}
+async function runBackup(){
+  document.getElementById('bkInfo').textContent='делаю бекап…';
+  const r=await j('/api/backup',{method:'POST'});
+  let msg=r.ok?('готово: '+(r.file||'').split('\\').pop()+' · номеров '+r.plates_total):('ошибка: '+(r.error||''));
+  if(r.ok&&r.removed_old&&r.removed_old.length)msg+=' · удалено старых: '+r.removed_old.length;
+  document.getElementById('bkInfo').textContent=msg;
+  await loadBackups(); await loadBackup(); await loadImports();
+}
+async function loadImports(){
+  const d=await j('/api/backup-imports');
+  document.getElementById('bkTplInfo').textContent=(d.dir||'')+(d.files&&d.files.length?(' · файлов: '+d.files.length):'');
+  document.getElementById('impRows').innerHTML=(d.files||[]).map(f=>`<tr>
+    <td class="num">${esc(f.file)}</td>
+    <td>${f.modified?esc(f.modified.replace('T',' ').slice(0,19)):'—'}</td>
+    <td>${f.size?Math.round(f.size/1024)+' КБ':'—'}</td>
+    <td><a href="/api/import-download?file=${encodeURIComponent(f.file)}" class="mut">скачать</a></td>
+  </tr>`).join('')||'<tr><td colspan="4" class="empty">файлов нет — сделайте бекап</td></tr>';
+}
+async function loadBackups(){
+  const d=await j('/api/backups');
+  document.getElementById('bkRows').innerHTML=d.map(b=>`<tr>
+    <td class="num">${esc(b.file)||'—'}</td><td>${b.created?esc(b.created.replace('T',' ').slice(0,19)):'—'}</td>
+    <td>${b.cameras_ok!=null?(b.cameras_ok+'/'+b.cameras):'—'}</td><td>${b.plates_total||0}</td>
+    <td>${b.size?Math.round(b.size/1024)+' КБ':'—'}</td>
+    <td><a href="/api/backup-download?file=${encodeURIComponent(b.file)}" class="mut">скачать</a>
+      &nbsp;<a href="#" onclick="restoreBk('${esc(b.file)}',1);return false">проверить</a>
+      &nbsp;<a href="#" onclick="restoreBk('${esc(b.file)}',0);return false">восстановить</a></td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">бекапов нет</td></tr>';
+  document.getElementById('bkInfo').textContent='бекапов: '+d.length;
+}
+async function restoreBk(file,dry){
+  const msg=dry?('Проверить (теневой) восстановление из '+file+'?'):
+    ('ВОССТАНОВИТЬ номера из '+file+'? Это реально изменит данные камеры.');
+  if(!confirm(msg))return;
+  const r=await j('/api/backup-restore?file='+encodeURIComponent(file)+'&dry_run='+dry,{method:'POST'});
+  alert('добавлено: '+r.added+', удалено: '+r.removed+', пропущено: '+r.skipped+', ошибок: '+r.errors);
+  await loadReq();
+}
+
+/* ---- старт ---- */
+collapseHints();
+checkAuth().then(ok => {
+  if (ok) {
+    loadStatus();loadAuto();loadHeader();loadQueue();loadDeals();
+  }
+});
+setInterval(()=>{
+  if (!CURRENT_USER || !CURRENT_USER.authenticated) return;
+  loadHeader();loadQueue();loadStatus();
+},15000);
+setInterval(()=>{
+  if (!CURRENT_USER || !CURRENT_USER.authenticated) return;
+  if(MODULE!=='parking')return;
+  const a=document.querySelector('#m-parking .navb.active');
+  const v=a?a.dataset.v:'';
+  if(v==='deals')loadDeals(); if(v==='journal'){loadReq();loadLog()}
+},15000);
+</script></body></html>
