@@ -44,6 +44,7 @@ const usage = `ipeye-access — заявки на доступ к видеона
   ipeye-access mail-diag --ids A=<id>,... [--staff <адреса>] [--n 3] [общие флаги] (шаг 8.1: сравнение писем, чтение)
   ipeye-access mail-incoming [--deal N] [--contact C] [--mailbox <адрес> --since 1h] [общие флаги] (входящие письма, чтение)
   ipeye-access testdeals sources|create|show|cleanup [флаги] (шаг 7.11: тестовые сделки, запись в CRM)
+  ipeye-access decisions export --db <база> --out <файл.csv> | diff <A.csv> <B.csv> (шаг 10.0a: эталон решений)
 
 Общие флаги:
   --config <путь>     YAML-конфиг (по умолчанию config.yaml, необязателен)
@@ -99,6 +100,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = runMailIncoming(ctx, args[1:], stdout, stderr)
 	case "testdeals":
 		err = runTestDeals(ctx, args[1:], stdout, stderr)
+	case "decisions":
+		err = runDecisions(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -114,6 +117,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case errors.Is(err, errUsage):
 		return 2
+	case errors.Is(err, errDecisionsDiffer):
+		return 1
 	}
 	fmt.Fprintln(stderr, "ошибка:", err)
 	var be *bitrix.Error

@@ -42,6 +42,8 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		limit    int
 		dbPath   string
 		httpAddr string
+		ocrCache bool
+		cacheDir string
 	)
 	common.register(fs)
 	fs.BoolVar(&shadow, "shadow", false, "теневой режим: ничего не менять, только логировать (перекрывает service.mode)")
@@ -52,6 +54,8 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	fs.IntVar(&limit, "limit", 0, "сколько заявок обработать за цикл (0 — все)")
 	fs.StringVar(&dbPath, "db", "", "база состояния (по умолчанию service.db_path)")
 	fs.StringVar(&httpAddr, "http", "", "адрес /healthz и /metrics (по умолчанию service.http_addr; \"off\" — не поднимать)")
+	fs.BoolVar(&ocrCache, "ocr-cache", false, "кэш скачанных файлов, контактов и результатов распознавания (как у evaluate --ocr-cache; ПДн, только для теневых прогонов по архиву)")
+	fs.StringVar(&cacheDir, "cache-dir", filepath.Join("out", "cache"), "каталог кэша для --ocr-cache (общий с evaluate)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "ipeye-access run — рабочий цикл: новые IPEYE-заявки → проверка документов → решение → действия")
 		fs.PrintDefaults()
@@ -80,6 +84,10 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	switch {
 	case liveTest && (shadow || !once || len(dealIDs) == 0):
 		fmt.Fprintln(stderr, "--live-test: нужны --once и --deal N (по одной сделке), без --shadow")
+		return errUsage
+	case ocrCache && (liveTest || mode == config.ModeLive):
+		// Контакты и файлы из кэша могут устареть: в живых действиях им не место.
+		fmt.Fprintln(stderr, "--ocr-cache: только для теневого режима (--shadow)")
 		return errUsage
 	case liveTest:
 		mode = config.ModeLive
@@ -174,6 +182,17 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		}
 		proc.Fallback = paddle.WithMaxSide(dc.PaddleMaxSide)
 	}
+	// Кэш (только теневой прогон): файлы, контакты и распознавание — как у evaluate.
+	var portal service.Portal = a.client
+	if ocrCache {
+		cache, err := openRunCache(cacheDir)
+		if err != nil {
+			return err
+		}
+		wrapProcessor(proc, ocr, cache, "passport"+maxSideSuffix(dc.PassportMaxSide))
+		portal = cachedPortal{Portal: a.client, cache: cache}
+		log.Info("кэш распознавания включён: файлы, контакты и тексты берутся из кэша", "dir", cacheDir)
+	}
 
 	tmpl, err := messages.Load(sc.TemplatesDir)
 	if err != nil {
@@ -243,7 +262,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		RemindAfter:       cfg.IPEYE.RemindAfter,
 		RemindEvery:       cfg.IPEYE.RemindEvery,
 	}, service.Deps{
-		Portal:            a.client,
+		Portal:            portal,
 		Lookup:            lk,
 		Proc:              proc,
 		OCR:               ocr,
