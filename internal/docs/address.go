@@ -213,6 +213,9 @@ func classifyPart(a *Address, words []string) {
 	case buildWords[first] != "" && len(words) > 1 && a.House != "":
 		a.House += buildWords[first] + normalizeNumber(strings.Join(words[1:], ""))
 		return
+	case buildWords[first] != "" && len(words) == 1 && a.House != "" && !strings.HasSuffix(a.House, buildWords[first]):
+		a.House += buildWords[first] // «д. 1, корп.» без номера корпуса: метка потерянного корпуса
+		return
 	case streetWords[first] != "" && len(words) > 1:
 		setStreet(a, streetWords[first], words[1:])
 		return
@@ -313,18 +316,32 @@ func setStreet(a *Address, typ string, words []string) {
 }
 
 // parseHouse собирает номер дома с корпусом/строением: «12 корп 1» → «12к1».
+// Корпус без номера («12 корп.», «12к», «12/») даёт метку потерянного корпуса —
+// номер оканчивается на «к»/«с» (см. HouseCorpusLost).
 func parseHouse(words []string) string {
 	var b strings.Builder
 	b.WriteString(normalizeNumber(words[0]))
+	if strings.HasSuffix(words[0], "/") || strings.HasSuffix(words[0], `\`) {
+		b.WriteString("к")
+	}
 	for i := 1; i < len(words); i++ {
 		w := words[i]
-		if suffix, ok := buildWords[w]; ok && i+1 < len(words) {
-			b.WriteString(suffix + normalizeNumber(words[i+1]))
-			i++
+		if suffix, ok := buildWords[w]; ok && suffix != "" {
+			if i+1 < len(words) && startsWithDigit(normalizeNumber(words[i+1])) {
+				b.WriteString(suffix + normalizeNumber(words[i+1]))
+				i++
+			} else if !strings.HasSuffix(b.String(), suffix) {
+				b.WriteString(suffix)
+			}
 			continue
 		}
 		if flatWords[w] {
 			break
+		}
+		// Номер корпуса отдельным словом после «1к.»: «1к. 2».
+		if cur := b.String(); lostCorpusRe.MatchString(cur) && startsWithDigit(w) {
+			b.WriteString(normalizeNumber(w))
+			continue
 		}
 		// Буква дома отдельным словом: «12 а».
 		if len([]rune(w)) == 1 && unicode.IsLetter([]rune(w)[0]) {
@@ -333,6 +350,26 @@ func parseHouse(words []string) string {
 	}
 	return b.String()
 }
+
+// lostCorpusRe — номер дома оканчивается на слово-тип корпуса/строения без номера.
+var lostCorpusRe = regexp.MustCompile(`\d[кс]$`)
+
+// HouseCorpusLost — в адресе указан корпус или строение, а его номер потерян
+// («д. 1к», «д. 1 корп.», «д. 1/»): дом определить однозначно нельзя.
+func HouseCorpusLost(house string) bool {
+	return lostCorpusRe.MatchString(houseKey(house))
+}
+
+// HouseBase — номер дома без корпуса и строения: «1к2» → «1», «12а» → «12а».
+func HouseBase(house string) string {
+	k := houseKey(house)
+	if m := houseBaseRe.FindStringSubmatch(k); m != nil {
+		return m[1]
+	}
+	return k
+}
+
+var houseBaseRe = regexp.MustCompile(`^(\d+\p{L}?)[кс]\d*$`)
 
 // parseFlat — номер квартиры: первое слово и буква отдельным словом («12 а»);
 // дальше в OCR-тексте без запятых идёт уже не адрес.
@@ -468,6 +505,10 @@ func CompareAddress(doc, want Address, maxDist int) AddressCheck {
 	}
 	return c
 }
+
+// SameCity — названия города совпадают с допуском maxDist правок на слово
+// (в документе к городу могут прилипать слова соседних элементов адреса).
+func SameCity(doc, want string, maxDist int) bool { return cityEqual(doc, want, maxDist) }
 
 // cityEqual — названия города совпадают или все слова города заявки есть
 // среди слов города документа (в документе к названию прилипают остатки

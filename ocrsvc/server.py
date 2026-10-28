@@ -24,6 +24,7 @@ import argparse
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -461,6 +462,17 @@ def ocr_route(data, q):
     raise LookupError("неизвестный движок %s" % engine)
 
 
+def readiness_problems():
+    """Что мешает обслуживать запросы: нет движков или исполняемого файла Tesseract.
+    Модели (passport, paddle) грузятся лениво и здесь не проверяются."""
+    problems = []
+    if not ARGS.engines:
+        problems.append("не включён ни один движок")
+    if "tesseract" in ARGS.engines and not shutil.which(ARGS.tesseract):
+        problems.append("не найден исполняемый файл Tesseract")
+    return problems
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ipeye-ocrsvc/1"
 
@@ -476,8 +488,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if urlparse(self.path).path == "/health":
-            self._send(200, {"status": "ok", "engines": sorted(ARGS.engines)})
+        path = urlparse(self.path).path
+        if path == "/healthz":  # процесс жив, зависимости не проверяются
+            self._send(200, {"status": "ok"})
+            return
+        if path in ("/readyz", "/health"):  # /health — прежнее имя /readyz
+            problems = readiness_problems()
+            body = {"status": "ok" if not problems else "unavailable",
+                    "engines": sorted(ARGS.engines)}
+            if problems:
+                body["problems"] = problems
+            self._send(200 if not problems else 503, body)
             return
         self._send(404, {"error": "not found"})
 

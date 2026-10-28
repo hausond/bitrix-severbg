@@ -148,17 +148,24 @@ func (s *OCRService) Name() string {
 
 // Health проверяет, что сервис запущен, и возвращает список движков.
 func (s *OCRService) Health(ctx context.Context) ([]string, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.base.JoinPath("/health").String(), nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.base.JoinPath("/readyz").String(), nil)
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w (%s): %v", ErrServiceUnavailable, s.base.Host, unwrapURLError(err))
 	}
 	defer resp.Body.Close()
 	var h struct {
-		Engines []string `json:"engines"`
+		Engines  []string `json:"engines"`
+		Problems []string `json:"problems"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
-		return nil, fmt.Errorf("%w: неожиданный ответ /health", ErrServiceUnavailable)
+		return nil, fmt.Errorf("%w: неожиданный ответ /readyz", ErrServiceUnavailable)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%w (%s): нет /readyz — перезапустите ocrsvc (старая версия)", ErrServiceUnavailable, s.base.Host)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w (%s): не готов: %s", ErrServiceUnavailable, s.base.Host, strings.Join(h.Problems, "; "))
 	}
 	return h.Engines, nil
 }
