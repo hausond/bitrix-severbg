@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,6 +75,9 @@ func (e *Engine) emailResident(ctx context.Context, r *store.Request, dc *dealCt
 		e.log.Warn("у контакта нет email — заявка передаётся сотруднику", "deal", r.DealID)
 		return e.advance(ctx, r, store.StatusCommenting)
 	}
+	if e.emailUnsupported(to) {
+		return e.toStaffUnsupportedEmail(ctx, r)
+	}
 	sig := reasonSig(r.Reasons)
 	now := e.d.Now()
 	if sig == r.ResidentSig && !r.ResidentEmailedAt.IsZero() && now.Sub(r.ResidentEmailedAt) < e.opts.ResidentEmailInterval {
@@ -87,21 +91,7 @@ func (e *Engine) emailResident(ctx context.Context, r *store.Request, dc *dealCt
 			"reasons", sig, "emailed_at", r.ResidentEmailedAt.UTC().Format(time.RFC3339), "interval", e.opts.ResidentEmailInterval.String())
 		return e.advance(ctx, r, store.StatusMovingStage)
 	}
-	form := e.formByID(r.Form)
-	data := messages.ResidentEmail{DealID: r.DealID, Name: dc.greeting(), Service: form.ServiceName, Reasons: r.Reasons,
-		ArchiveNotice: form.ArchiveNotice}
-	if e.shadow() {
-		data.Name = "<имя жильца>"
-	}
-	subject, body, err := e.d.Templates.RenderResidentEmail(data)
-	if err != nil {
-		return err
-	}
-	res, err := e.runAction(ctx, r, store.StatusEmailingResident, policyOnce, func(actx context.Context) (string, error) {
-		return "sent", e.d.CRM.SendEmail(actx, actions.Email{
-			DealID: r.DealID, ContactID: dc.contact.ID, To: to, Subject: subject, Body: body,
-		})
-	})
+	res, err := e.sendResidentLetter(ctx, r, dc, store.StatusEmailingResident)
 	if err != nil {
 		return err
 	}
@@ -111,6 +101,71 @@ func (e *Engine) emailResident(ctx context.Context, r *store.Request, dc *dealCt
 	e.log.Info("шаг выполнен: письмо жильцу о документах", "deal", r.DealID, "contact", dc.contact.ID, "reasons", sig,
 		"attempt", r.Attempt)
 	return e.advance(ctx, r, store.StatusMovingStage)
+}
+
+// sendResidentLetter рендерит письмо жильцу о документах (причины заявки) и
+// отправляет его действием step журнала (policyOnce). Возвращает результат действия:
+// "sent" или сохранённый результат, если шаг уже выполнен.
+func (e *Engine) sendResidentLetter(ctx context.Context, r *store.Request, dc *dealCtx, step store.Status) (string, error) {
+	form := e.formByID(r.Form)
+	data := messages.ResidentEmail{DealID: r.DealID, Name: dc.greeting(), Service: form.ServiceName, Reasons: r.Reasons,
+		ArchiveNotice: form.ArchiveNotice}
+	if e.shadowDeal(r.DealID) {
+		data.Name = "<имя жильца>"
+	}
+	subject, body, err := e.d.Templates.RenderResidentEmail(data)
+	if err != nil {
+		return "", err
+	}
+	return e.runAction(ctx, r, step, policyOnce, func(actx context.Context) (string, error) {
+		return "sent", e.crm(r.DealID).SendEmail(actx, actions.Email{
+			DealID: r.DealID, ContactID: dc.contact.ID, ResponsibleID: dc.deal.AssignedByID, To: dc.email(), Subject: subject, Body: body,
+		})
+	})
+}
+
+// resendPrefix — шаги журнала повторной отправки письма жильцу (testdeals send-letter).
+const resendPrefix = "resend:emailing_resident:"
+
+// ResendResidentEmail повторно отправляет письмо жильцу о документах тем же кодом,
+// что и рабочий цикл (шаг 8.1, testdeals send-letter). Только для живых тестовых
+// сделок (LiveDeals): лимит «то же письмо раз в сутки» для них не действует. Стадия
+// и статус заявки не меняются; отправка — отдельный шаг журнала resend:emailing_resident:N.
+func (e *Engine) ResendResidentEmail(ctx context.Context, dealID int64) (store.Status, error) {
+	if e.shadowDeal(dealID) {
+		return "", fmt.Errorf("сделка %d не из тестовых (LiveDeals) — повторная отправка запрещена", dealID)
+	}
+	r, ok, err := e.d.Store.Get(ctx, dealID)
+	if err != nil {
+		return "", err
+	}
+	if !ok || r.Route != store.RouteResident || len(r.Reasons) == 0 || r.ResidentEmailedAt.IsZero() {
+		return "", fmt.Errorf("сделка %d: письмо жильцу о документах сервис не отправлял — повторять нечего", dealID)
+	}
+	acts, err := e.d.Store.Actions(ctx, dealID)
+	if err != nil {
+		return "", err
+	}
+	n := 1
+	for _, a := range acts {
+		if strings.HasPrefix(string(a.Step), resendPrefix) {
+			n++
+		}
+	}
+	dc := &dealCtx{e: e, id: dealID}
+	if err := dc.load(ctx); err != nil {
+		return "", err
+	}
+	if dc.email() == "" {
+		return "", fmt.Errorf("сделка %d: у контакта нет email", dealID)
+	}
+	step := store.Status(resendPrefix + strconv.Itoa(n))
+	if _, err := e.sendResidentLetter(ctx, &r, dc, step); err != nil {
+		return step, err
+	}
+	e.log.Info("письмо жильцу о документах отправлено повторно", "deal", dealID, "contact", dc.contact.ID,
+		"reasons", reasonSig(r.Reasons), "step", step)
+	return step, nil
 }
 
 func todoRef(id int64) string { return "todo:" + strconv.FormatInt(id, 10) }
@@ -124,13 +179,13 @@ func (e *Engine) requestReview(ctx context.Context, r *store.Request, dc *dealCt
 		return err
 	}
 	title, text, err := e.d.Templates.RenderReviewTask(messages.ReviewComment{
-		DealID: r.DealID, Reasons: r.Reasons, HouseID: r.HouseID, Shadow: e.shadow(),
+		DealID: r.DealID, Reasons: r.Reasons, HouseID: r.HouseID, Shadow: e.shadowDeal(r.DealID),
 	})
 	if err != nil {
 		return err
 	}
 	res, err := e.runAction(ctx, r, store.StatusRequestingReview, policyOnce, func(actx context.Context) (string, error) {
-		id, err := e.d.CRM.CreateTodo(actx, actions.Todo{
+		id, err := e.crm(r.DealID).CreateTodo(actx, actions.Todo{
 			DealID: r.DealID, ResponsibleID: dc.deal.AssignedByID, Title: title, Description: text,
 			Deadline: e.d.Now().Add(e.opts.TodoDeadline),
 		})

@@ -256,6 +256,7 @@ type recorder struct {
 	completed  []int64
 	onPassword func()
 	emailErr   error
+	moveErr    error
 }
 
 func (r *recorder) ChangePassword(ctx context.Context, login, password string) error {
@@ -291,6 +292,9 @@ func (r *recorder) CompleteTodo(_ context.Context, _, todoID int64) error {
 func (r *recorder) MoveStage(_ context.Context, dealID int64, stage string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.moveErr != nil {
+		return r.moveErr
+	}
 	r.moves = append(r.moves, stage)
 	return nil
 }
@@ -331,6 +335,8 @@ type harness struct {
 	lk actions.LKAdmin
 	// fragmentStage — pass_stage формы «фрагмент видеозаписи».
 	fragmentStage string
+	// liveDeals — сделки живого режима; nil — все сделки тестов (1…999).
+	liveDeals map[int64]bool
 }
 
 func newHarness(t *testing.T) *harness {
@@ -431,12 +437,24 @@ func (h *harness) engine() (*Engine, *store.Store) {
 	if h.mode == config.ModeShadow {
 		crm, users = actions.ShadowCRM{Log: logger}, actions.ShadowUsers{Log: logger}
 	}
-	prov := actions.TodoProvisioner{CRM: crm, Users: users, Templates: tmpl, Deadline: 24 * time.Hour,
-		Now: func() time.Time { return h.now }, MaskLogin: h.mode == config.ModeShadow}
-	var provisioner actions.Provisioner = prov
-	if h.lk != nil {
-		provisioner = actions.LKProvisioner{LK: h.lk, Fallback: prov, Shadow: h.mode == config.ModeShadow, Log: logger,
+	newProv := func(crm actions.CRMWriter, users actions.UserAdmin, shadow bool) actions.Provisioner {
+		prov := actions.TodoProvisioner{CRM: crm, Users: users, Templates: tmpl, Deadline: 24 * time.Hour,
+			Now: func() time.Time { return h.now }, MaskLogin: shadow}
+		if h.lk == nil {
+			return prov
+		}
+		return actions.LKProvisioner{LK: h.lk, Fallback: prov, Shadow: shadow, Log: logger,
 			NewPassword: func() (string, error) { return "Init-pw", nil }}
+	}
+	provisioner := newProv(crm, users, h.mode == config.ModeShadow)
+	shadowCRM := actions.ShadowCRM{Log: logger}
+	shadowProv := newProv(shadowCRM, actions.ShadowUsers{Log: logger}, true)
+	live := h.liveDeals
+	if live == nil {
+		live = map[int64]bool{}
+		for id := int64(1); id < 1000; id++ {
+			live[id] = true
+		}
 	}
 	e, err := New(Options{
 		Mode:         h.mode,
@@ -449,10 +467,11 @@ func (h *harness) engine() (*Engine, *store.Store) {
 				ServiceName: "фрагмент видеозаписи", PassStage: h.fragmentStage, RequireAccount: true,
 				ArchiveNotice: "Архив хранится 7 суток, поторопитесь."},
 		},
-		ReviewStage:           "C5:UC_10SFAP",
-		DocumentsStage:        "C5:WAIT_DOCS",
-		ResidentReasons:       config.DefaultReasonGroups().Resident,
-		ResidentEmailInterval: 24 * time.Hour,
+		ReviewStage:             "C5:UC_10SFAP",
+		DocumentsStage:          "C5:WAIT_DOCS",
+		ResidentReasons:         config.DefaultReasonGroups().Resident,
+		ResidentEmailInterval:   24 * time.Hour,
+		UnsupportedEmailDomains: []string{"gmail.com", "googlemail.com"},
 		Fields: Fields{Passport: fPassport, EGRN: fEGRN, Account: fAccount, City: fCity,
 			Streets: []string{fStreet}, House: fHouse, Flat: fFlat, Login: fLogin},
 		MaxFileBytes:      1 << 20,
@@ -463,20 +482,23 @@ func (h *harness) engine() (*Engine, *store.Store) {
 		UserCheckInterval: 2 * time.Minute,
 		RemindAfter:       24 * time.Hour,
 		RemindEvery:       24 * time.Hour,
+		LiveDeals:         live,
 	}, Deps{
-		Portal:      client,
-		Lookup:      lk,
-		Proc:        &docs.Processor{Passport: h.ocr, PDF: h.ocr, OCR: h.ocr, Fallback: h.fallback},
-		OCR:         h.ocr,
-		Store:       st,
-		Houses:      func() (*houses.Directory, error) { return h.dir, nil },
-		IPEYE:       ipc,
-		Provisioner: provisioner,
-		CRM:         crm,
-		Templates:   tmpl,
-		Log:         logger,
-		Now:         func() time.Time { return h.now },
-		NewPassword: func() (string, error) { h.pw++; return fmt.Sprintf("Pw-%03d-", h.pw), nil },
+		Portal:            client,
+		Lookup:            lk,
+		Proc:              &docs.Processor{Passport: h.ocr, PDF: h.ocr, OCR: h.ocr, Fallback: h.fallback},
+		OCR:               h.ocr,
+		Store:             st,
+		Houses:            func() (*houses.Directory, error) { return h.dir, nil },
+		IPEYE:             ipc,
+		Provisioner:       provisioner,
+		CRM:               crm,
+		ShadowProvisioner: shadowProv,
+		ShadowCRM:         shadowCRM,
+		Templates:         tmpl,
+		Log:               logger,
+		Now:               func() time.Time { return h.now },
+		NewPassword:       func() (string, error) { h.pw++; return fmt.Sprintf("Pw-%03d-", h.pw), nil },
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -626,6 +648,31 @@ func TestDecide(t *testing.T) {
 	in = base
 	if d := decide(in); !contains(d.Reasons, ReasonHouseUnknown) {
 		t.Fatalf("нет адреса: %+v", d)
+	}
+	// Выписки нет, приложен другой документ или выписку не удалось прочитать, а адреса в форме нет:
+	// причин по дому нет, даже если в приложенном файле нашёлся адрес.
+	for _, r := range []string{docs.ReasonEGRNMissing, docs.ReasonEGRNWrongDocument, docs.ReasonEGRNNotRecognized} {
+		in = base
+		in.Check = docs.CheckResult{Verdict: docs.VerdictReview, Reasons: []string{r}}
+		in.EGRNAddress = docs.ParseAddress("г. Тестоград, ул. Неизвестная, д. 99, кв. 1")
+		d := decide(in)
+		if len(d.Reasons) != 1 || d.Reasons[0] != ReasonCode(r) || d.AddrSource != "" {
+			t.Fatalf("%s без адреса в форме: %+v", r, d)
+		}
+		if !residentOnly(d.Reasons, map[string]bool{ReasonEGRNMissing: true, ReasonEGRNWrongDocument: true, ReasonEGRNNotRecognized: true}) {
+			t.Fatalf("%s: заявка ушла бы сотруднику", r)
+		}
+		// Адрес в форме есть — дом ищется по нему, и причины по дому остаются.
+		in.FormAddress = docs.ParseAddress("г. Тестоград, ул. Неизвестная, д. 99")
+		if d := decide(in); !contains(d.Reasons, ReasonHouseNotFound) {
+			t.Fatalf("%s с адресом формы: %+v", r, d)
+		}
+	}
+	// Корпус потерян — ближайший дом не берётся.
+	in = base
+	in.FormAddress = docs.ParseAddress("г. Тестоград, ул. Вымышленная, д. 12к")
+	if d := decide(in); !contains(d.Reasons, ReasonHouseAddressAmbiguous) || d.House.ID != "" || contains(d.Reasons, ReasonHouseNotFound) {
+		t.Fatalf("корпус потерян: %+v", d)
 	}
 	// Причины docs.Check переводятся в коды.
 	in = base
@@ -934,8 +981,45 @@ func TestDecideSeveralEGRNObjects(t *testing.T) {
 	}
 	// Оба объекта не в справочнике — как обычно, по основному адресу.
 	in.EGRNAddresses = []docs.Address{other, docs.ParseAddress("г. Примерск, ул. Ближняя, д. 2, кв. 2")}
-	if d := decide(in); !contains(d.Reasons, ReasonHouseNotFound) {
+	if d := decide(in); !contains(d.Reasons, ReasonAddressNotServed) {
 		t.Fatalf("ни одного известного: %+v", d)
+	}
+}
+
+// Адрес ЕГРН уверенно распознан, но его города нет в справочнике — egrn_address_not_served;
+// город наш, а дома нет — house_not_found.
+func TestDecideAddressNotServed(t *testing.T) {
+	h := newHarness(t)
+	base := decisionInput{Check: docs.CheckResult{Verdict: docs.VerdictPass}, Account: "1", RequireAccount: true,
+		HasContact: true, HasEmail: true, Houses: h.dir, MaxDist: 2}
+	cases := []struct {
+		name       string
+		egrn, form docs.Address
+		want, not  string
+	}{
+		{"чужой_город", docs.ParseAddress("г. Примерск, ул. Дальняя, д. 1, кв. 1"), docs.Address{},
+			ReasonAddressNotServed, ReasonHouseNotFound},
+		{"чужой_город_микрорайон", docs.ParseAddress("г. Примерск, мкр. 5, д. 1, кв. 1"), docs.Address{},
+			ReasonAddressNotServed, ReasonHouseNotFound},
+		{"наш_город_дома_нет", docs.ParseAddress("г. Тестоград, ул. Несуществующая, д. 99, кв. 1"), docs.Address{},
+			ReasonHouseNotFound, ReasonAddressNotServed},
+		{"нет_города", docs.ParseAddress("ул. Дальняя, д. 1, кв. 1"), docs.Address{},
+			ReasonHouseNotFound, ReasonAddressNotServed},
+		{"нет_улицы", docs.ParseAddress("г. Примерск, д. 1, кв. 1"), docs.Address{},
+			ReasonHouseNotFound, ReasonAddressNotServed},
+		// Дом взят из формы — выписка тут ни при чём.
+		{"адрес_из_формы", docs.ParseAddress("г. Примерск, ул. Дальняя, д. 1, кв. 1"),
+			docs.AddressFromParts("Примерск", "Дальняя", "1", "1"), ReasonHouseNotFound, ReasonAddressNotServed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := base
+			in.EGRNAddress, in.FormAddress = c.egrn, c.form
+			d := decide(in)
+			if !contains(d.Reasons, c.want) || contains(d.Reasons, c.not) {
+				t.Fatalf("причины: %v, нужна %s без %s", d.Reasons, c.want, c.not)
+			}
+		})
 	}
 }
 

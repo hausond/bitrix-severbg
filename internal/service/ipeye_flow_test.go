@@ -206,7 +206,7 @@ func TestDecideLoginPrefixAndFlat(t *testing.T) {
 	if d := decide(in); d.Flat != "7" {
 		t.Fatalf("квартира из формы: %+v", d)
 	}
-	if got := (houses.House{LoginPrefix: "edin10"}).Logins("12 а"); len(got) != 1 || got[0] != "edin10_kv12a" {
+	if got := (houses.House{LoginPrefix: "test10"}).Logins("9012 а"); len(got) != 1 || got[0] != "test10_kv9012a" {
 		t.Fatalf("логин: %q", got)
 	}
 }

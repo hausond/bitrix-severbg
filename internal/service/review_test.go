@@ -72,6 +72,8 @@ func TestReasonGroups(t *testing.T) {
 		{[]string{ReasonEGRNMissing, ReasonHouseUnknown}, true},
 		{[]string{ReasonOwnerMismatch}, true},
 		{[]string{ReasonOwnerUncertain}, false},
+		{[]string{ReasonEGRNNotRecognized}, true},
+		{[]string{ReasonPassportFileUnsupported, ReasonEGRNFileUnsupported}, true},
 		{[]string{ReasonPassportNotFound, ReasonHouseNotFound}, false}, // смешанные — сотруднику
 		{[]string{ReasonContactMismatch}, false},
 		{[]string{"unknown_code"}, false}, // не из списков — внутренняя
@@ -102,7 +104,7 @@ func TestResidentReasonsSendLetterToResident(t *testing.T) {
 	h.cycle(e)
 	r := get(t, st, 1)
 	if r.Status != store.StatusWaitingDocuments || r.Route != store.RouteResident || r.Verdict != "REVIEW" ||
-		!contains(r.Reasons, ReasonEGRNMissing) || !contains(r.Reasons, ReasonHouseUnknown) || r.ResidentSig == "" {
+		!contains(r.Reasons, ReasonEGRNMissing) || len(r.Reasons) != 1 || r.ResidentSig == "" {
 		t.Fatalf("заявка: %+v", r)
 	}
 	if len(h.rec.comments) != 0 || len(h.rec.todos) != 0 || len(h.rec.passwords) != 0 {
@@ -116,7 +118,7 @@ func TestResidentReasonsSendLetterToResident(t *testing.T) {
 	}
 	m := h.rec.emails[0]
 	if m.To != "anna@example.test" || !strings.Contains(m.Subject, "№ 1") || !strings.Contains(m.Body, "Добрый день, Анна Сергеевна.") ||
-		!strings.Contains(m.Body, "не приложена выписка из ЕГРН") || !strings.Contains(m.Body, "Не удалось определить адрес квартиры") ||
+		!strings.Contains(m.Body, "не приложена выписка из ЕГРН") || !strings.Contains(m.Body, "напишите его (населённый пункт, улица, дом, квартира)") ||
 		!strings.Contains(m.Body, "«постоянный доступ к архиву»") || !strings.Contains(m.Body, `ООО УК "Северный берег"`) {
 		t.Fatalf("письмо жильцу:\n%s\n%s", m.Subject, m.Body)
 	}
@@ -358,6 +360,31 @@ func TestResidentEmailArchiveNoticeAndNoAccount(t *testing.T) {
 	for _, m := range []actions.Email{withNotice, without} {
 		if !strings.Contains(m.Body, "Не указан номер лицевого счёта. Напишите его в ответ на это письмо — он есть в квитанции за жилищно-коммунальные услуги (ЕПД).") {
 			t.Fatalf("нет абзаца о лицевом счёте:\n%s", m.Body)
+		}
+	}
+}
+
+func TestFileUnsupportedAndNotRecognizedLetters(t *testing.T) {
+	// Файл не открылся (Word, архив, размер, повреждён) — коды файлов, а не устаревшие.
+	if got := ReasonCode(docs.ReasonPassportUnsupported); got != ReasonPassportFileUnsupported {
+		t.Fatalf("паспорт: %q", got)
+	}
+	if got := ReasonCode(docs.ReasonEGRNUnsupported); got != ReasonEGRNFileUnsupported {
+		t.Fatalf("ЕГРН: %q", got)
+	}
+	tmpl := loadTemplates(t)
+	_, body, err := tmpl.RenderResidentEmail(messages.ResidentEmail{DealID: 7, Service: "тест",
+		Reasons: []string{ReasonPassportFileUnsupported, ReasonEGRNFileUnsupported, ReasonEGRNNotRecognized}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Не удалось открыть приложенный файл с паспортом. Пришлите его фотографией в формате JPG или PNG либо PDF-файлом.",
+		"Не удалось открыть приложенный файл с выпиской ЕГРН. Пришлите его фотографией в формате JPG или PNG либо PDF-файлом.",
+		"Не удалось прочитать выписку из ЕГРН. Пришлите её PDF-файлом, полученным на Госуслугах или на сайте Росреестра, — не фотографией и не сканом распечатки. Если в заявке не указан адрес квартиры, напишите его в ответ на это письмо.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("в письме нет абзаца %.30q\n%s", want, body)
 		}
 	}
 }

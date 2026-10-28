@@ -89,9 +89,12 @@ type Options struct {
 	ResidentReasons []string
 	// ResidentEmailInterval — то же письмо жильцу (тот же набор причин) — не чаще.
 	ResidentEmailInterval time.Duration
-	Fields                Fields
-	MaxFileBytes          int64
-	Check                 docs.CheckConfig
+	// UnsupportedEmailDomains — домены email, куда письма не доходят (Gmail): заявка
+	// только передаётся сотруднику, в IPEYE и письмом жильцу ничего не делается.
+	UnsupportedEmailDomains []string
+	Fields                  Fields
+	MaxFileBytes            int64
+	Check                   docs.CheckConfig
 	// FallbackAll — перечитывать запасным OCR все файлы, а не до первого
 	// достаточного результата (documents.egrn_fallback_mode: all).
 	FallbackAll   bool
@@ -101,6 +104,11 @@ type Options struct {
 	ActionTimeout time.Duration
 	// Limit — сколько заявок обработать за цикл (0 — все).
 	Limit int
+	// OnlyDeals — обрабатывать только эти сделки (run --deal); пусто — все.
+	OnlyDeals map[int64]bool
+	// LiveDeals — при Mode=live изменения выполняются только для этих сделок
+	// (шаг 8: тестовые объекты из test_objects); остальные — в теневом режиме.
+	LiveDeals map[int64]bool
 	// UserCheckInterval — как часто проверять, появился ли псевдопользователь IPEYE
 	// (или исправлены ли его права).
 	UserCheckInterval time.Duration
@@ -114,19 +122,23 @@ type Options struct {
 
 // Deps — внешние зависимости.
 type Deps struct {
-	Portal      Portal
-	Lookup      requests.Lookup // поля сделки (варианты списков) и стадии
-	Proc        *docs.Processor
-	OCR         HealthChecker
-	Store       *store.Store
-	Houses      func() (*houses.Directory, error) // читается заново каждый цикл
-	IPEYE       IPEYEReader
-	Provisioner actions.Provisioner
-	CRM         actions.CRMWriter
-	Templates   *messages.Templates
-	Log         *slog.Logger
-	Now         func() time.Time
-	NewPassword func() (string, error)
+	Portal Portal
+	Lookup requests.Lookup // поля сделки (варианты списков) и стадии
+	Proc   *docs.Processor
+	OCR    HealthChecker
+	Store  *store.Store
+	Houses func() (*houses.Directory, error) // читается заново каждый цикл
+	IPEYE  IPEYEReader
+	// Provisioner и CRM — изменения живых сделок (LiveDeals), ShadowProvisioner и
+	// ShadowCRM — остальных (только лог). В теневом режиме достаточно Provisioner и CRM.
+	Provisioner       actions.Provisioner
+	CRM               actions.CRMWriter
+	ShadowProvisioner actions.Provisioner
+	ShadowCRM         actions.CRMWriter
+	Templates         *messages.Templates
+	Log               *slog.Logger
+	Now               func() time.Time
+	NewPassword       func() (string, error)
 }
 
 // Engine — рабочий цикл. Заявки обрабатываются последовательно.
@@ -168,6 +180,16 @@ func New(opts Options, d Deps) (*Engine, error) {
 	if opts.Mode != config.ModeShadow && opts.Mode != config.ModeLive {
 		return nil, fmt.Errorf("неизвестный режим %q", opts.Mode)
 	}
+	if opts.Mode == config.ModeLive && len(opts.LiveDeals) == 0 {
+		return nil, errors.New("живой режим — только для тестовых сделок (LiveDeals пуст)")
+	}
+	if opts.Mode == config.ModeLive && (d.ShadowCRM == nil || d.ShadowProvisioner == nil) {
+		return nil, errors.New("живой режим: для нетестовых сделок нужны теневые ShadowCRM и ShadowProvisioner")
+	}
+	if opts.Mode == config.ModeShadow {
+		// Всё теневое: живых сделок нет.
+		d.ShadowCRM, d.ShadowProvisioner = d.CRM, d.Provisioner
+	}
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -201,6 +223,14 @@ func New(opts Options, d Deps) (*Engine, error) {
 	}
 	return &Engine{opts: opts, d: d, log: d.Log.With("mode", opts.Mode),
 		health: Health{Processed: map[store.Status]int{}}, flats: map[int64]string{}, resident: resident}, nil
+}
+
+// modes — режимы заявок, которые ведёт цикл.
+func (e *Engine) modes() []string {
+	if e.opts.Mode == config.ModeLive {
+		return []string{config.ModeLive, config.ModeShadow}
+	}
+	return []string{config.ModeShadow}
 }
 
 // formByID — форма заявки; неизвестная или пустая (заявки до шага 7.5) — первая.
@@ -342,6 +372,9 @@ func (e *Engine) candidates(ctx context.Context) ([]candidate, error) {
 		NewestFirst: true,
 	}, func(d bitrix.Deal) bool {
 		scanned++
+		if len(e.opts.OnlyDeals) > 0 && !e.opts.OnlyDeals[d.ID] {
+			return true
+		}
 		if f, ok := e.formFor(d.Title); ok && !seen[d.ID] {
 			seen[d.ID] = true
 			moved, _ := time.Parse(time.RFC3339, d.MovedTime)
@@ -353,12 +386,19 @@ func (e *Engine) candidates(ctx context.Context) ([]candidate, error) {
 	if err != nil {
 		return nil, err
 	}
-	unfinished, err := e.d.Store.Unfinished(ctx, e.opts.Mode)
-	if err != nil {
-		return nil, err
+	var unfinished []store.Request
+	for _, mode := range e.modes() {
+		u, err := e.d.Store.Unfinished(ctx, mode)
+		if err != nil {
+			return nil, err
+		}
+		unfinished = append(unfinished, u...)
 	}
 	extra := 0
 	for _, r := range unfinished {
+		if len(e.opts.OnlyDeals) > 0 && !e.opts.OnlyDeals[r.DealID] {
+			continue
+		}
 		if !seen[r.DealID] && actionPhase(r) {
 			seen[r.DealID] = true
 			out = append(out, candidate{id: r.DealID, form: r.Form})
@@ -378,14 +418,14 @@ func (e *Engine) load(ctx context.Context, c candidate) (store.Request, error) {
 	case err != nil:
 		return r, err
 	case !ok:
-		r, err = e.d.Store.Create(ctx, c.id, e.opts.Mode, c.form)
+		r, err = e.d.Store.Create(ctx, c.id, e.modeFor(c.id), c.form)
 		if err == nil {
-			e.log.Info("новая заявка", "deal", c.id, "form", c.form, "status", r.Status)
+			e.log.Info("новая заявка", "deal", c.id, "form", c.form, "status", r.Status, "deal_mode", r.Mode)
 		}
 		return r, err
-	case r.Mode != e.opts.Mode:
-		e.log.Info("заявка обработана в другом режиме — обработка заново", "deal", c.id, "было", r.Mode)
-		return e.d.Store.Reset(ctx, c.id, e.opts.Mode, c.form)
+	case r.Mode != e.modeFor(c.id):
+		e.log.Info("заявка обработана в другом режиме — обработка заново", "deal", c.id, "было", r.Mode, "стало", e.modeFor(c.id))
+		return e.d.Store.Reset(ctx, c.id, e.modeFor(c.id), c.form)
 	case r.Form == "" && c.form != "":
 		// Заявка до шага 7.5: форма не записана.
 		r.Form = c.form
@@ -709,12 +749,14 @@ func (e *Engine) runAction(ctx context.Context, r *store.Request, step store.Sta
 	// вызов оставил бы результат неизвестным.
 	actx, cancel := context.WithTimeout(bg(ctx), e.opts.ActionTimeout)
 	defer cancel()
-	if err := st.StartAction(actx, r.DealID, step, e.opts.Mode); err != nil {
+	if err := st.StartAction(actx, r.DealID, step, e.modeFor(r.DealID)); err != nil {
 		return "", err
 	}
 	res, err := fn(actx)
 	if err != nil {
-		if p == policyOnce && !errors.Is(err, actions.ErrNotApplied) {
+		// Исход записи неизвестен (сеть, 5xx после отправки) — «начато» остаётся
+		// в журнале, шаг не повторяется ни при какой политике.
+		if (p == policyOnce && !errors.Is(err, actions.ErrNotApplied)) || errors.Is(err, bitrix.ErrOutcomeUnknown) {
 			return "", &ambiguousError{step: step, err: err}
 		}
 		if derr := st.DeleteAction(actx, r.DealID, step); derr != nil {

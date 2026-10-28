@@ -20,6 +20,8 @@ type decisionInput struct {
 	RequireAccount bool
 	HasContact     bool
 	HasEmail       bool
+	// EmailUnsupported — email контакта на домене из service.unsupported_email_domains.
+	EmailUnsupported bool
 	// LoginFromField — заполнено поле «Логин заявителя»: префикс дома и квартира
 	// для логина не нужны.
 	LoginFromField bool
@@ -64,9 +66,16 @@ func decide(in decisionInput) decision {
 
 	// Дом: адрес из формы, если в ней есть улица и дом; иначе — из ЕГРН.
 	// Если адрес есть и там и там, их совпадение уже проверил docs.Check.
+	// Выписки нет, приложен другой документ или выписку не удалось прочитать, а адреса
+	// в форме нет: адреса из такого файла не берём и причин по дому не добавляем — жильцу
+	// достаточно egrn_missing / egrn_wrong_document / egrn_not_recognized (в письме есть
+	// просьба указать адрес).
+	noEGRN := seen[ReasonEGRNMissing] || seen[ReasonEGRNWrongDocument] || seen[ReasonEGRNNotRecognized]
+	formHasHouse := in.FormAddress.Street != "" && in.FormAddress.House != ""
 	switch {
-	case in.FormAddress.Street != "" && in.FormAddress.House != "":
+	case formHasHouse:
 		d.HouseAddr, d.AddrSource = in.FormAddress, addrFromForm
+	case noEGRN:
 	case in.EGRNAddress.House != "":
 		d.HouseAddr, d.AddrSource = in.EGRNAddress, addrFromEGRN
 		if a, ok := singleKnownHouse(in.EGRNAddresses, in.Houses, in.MaxDist); ok {
@@ -74,16 +83,22 @@ func decide(in decisionInput) decision {
 		}
 	}
 	if d.AddrSource == "" {
-		if !seen[ReasonAddressNotFound] {
+		if !seen[ReasonAddressNotFound] && !noEGRN {
 			add(ReasonHouseUnknown)
 		}
 	} else {
 		h, res := in.Houses.Find(d.HouseAddr, in.MaxDist)
 		switch res {
 		case houses.NotFound:
-			add(ReasonHouseNotFound)
+			if d.AddrSource == addrFromEGRN && notServed(d.HouseAddr, in.Houses, in.MaxDist) {
+				add(ReasonAddressNotServed)
+			} else {
+				add(ReasonHouseNotFound)
+			}
 		case houses.Ambiguous:
 			add(ReasonHouseAmbiguous)
+		case houses.CorpusUnknown:
+			add(ReasonHouseAddressAmbiguous)
 		case houses.Found:
 			d.House = h
 			switch {
@@ -123,6 +138,8 @@ func decide(in decisionInput) decision {
 		add(ReasonNoContact)
 	case !in.HasEmail:
 		add(ReasonNoEmail)
+	case in.EmailUnsupported:
+		add(ReasonEmailDomainUnsupported)
 	}
 
 	d.Verdict = docs.VerdictPass
@@ -130,6 +147,32 @@ func decide(in decisionInput) decision {
 		d.Verdict = docs.VerdictReview
 	}
 	return d
+}
+
+// DecideDocs — решение только по документам и дому, без лицевого счёта, контакта и
+// email (для отчётов evaluate): итоговый набор причин по правилам рабочего цикла.
+func DecideDocs(check docs.CheckResult, form docs.Address, egrn docs.Address, egrns []docs.Address, dir *houses.Directory, maxDist int) []string {
+	return decide(decisionInput{Check: check, FormAddress: form, EGRNAddress: egrn, EGRNAddresses: egrns,
+		Account: "-", HasContact: true, HasEmail: true, LoginFromField: true, Houses: dir, MaxDist: maxDist}).Reasons
+}
+
+// ResidentOnly — все причины из группы «исправляет жилец»: заявка уходит письмом жильцу,
+// а не сотруднику.
+func ResidentOnly(reasons []string, resident []string) bool {
+	m := make(map[string]bool, len(resident))
+	for _, c := range resident {
+		m[c] = true
+	}
+	return residentOnly(reasons, m)
+}
+
+// notServed — адрес из ЕГРН распознан уверенно (есть населённый пункт, улица или
+// микрорайон и дом), а его населённого пункта нет в справочнике домов.
+func notServed(a docs.Address, dir *houses.Directory, maxDist int) bool {
+	if a.City == "" || a.House == "" || (a.Street == "" && a.Microdistrict == "") {
+		return false
+	}
+	return !dir.ServesCity(a.City, maxDist)
 }
 
 // singleKnownHouse — из нескольких объектов выписки ровно один в домах

@@ -109,6 +109,29 @@ func (dc *dealCtx) formAddress() docs.Address {
 
 func (dc *dealCtx) account() string { return normalizeAccount(dc.fieldText(dc.e.opts.Fields.Account)) }
 
+// emailUnsupported — email на домене из UnsupportedEmailDomains (письма туда не доходят).
+func (e *Engine) emailUnsupported(addr string) bool {
+	_, domain, ok := strings.Cut(strings.ToLower(strings.TrimSpace(addr)), "@")
+	if !ok {
+		return false
+	}
+	for _, d := range e.opts.UnsupportedEmailDomains {
+		if domain == strings.ToLower(strings.TrimSpace(d)) {
+			return true
+		}
+	}
+	return false
+}
+
+// toStaffUnsupportedEmail — email сменился на неподдерживаемый домен после проверки:
+// письмо не отправляется, заявка передаётся сотруднику.
+func (e *Engine) toStaffUnsupportedEmail(ctx context.Context, r *store.Request) error {
+	r.Verdict, r.Route = string(docs.VerdictReview), store.RouteStaff
+	r.Reasons = appendUnique(r.Reasons, ReasonEmailDomainUnsupported)
+	e.log.Warn("email жильца на неподдерживаемом домене — письмо не отправляется, заявка передаётся сотруднику", "deal", r.DealID)
+	return e.advance(ctx, r, store.StatusCommenting)
+}
+
 func (dc *dealCtx) email() string {
 	for _, m := range dc.contact.Emails {
 		if v := strings.TrimSpace(m.Value); v != "" {
@@ -123,7 +146,31 @@ func (dc *dealCtx) greeting() string {
 	return strings.TrimSpace(dc.contact.Name + " " + dc.contact.SecondName)
 }
 
-func (e *Engine) shadow() bool { return e.opts.Mode == config.ModeShadow }
+// modeFor — режим сделки: живой только при Mode=live и только для сделок из
+// LiveDeals (шаг 8: тестовые объекты); остальные — теневой.
+func (e *Engine) modeFor(dealID int64) string {
+	if e.opts.Mode == config.ModeLive && e.opts.LiveDeals[dealID] {
+		return config.ModeLive
+	}
+	return config.ModeShadow
+}
+
+func (e *Engine) shadowDeal(dealID int64) bool { return e.modeFor(dealID) == config.ModeShadow }
+
+// crm и prov — реализации изменений для режима сделки.
+func (e *Engine) crm(dealID int64) actions.CRMWriter {
+	if e.shadowDeal(dealID) {
+		return e.d.ShadowCRM
+	}
+	return e.d.CRM
+}
+
+func (e *Engine) prov(dealID int64) actions.Provisioner {
+	if e.shadowDeal(dealID) {
+		return e.d.ShadowProvisioner
+	}
+	return e.d.Provisioner
+}
 
 // ---------- шаг: проверка документов ----------
 
@@ -204,17 +251,18 @@ func (e *Engine) check(ctx context.Context, r *store.Request, dc *dealCtx, dir *
 	account := dc.account()
 	loginField := e.loginField(dc)
 	dec := decide(decisionInput{
-		Check:          res,
-		EGRNAddress:    egrnAddr,
-		EGRNAddresses:  egrn.Addresses,
-		FormAddress:    formAddr,
-		Account:        account,
-		RequireAccount: e.formByID(r.Form).RequireAccount,
-		HasContact:     dc.hasContact,
-		HasEmail:       dc.email() != "",
-		LoginFromField: loginField != "",
-		Houses:         dir,
-		MaxDist:        e.opts.Check.AddressMaxDistance,
+		Check:            res,
+		EGRNAddress:      egrnAddr,
+		EGRNAddresses:    egrn.Addresses,
+		FormAddress:      formAddr,
+		Account:          account,
+		RequireAccount:   e.formByID(r.Form).RequireAccount,
+		HasContact:       dc.hasContact,
+		HasEmail:         dc.email() != "",
+		EmailUnsupported: e.emailUnsupported(dc.email()),
+		LoginFromField:   loginField != "",
+		Houses:           dir,
+		MaxDist:          e.opts.Check.AddressMaxDistance,
 	})
 
 	r.Verdict, r.Reasons, r.HouseID = string(dec.Verdict), dec.Reasons, dec.House.ID
@@ -549,7 +597,7 @@ func (e *Engine) keepWaiting(ctx context.Context, r *store.Request, dc *dealCtx,
 	waited := now.Sub(r.WaitingSince)
 	if waited >= e.opts.RemindAfter && (r.RemindedAt.IsZero() || now.Sub(r.RemindedAt) >= e.opts.RemindEvery) {
 		show := login
-		if e.shadow() {
+		if e.shadowDeal(r.DealID) {
 			show = actions.MaskLogin(login)
 		}
 		text, err := e.d.Templates.RenderReminder(messages.Reminder{
@@ -582,7 +630,7 @@ func (e *Engine) keepWaiting(ctx context.Context, r *store.Request, dc *dealCtx,
 // не больше одного на step; ошибка только в лог.
 func (e *Engine) notify(ctx context.Context, r *store.Request, step store.Status, text string) {
 	_, err := e.runAction(ctx, r, step, policyOnce, func(actx context.Context) (string, error) {
-		return "", e.d.CRM.AddTimelineComment(actx, r.DealID, text)
+		return "", e.crm(r.DealID).AddTimelineComment(actx, r.DealID, text)
 	})
 	if err != nil {
 		e.log.Error("CRM: комментарий не записан (повторно не пишется)", "deal", r.DealID, "step", step, "err", err.Error())
@@ -668,7 +716,7 @@ func (e *Engine) requestUser(ctx context.Context, r *store.Request, dc *dealCtx,
 	}
 	const created = "created"
 	res, err := e.runAction(ctx, r, step, policyOnce, func(actx context.Context) (string, error) {
-		rr, err := e.d.Provisioner.RequestUser(actx, req)
+		rr, err := e.prov(r.DealID).RequestUser(actx, req)
 		if err != nil {
 			return "", err
 		}
@@ -713,7 +761,7 @@ func (e *Engine) setPassword(ctx context.Context, r *store.Request, dc *dealCtx,
 		return "", err
 	}
 	if _, err := e.runAction(ctx, r, store.StatusSettingPassword, policyRedo, func(actx context.Context) (string, error) {
-		return "", e.d.Provisioner.SetPassword(actx, login, password)
+		return "", e.prov(r.DealID).SetPassword(actx, login, password)
 	}); err != nil {
 		return "", err
 	}
@@ -731,13 +779,16 @@ func (e *Engine) sendEmail(ctx context.Context, r *store.Request, dc *dealCtx, d
 	if to == "" {
 		return errors.New("у контакта нет email")
 	}
+	if e.emailUnsupported(to) {
+		return e.toStaffUnsupportedEmail(ctx, r)
+	}
 	login, _, err := e.login(ctx, r, dc, dir)
 	if err != nil {
 		return err
 	}
 	data := messages.AccessEmail{DealID: r.DealID, Name: dc.greeting(), Service: e.formByID(r.Form).ServiceName,
 		Login: login, Password: password}
-	if e.shadow() {
+	if e.shadowDeal(r.DealID) {
 		data.Name, data.Login, data.Password = "<имя жильца>", "<логин>", "<пароль>"
 	}
 	subject, body, err := e.d.Templates.RenderEmail(data)
@@ -745,8 +796,8 @@ func (e *Engine) sendEmail(ctx context.Context, r *store.Request, dc *dealCtx, d
 		return err
 	}
 	_, err = e.runAction(ctx, r, store.StatusEmailing, policyOnce, func(actx context.Context) (string, error) {
-		return "", e.d.CRM.SendEmail(actx, actions.Email{
-			DealID: r.DealID, ContactID: dc.contact.ID, To: to, Subject: subject, Body: body,
+		return "", e.crm(r.DealID).SendEmail(actx, actions.Email{
+			DealID: r.DealID, ContactID: dc.contact.ID, ResponsibleID: dc.deal.AssignedByID, To: to, Subject: subject, Body: body,
 		})
 	})
 	if err != nil {
@@ -760,7 +811,7 @@ func (e *Engine) sendEmail(ctx context.Context, r *store.Request, dc *dealCtx, d
 func (e *Engine) closeRequest(ctx context.Context, r *store.Request) error {
 	if r.RequestRef != "" {
 		_, err := e.runAction(ctx, r, store.StatusClosingRequest, policyIdempotent, func(actx context.Context) (string, error) {
-			return "", e.d.Provisioner.CompleteRequest(actx, r.DealID, r.RequestRef)
+			return "", e.prov(r.DealID).CompleteRequest(actx, r.DealID, r.RequestRef)
 		})
 		if err != nil {
 			return err
@@ -799,13 +850,13 @@ func humanWait(d time.Duration) string {
 
 func (e *Engine) comment(ctx context.Context, r *store.Request) error {
 	text, err := e.d.Templates.RenderReview(messages.ReviewComment{
-		DealID: r.DealID, Reasons: r.Reasons, HouseID: r.HouseID, Shadow: e.shadow(),
+		DealID: r.DealID, Reasons: r.Reasons, HouseID: r.HouseID, Shadow: e.shadowDeal(r.DealID),
 	})
 	if err != nil {
 		return err
 	}
 	_, err = e.runAction(ctx, r, store.StatusCommenting, policyOnce, func(actx context.Context) (string, error) {
-		return "", e.d.CRM.AddTimelineComment(actx, r.DealID, text)
+		return "", e.crm(r.DealID).AddTimelineComment(actx, r.DealID, text)
 	})
 	if err != nil {
 		return err
@@ -829,7 +880,7 @@ func (e *Engine) moveStage(ctx context.Context, r *store.Request) error {
 		target, next = e.opts.DocumentsStage, store.StatusWaitingDocuments
 	}
 	_, err := e.runAction(ctx, r, store.StatusMovingStage, policyIdempotent, func(actx context.Context) (string, error) {
-		return target, e.d.CRM.MoveStage(actx, r.DealID, target)
+		return target, e.crm(r.DealID).MoveStage(actx, r.DealID, target)
 	})
 	if err != nil {
 		return err
