@@ -21,6 +21,12 @@ bitrix:
   request_timeout: 60s
 
 ipeye:
+  # Источник ЛК рабочего цикла run: direct — напрямую (IPEYE_LOGIN, IPEYE_PASSWORD);
+  # gateway — через сервис ipeye-gateway (VIDEO_ACCESS_IPEYE_GW_URL и VIDEO_ACCESS_IPEYE_GW_TOKEN в .env).
+  # Флаг run --ipeye direct|gateway важнее. Диагностические команды всегда ходят напрямую.
+  mode: direct
+  # Срок одного запроса к шлюзу (создание через веб-ЛК — около десяти действий по 3 с плюс очередь).
+  gateway_timeout: 6m
   # API личного кабинета IPEYE. Логин и пароль ЛК — только в .env (IPEYE_LOGIN, IPEYE_PASSWORD).
   base_url: https://ipeye.ru/api/rest
   # Лимиты API не описаны; читающие запросы повторяются при 429/5xx/сети.

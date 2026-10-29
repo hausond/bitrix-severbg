@@ -32,6 +32,18 @@ const (
 	BitrixGateway = "gateway" // через сервис bitrix-gateway (internal/bitrixgw)
 )
 
+// Шлюз ipeye-gateway (ipeye.mode: gateway): адрес и токен вызывающего video-access.
+const (
+	EnvIPEYEGatewayURL   = "VIDEO_ACCESS_IPEYE_GW_URL"
+	EnvIPEYEGatewayToken = "VIDEO_ACCESS_IPEYE_GW_TOKEN" // getenv
+)
+
+// Источники данных ЛК IPEYE (ipeye.mode).
+const (
+	IPEYEDirect  = "direct"  // прямые клиенты API и веб-ЛК (internal/ipeye)
+	IPEYEGateway = "gateway" // через сервис ipeye-gateway (internal/ipeyegw)
+)
+
 // Учётная запись ЛК IPEYE (основной кабинет УК, где псевдопользователи и группы).
 const (
 	EnvIPEYELogin    = "IPEYE_LOGIN"
@@ -48,6 +60,9 @@ type Config struct {
 	// IPEYELogin, IPEYEPassword — секреты, только из окружения.
 	IPEYELogin    string `yaml:"-"`
 	IPEYEPassword string `yaml:"-"`
+	// IPEYEGatewayURL, IPEYEGatewayToken — шлюз ipeye-gateway, только из окружения; токен — секрет.
+	IPEYEGatewayURL   string `yaml:"-"`
+	IPEYEGatewayToken string `yaml:"-"`
 
 	Bitrix    Bitrix    `yaml:"bitrix"`
 	IPEYE     IPEYE     `yaml:"ipeye"`
@@ -79,6 +94,12 @@ type Bitrix struct {
 
 // IPEYE — API личного кабинета IPEYE и ожидание псевдопользователя.
 type IPEYE struct {
+	// Mode — источник ЛК рабочего цикла run: direct | gateway (флаг run --ipeye
+	// важнее). Диагностические команды всегда ходят напрямую.
+	Mode string `yaml:"mode"`
+	// GatewayTimeout — срок одного запроса к шлюзу (создание через веб-ЛК — около
+	// десяти действий по 3 с плюс очередь).
+	GatewayTimeout time.Duration `yaml:"gateway_timeout"`
 	BaseURL        string        `yaml:"base_url"`
 	RateLimitRPS   float64       `yaml:"rate_limit_rps"`
 	RateLimitBurst int           `yaml:"rate_limit_burst"`
@@ -299,6 +320,8 @@ func Default() Config {
 			DownloadIdleTimeout: 45 * time.Second,
 		},
 		IPEYE: IPEYE{
+			Mode:              IPEYEDirect,
+			GatewayTimeout:    6 * time.Minute,
 			BaseURL:           "https://ipeye.ru/api/rest",
 			RateLimitRPS:      2,
 			RateLimitBurst:    1,
@@ -397,6 +420,8 @@ func Load(configPath, envPath string, requireConfig bool) (Config, error) {
 	cfg.GatewayToken = strings.TrimSpace(os.Getenv(EnvBitrixGatewayToken))
 	cfg.IPEYELogin = strings.TrimSpace(os.Getenv(EnvIPEYELogin))
 	cfg.IPEYEPassword = os.Getenv(EnvIPEYEPassword)
+	cfg.IPEYEGatewayURL = strings.TrimSpace(os.Getenv(EnvIPEYEGatewayURL))
+	cfg.IPEYEGatewayToken = strings.TrimSpace(os.Getenv(EnvIPEYEGatewayToken))
 	return cfg, cfg.Validate()
 }
 
@@ -427,6 +452,25 @@ func (c Config) RequireBitrix(mode string) error {
 		return fmt.Errorf("bitrix.mode: ожидается direct или gateway, получено %q", mode)
 	}
 	return nil
+}
+
+// ErrNoIPEYEGateway — не заданы адрес или токен шлюза для ipeye.mode: gateway.
+var ErrNoIPEYEGateway = fmt.Errorf("ipeye.mode gateway: не заданы %s и %s (окружение или .env)",
+	EnvIPEYEGatewayURL, EnvIPEYEGatewayToken)
+
+// RequireIPEYEMode проверяет секреты выбранного источника ЛК IPEYE: учётную
+// запись ЛК (direct) или адрес и токен шлюза (gateway). Значения в ошибку не попадают.
+func (c Config) RequireIPEYEMode(mode string) error {
+	switch mode {
+	case IPEYEDirect:
+		return c.RequireIPEYE()
+	case IPEYEGateway:
+		if c.IPEYEGatewayURL == "" || c.IPEYEGatewayToken == "" {
+			return ErrNoIPEYEGateway
+		}
+		return nil
+	}
+	return fmt.Errorf("ipeye.mode: ожидается direct или gateway, получено %q", mode)
 }
 
 // RequireIPEYE — заданы ли учётные данные IPEYE. Значения в ошибку не попадают.
@@ -505,6 +549,12 @@ func (c Config) validate() error {
 	}
 	if c.IPEYE.UserCheckInterval < time.Second || c.IPEYE.RemindAfter <= 0 || c.IPEYE.RemindEvery <= 0 || c.IPEYE.TodoDeadline <= 0 {
 		return errors.New("ipeye: user_check_interval >= 1s, remind_after, remind_every и todo_deadline > 0")
+	}
+	if c.IPEYE.Mode != IPEYEDirect && c.IPEYE.Mode != IPEYEGateway {
+		return fmt.Errorf("ipeye.mode: ожидается direct или gateway, получено %q", c.IPEYE.Mode)
+	}
+	if c.IPEYE.GatewayTimeout <= 0 {
+		return errors.New("ipeye.gateway_timeout должен быть больше 0")
 	}
 	if c.IPEYE.CreateVia != CreateViaLK && c.IPEYE.CreateVia != CreateViaTodo {
 		return fmt.Errorf("ipeye.create_via %q: ожидается %s или %s", c.IPEYE.CreateVia, CreateViaLK, CreateViaTodo)

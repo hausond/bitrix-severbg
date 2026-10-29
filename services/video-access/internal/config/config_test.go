@@ -257,3 +257,31 @@ func TestRequireBitrix(t *testing.T) {
 		t.Errorf("direct требует вебхук и при заданном шлюзе: %v", err)
 	}
 }
+
+func TestRequireIPEYEMode(t *testing.T) {
+	c := Config{}
+	if err := c.RequireIPEYEMode(IPEYEDirect); !errors.Is(err, ErrNoIPEYE) {
+		t.Errorf("direct без учётной записи ЛК: %v", err)
+	}
+	if err := c.RequireIPEYEMode(IPEYEGateway); !errors.Is(err, ErrNoIPEYEGateway) {
+		t.Errorf("gateway без адреса и токена: %v", err)
+	}
+	if err := c.RequireIPEYEMode("both"); err == nil {
+		t.Error("неизвестный источник — ожидалась ошибка")
+	}
+	c.IPEYEGatewayURL, c.IPEYEGatewayToken = "http://127.0.0.1:8084", "example-token-ipeye-0001"
+	if err := c.RequireIPEYEMode(IPEYEGateway); err != nil {
+		t.Errorf("gateway с адресом и токеном: %v", err)
+	}
+	if err := c.RequireIPEYEMode(IPEYEDirect); !errors.Is(err, ErrNoIPEYE) {
+		t.Errorf("direct требует учётную запись ЛК и при заданном шлюзе: %v", err)
+	}
+	d := Default()
+	if d.IPEYE.Mode != IPEYEDirect || d.IPEYE.GatewayTimeout <= 0 {
+		t.Errorf("по умолчанию ipeye.mode — direct: %q", d.IPEYE.Mode)
+	}
+	d.IPEYE.Mode = "both"
+	if err := d.validate(); err == nil {
+		t.Error("неверный ipeye.mode — ожидалась ошибка")
+	}
+}

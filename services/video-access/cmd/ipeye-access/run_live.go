@@ -9,7 +9,6 @@ import (
 	"ipeye-access/internal/actions"
 	"ipeye-access/internal/bitrix"
 	"ipeye-access/internal/config"
-	"ipeye-access/internal/ipeye"
 	"ipeye-access/internal/messages"
 	"ipeye-access/internal/password"
 	"ipeye-access/internal/store"
@@ -39,7 +38,7 @@ type liveParams struct {
 	cfg    config.Config
 	writer func(reg *bitrix.TestRegistry) actions.DealWriter
 	st     *store.Store
-	ipc    *ipeye.Client
+	ipeye  ipeyeSource
 	tmpl   *messages.Templates
 	log    *slog.Logger
 	logger *slog.Logger
@@ -87,16 +86,16 @@ func liveWriters(ctx context.Context, p liveParams) (liveSet, error) {
 	crm := actions.LiveCRM{W: p.writer(reg), From: from, ResponsibleID: sc.MailResponsibleID, Log: p.log}
 	var lk actions.LKAdmin
 	if p.cfg.IPEYE.CreateVia == config.CreateViaLK {
-		lkc, err := newLK(p.cfg, p.logger, false)
+		lkc, err := p.ipeye.lk()
 		if err != nil {
 			return liveSet{}, err
 		}
 		lk = lkc
 	}
-	prov := newProvisioner(p.cfg, p.tmpl, p.log, crm, p.ipc, lk)
+	prov := newProvisioner(p.cfg, p.tmpl, p.log, crm, p.ipeye.users, lk)
 	if lk == nil {
 		// create_via: todo — без веб-ЛК, но не теневой: дела сотруднику пишутся в портал.
-		prov = actions.TodoProvisioner{CRM: crm, Users: p.ipc, Templates: p.tmpl, Deadline: p.cfg.IPEYE.TodoDeadline}
+		prov = actions.TodoProvisioner{CRM: crm, Users: p.ipeye.users, Templates: p.tmpl, Deadline: p.cfg.IPEYE.TodoDeadline}
 	}
 	return liveSet{crm: crm, prov: prov, deals: deals}, nil
 }

@@ -45,6 +45,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		ocrCache bool
 		cacheDir string
 		source   string
+		ipeyeSrc string
 		logFile  string
 	)
 	common.register(fs)
@@ -59,6 +60,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	fs.BoolVar(&ocrCache, "ocr-cache", false, "кэш скачанных файлов, контактов и результатов распознавания (как у evaluate --ocr-cache; ПДн, только для теневых прогонов по архиву)")
 	fs.StringVar(&cacheDir, "cache-dir", filepath.Join("out", "cache"), "каталог кэша для --ocr-cache (общий с evaluate)")
 	fs.StringVar(&source, "bitrix", "", "источник данных Битрикс24: direct | gateway (по умолчанию bitrix.mode)")
+	fs.StringVar(&ipeyeSrc, "ipeye", "", "источник ЛК IPEYE: direct | gateway (по умолчанию ipeye.mode)")
 	fs.StringVar(&logFile, "log-file", "", "файл лога этого прогона (по умолчанию service.log_file)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "ipeye-access run — рабочий цикл: новые IPEYE-заявки → проверка документов → решение → действия")
@@ -112,7 +114,10 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			"run --live-test --once --deal N для тестовых сделок. Запустите с --shadow или service.mode: shadow")
 	}
 	// IPEYE читается и в теневом режиме: по нему решается, повторная ли заявка.
-	if err := cfg.RequireIPEYE(); err != nil {
+	if ipeyeSrc != "" {
+		cfg.IPEYE.Mode = ipeyeSrc
+	}
+	if err := cfg.RequireIPEYEMode(cfg.IPEYE.Mode); err != nil {
 		return err
 	}
 	if dbPath == "" {
@@ -143,8 +148,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	// IPEYE: изменения — только для ipeye.test_logins (Live=false), и в --live-test тоже.
-	ipc, err := newIPEYE(cfg, logger, false)
+	ips, err := newIPEYESource(cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -236,7 +240,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	crm, provisioner := actions.CRMWriter(shadowCRM), shadowProv
 	var liveDeals map[int64]bool
 	if mode == config.ModeLive {
-		lw, err := liveWriters(ctx, liveParams{cfg: cfg, writer: src.writer, st: st, ipc: ipc, tmpl: tmpl, log: log, logger: logger, deals: dealIDs})
+		lw, err := liveWriters(ctx, liveParams{cfg: cfg, writer: src.writer, st: st, ipeye: ips, tmpl: tmpl, log: log, logger: logger, deals: dealIDs})
 		if err != nil {
 			return err
 		}
@@ -284,7 +288,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		OCR:               ocr,
 		Store:             st,
 		Houses:            func() (*houses.Directory, error) { return houses.Load(sc.HousesFile) },
-		IPEYE:             ipc,
+		IPEYE:             ips.reader,
 		Provisioner:       provisioner,
 		CRM:               crm,
 		ShadowProvisioner: shadowProv,
@@ -320,7 +324,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	for _, f := range forms {
 		formIDs = append(formIDs, f.ID+"→"+f.PassStage)
 	}
-	log.Info("сервис запущен", "bitrix", src.mode, "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
+	log.Info("сервис запущен", "bitrix", src.mode, "ipeye", ips.mode, "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
 		"review_stage", sc.ReviewStage, "documents_stage", sc.DocumentsStage, "resident_reasons", sc.ReasonGroups.Resident,
 		"interval", sc.PollInterval.String(), "once", once, "limit", limit, "db", dbPath, "houses", sc.HousesFile)
 

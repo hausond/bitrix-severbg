@@ -4,6 +4,7 @@ go 1.22
 
 require (
 	bitrix-auto/clients/go/bitrix-gateway v0.0.0-00010101000000-000000000000
+	bitrix-auto/clients/go/ipeye-gateway v0.0.0-00010101000000-000000000000
 	github.com/bitrix24/b24gosdk v0.2.0
 	github.com/oapi-codegen/runtime v1.2.0
 	golang.org/x/time v0.10.0
@@ -26,3 +27,5 @@ require (
 )
 
 replace bitrix-auto/clients/go/bitrix-gateway => ../../clients/go/bitrix-gateway
+
+replace bitrix-auto/clients/go/ipeye-gateway => ../../clients/go/ipeye-gateway
