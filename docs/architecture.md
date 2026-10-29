@@ -119,12 +119,12 @@
 |---|---|
 | `GET /v1/snapshot` | псевдопользователи, камеры, группы (с восстановленными id), права пользователей; кэш на N секунд, `?refresh=true` |
 | `GET /v1/pseudo-users/{login}` | права пользователя по камерам и признаки специальных прав |
-| `POST /v1/pseudo-users` | создание через веб-ЛК (`login`, `password`, `group_id`), проверка после сохранения, что специальных прав нет |
+| `POST /v1/pseudo-users` | создание через веб-ЛК (`login`, `password`, `user_group_id`), проверка после сохранения, что специальных прав нет |
 | `POST /v1/pseudo-users/{login}/grants` | права «эфир+архив» на камеры (`devcodes`) через веб-ЛК |
 | `PUT /v1/pseudo-users/{login}/password` | смена пароля через API |
 | `DELETE /v1/pseudo-users/{login}` | удаление через API |
 
-Защиты в шлюзе: режим записи `off | test_logins | all`; поля специальных прав (`sub_admin_access`, `devices_add_access`, `devices_access`, `accounting_access`, `balance_visibility`) **не отправляются никогда** — проверка в транспорте, как `lkGuardTransport` сейчас; одна сессия веб-ЛК, не чаще одного действия в 3 с; капча → `502 upstream_unavailable`; пароли не логируются. Документация API IPEYE конфиденциальна — в `api/ipeye-gateway.v1.yaml` описывается только **наш** контракт, без копий их документации.
+Защиты в шлюзе: режим записи `off | test_logins | all`; поля специальных прав (`sub_admin_access`, `devices_add_access`, `devices_access`, `accounting_access`, `balance_visibility`) **не отправляются никогда** — проверка в транспорте, как `lkGuardTransport` сейчас; одна сессия веб-ЛК, не чаще одного действия в 3 с; капча → `502 upstream_unavailable`; пароли не логируются; логин в пути (`/v1/pseudo-users/{login}…`) — ПДн, в журнале запросов шлюза путь пишется с маскированным логином (полностью — только `test_logins`). Документация API IPEYE конфиденциальна — в `api/ipeye-gateway.v1.yaml` описывается только **наш** контракт, без копий их документации.
 
 ### 3.3. `documents`
 
