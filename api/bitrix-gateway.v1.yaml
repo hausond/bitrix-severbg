@@ -1,0 +1,1989 @@
+openapi: 3.1.0
+info:
+  title: bitrix-gateway
+  version: 1.0.0
+  summary: Единственный шлюз к порталу Битрикс24.
+  description: |
+    Шлюз — единственная точка доступа к Битрикс24 для сервисов `video-access` и `parking`.
+    Вебхук портала есть только у шлюза.
+
+    Общие правила (стандарт §6):
+    - все пути, кроме служебных, требуют `Authorization: Bearer <token>`; у каждого вызывающего свой токен
+      (`BITRIX_GW_TOKEN_<CALLER>`), шлюз знает вызывающего и применяет его политику;
+    - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
+    - время — RFC 3339 в UTC (портал отдаёт `+03:00`, шлюз переводит); идентификаторы Битрикс24 — целые числа;
+    - списки — `{"items": [...], "next_cursor": "..."}`, `limit` по умолчанию 50, максимум 500.
+
+    Защиты в шлюзе:
+    - whitelist методов Битрикс24 (только перечисленные в описаниях эндпоинтов);
+    - политика вызывающего: разрешённые эндпоинты, воронки, целевые стадии, режим записи
+      `off | test_objects | all` (по умолчанию `off`); нарушение — `403 forbidden_by_guard`;
+    - общий лимит запросов к порталу (2 запроса/с на портал, в переходный период — 1 запрос/с) с очередью и
+      таймаутом ожидания; не дождался — `429 upstream_rate_limited` с `Retry-After`;
+    - чтение повторяется при `QUERY_LIMIT_EXCEEDED`, `OPERATION_TIME_LIMIT`, 5xx и сетевых ошибках;
+      запись не повторяется никогда, неоднозначный исход — `504 outcome_unknown`;
+    - URL вебхука, подписи ссылок на файлы и токены в ответы и логи не попадают;
+    - **тела запросов и ответов не логируются** (контакты, письма и комментарии содержат ПДн, письмо с доступом —
+      пароль жильца). В журнале запросов — метод, путь без query, статус, длительность, `request_id`, `caller`.
+servers:
+  - url: http://localhost:8083
+    description: локальный запуск
+security:
+  - bearerAuth: []
+tags:
+  - name: service
+    description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: catalog
+    description: Справочники портала — воронки, стадии, поля сделки.
+  - name: deals
+    description: Чтение сделок, файлов, дел и товарных позиций.
+  - name: contacts
+    description: Контакты и сотрудники портала (ответы содержат ПДн).
+  - name: deal-writes
+    description: Изменения в сделках. Только с `Idempotency-Key`, без повторов к порталу.
+  - name: test-objects
+    description: |
+      Тестовые объекты. Доступны только при `BITRIX_GW_TEST_OBJECTS=on`; изменять и удалять можно только объекты
+      из реестра тестовых объектов шлюза (созданные через эти же эндпоинты).
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Процесс жив
+      description: Всегда `200`, зависимости не проверяются.
+      security: []
+      responses:
+        "200":
+          description: Процесс жив.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность обслуживать запросы
+      description: |
+        Проверяет локальную базу ключей идемпотентности и результат последнего обращения к порталу
+        (портал на каждый `/readyz` не опрашивается — лимит общий).
+      security: []
+      responses:
+        "200":
+          description: Готов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов; в `checks` — что именно не так.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      security: []
+      responses:
+        "200":
+          description: Метрики в текстовом формате Prometheus.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/categories:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [catalog]
+      operationId: listCategories
+      summary: Воронки сделок
+      description: "`crm.category.list` (`entityTypeId=2`), в порядке `sort`, затем `id`."
+      responses:
+        "200":
+          description: Воронки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CategoryList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/categories/{category_id}/stages:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/CategoryIDPath"
+    get:
+      tags: [catalog]
+      operationId: listStages
+      summary: Стадии воронки
+      description: |
+        `crm.status.list` с `ENTITY_ID = DEAL_STAGE` (основная воронка, `category_id = 0`) или
+        `DEAL_STAGE_<category_id>`, в порядке `sort`.
+      responses:
+        "200":
+          description: Стадии.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deal-fields:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [catalog]
+      operationId: listDealFields
+      summary: Поля сделки
+      description: "`crm.item.fields` (`entityTypeId=2`, `useOriginalUfNames=Y`): UF-поля — с кодами `UF_CRM_*`."
+      responses:
+        "200":
+          description: Поля сделки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FieldMetaList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [deals]
+      operationId: listDeals
+      summary: Сделки по фильтру
+      description: |
+        `crm.item.list` (`entityTypeId=2`, `useOriginalUfNames=Y`). Все условия выполняются на стороне портала,
+        страницы портала шлюз обходит сам; `cursor` — непрозрачная строка из `next_cursor`.
+
+        Портал с `useOriginalUfNames=Y` и явным `select` отдаёт строки пустыми массивами, поэтому шлюз всегда
+        запрашивает все поля и отрезает лишние у себя: `select` ограничивает только состав `fields` в ответе.
+        Воронки — только разрешённые политикой вызывающего (иначе `403 forbidden_by_guard`).
+      parameters:
+        - name: category_id
+          in: query
+          description: Воронка; не задана — любая разрешённая политикой.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: stage_id
+          in: query
+          description: Стадии (`STATUS_ID`, например `C5:NEW`); можно несколько. Не задано — любые.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 50
+            items:
+              $ref: "#/components/schemas/StageID"
+        - name: id
+          in: query
+          description: Конкретные сделки; можно несколько. Не задано — любые.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 500
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - name: select
+          in: query
+          description: Коды полей для `fields` (как в `/v1/deal-fields`). Не задано — все поля.
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 200
+            items:
+              type: string
+        - name: order
+          in: query
+          description: Порядок по `id`.
+          schema:
+            type: string
+            enum: [id_desc, id_asc]
+            default: id_desc
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Страница сделок.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DealList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals/{deal_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    get:
+      tags: [deals]
+      operationId: getDeal
+      summary: Сделка
+      description: "`crm.item.get` (`entityTypeId=2`, `useOriginalUfNames=Y`)."
+      responses:
+        "200":
+          description: Сделка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Deal"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals/{deal_id}/files/{file_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+      - name: file_id
+        in: path
+        required: true
+        description: Идентификатор файла из `Deal.files`.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [deals]
+      operationId: downloadDealFile
+      summary: Файл из файлового поля сделки
+      description: |
+        `crm.controller.item.getFile` (GET). Шлюз сам находит ссылку с подписью в поле `field` сделки
+        `deal_id`; подпись и токен вебхука наружу не выходят. Ответ — поток байтов файла; размер ограничен
+        конфигом шлюза (больше — `403 forbidden_by_guard`). Скачивание медленное: у шлюза свой таймаут и
+        таймаут простоя, клиенту нужен таймаут не меньше.
+
+        Содержимое — документы жильцов (ПДн): шлюз не пишет его на диск и не логирует. Имя файла в
+        `Content-Disposition` тоже может содержать ПДн — не выводить.
+      parameters:
+        - name: field
+          in: query
+          required: true
+          description: Код файлового UF-поля (`UF_CRM_*`).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        "200":
+          description: Файл.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+            Content-Disposition:
+              description: '`attachment; filename*=UTF-8''''<имя>` — имя файла (может содержать ПДн).'
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals/{deal_id}/activities:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    get:
+      tags: [deals]
+      operationId: listDealActivities
+      summary: Дела сделки
+      description: |
+        `crm.activity.list` (`OWNER_TYPE_ID=2`, `OWNER_ID=deal_id`). Тема и текст писем — ПДн жильцов
+        (в письме о доступе — пароль): не выводить без обезличивания.
+      parameters:
+        - name: type
+          in: query
+          description: Тип дела; не задан — все.
+          schema:
+            type: string
+            enum: [email]
+        - name: direction
+          in: query
+          description: Направление письма; не задано — оба.
+          schema:
+            $ref: "#/components/schemas/ActivityDirection"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Дела сделки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivityList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals/{deal_id}/product-rows:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    get:
+      tags: [deals]
+      operationId: listDealProductRows
+      summary: Товарные позиции сделки
+      description: "`crm.deal.productrows.get`."
+      responses:
+        "200":
+          description: Товарные позиции.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductRowList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/stage-history:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [deals]
+      operationId: listStageHistory
+      summary: Переходы сделок на стадию
+      description: "`crm.stagehistory.list` (`entityTypeId=2`), новые сначала."
+      parameters:
+        - name: category_id
+          in: query
+          required: true
+          description: Воронка.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: stage_id
+          in: query
+          required: true
+          description: Стадия, на которую переходили.
+          schema:
+            $ref: "#/components/schemas/StageID"
+        - name: since
+          in: query
+          description: Только переходы не раньше этого времени; не задано — с начала.
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Переходы.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageMoveList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/contacts/{contact_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/ContactIDPath"
+    get:
+      tags: [contacts]
+      operationId: getContact
+      summary: Контакт
+      description: "`crm.contact.get`. Ответ — ПДн (ФИО, телефоны, email): не выводить, только маскированным."
+      responses:
+        "200":
+          description: Контакт.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contact"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/users/me:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [contacts]
+      operationId: getCurrentUser
+      summary: Владелец вебхука
+      description: "`user.current`."
+      responses:
+        "200":
+          description: Сотрудник — владелец вебхука шлюза.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/users/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - name: user_id
+        in: path
+        required: true
+        description: Идентификатор сотрудника портала.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [contacts]
+      operationId: getUser
+      summary: Сотрудник портала
+      description: "`user.get` (фильтр по `ID`)."
+      responses:
+        "200":
+          description: Сотрудник.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals/{deal_id}/stage:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    patch:
+      tags: [deal-writes]
+      operationId: updateDealStage
+      summary: Перевести сделку на стадию
+      description: |
+        `crm.item.update` (`entityTypeId=2`, в `fields` — только `stageId`).
+
+        Защиты: политика вызывающего (воронка сделки и целевая стадия должны быть разрешены), режим записи
+        (`off` — всё запрещено, `test_objects` — только сделки из реестра тестовых объектов, `all`).
+        Повторов к порталу нет. После неоднозначного исхода (таймаут после отправки, 5xx, обрыв) шлюз читает
+        фактическую стадию: совпала с целевой — успех (`verified_after_error: true`), нет — `504 outcome_unknown`.
+        Ключ идемпотентности хранится не меньше 24 ч; повтор с тем же ключом и телом возвращает сохранённый
+        ответ без обращения к порталу. Тела запросов и ответов не логируются.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StageUpdate"
+      responses:
+        "200":
+          description: Сделка на целевой стадии.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StageUpdateResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/deals/{deal_id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    post:
+      tags: [deal-writes]
+      operationId: createDealComment
+      summary: Комментарий в таймлайн сделки
+      description: |
+        `crm.timeline.comment.add` (`ENTITY_TYPE=deal`).
+
+        Защиты: политика вызывающего и режим записи (`off | test_objects | all`). Неидемпотентно у портала:
+        повторов нет, неоднозначный исход — `504 outcome_unknown` (вызывающий не повторяет, а сверяет состояние).
+        Ключ идемпотентности хранится не меньше 24 ч. Тело (текст комментария) не логируется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TimelineCommentCreate"
+      responses:
+        "201":
+          description: Комментарий добавлен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimelineComment"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/deals/{deal_id}/emails:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    post:
+      tags: [deal-writes]
+      operationId: sendDealEmail
+      summary: Письмо контакту сделки
+      description: |
+        `crm.activity.add` (`TYPE_ID=4`, `DIRECTION=2`, `COMPLETED=Y` — портал отправляет письмо сразу,
+        `DESCRIPTION_TYPE=3` — HTML). Отправитель (`MESSAGE_FROM`) и ответственный — из политики вызывающего,
+        в запросе их нет; копия отправителю выключена (`DISABLE_SENDING_MESSAGE_COPY=Y`).
+
+        Защиты: политика вызывающего, режим записи (`test_objects` — только тестовая сделка и тестовый контакт
+        из реестра), получатель — контакт этой сделки. Повторов нет; неоднозначный исход — `504 outcome_unknown`:
+        письмо могло уйти, повторять нельзя. Ключ идемпотентности хранится не меньше 24 ч.
+        **Тело не логируется**: адрес, тема и текст — ПДн, в письме о доступе — пароль жильца.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailCreate"
+      responses:
+        "201":
+          description: Письмо отправлено, создано дело-письмо.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailSent"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/deals/{deal_id}/todos:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    post:
+      tags: [deal-writes]
+      operationId: createDealTodo
+      summary: Дело в сделке
+      description: |
+        `crm.activity.todo.add` (`ownerTypeId=2`).
+
+        Защиты: политика вызывающего и режим записи (`off | test_objects | all`). Повторов нет; неоднозначный
+        исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч. Тело не логируется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TodoCreate"
+      responses:
+        "201":
+          description: Дело создано.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Todo"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/deals/{deal_id}/todos/{todo_id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+      - name: todo_id
+        in: path
+        required: true
+        description: Идентификатор дела.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    post:
+      tags: [deal-writes]
+      operationId: completeDealTodo
+      summary: Закрыть дело
+      description: |
+        `crm.activity.update` (`COMPLETED=Y`). Дело должно принадлежать сделке `deal_id`.
+
+        Защиты: политика вызывающего и режим записи (`off | test_objects | all`). Повторов нет; после
+        неоднозначного исхода шлюз читает дело: закрыто — успех, иначе `504 outcome_unknown`.
+        Ключ идемпотентности хранится не меньше 24 ч. Тела не логируются.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Дело закрыто (или уже было закрыто).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Todo"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/test/contacts:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [test-objects]
+      operationId: createTestContact
+      summary: Создать тестовый контакт
+      description: |
+        `crm.contact.add`; контакт заносится в реестр тестовых объектов шлюза.
+
+        Защиты: только при `BITRIX_GW_TEST_OBJECTS=on` и по политике вызывающего, иначе `403 forbidden_by_guard`.
+        Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
+        Тело не логируется. Данные — только выдуманные.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TestContactCreate"
+      responses:
+        "201":
+          description: Контакт создан.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestObject"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/test/contacts/{contact_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/ContactIDPath"
+    patch:
+      tags: [test-objects]
+      operationId: updateTestContact
+      summary: Изменить email тестового контакта
+      description: |
+        `crm.contact.update` (только `EMAIL`): первое текущее значение получает новый адрес, остальные удаляются.
+
+        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, контакт — из реестра тестовых объектов.
+        Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
+        Тело не логируется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TestContactUpdate"
+      responses:
+        "200":
+          description: Контакт изменён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestObject"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+    delete:
+      tags: [test-objects]
+      operationId: deleteTestContact
+      summary: Удалить тестовый контакт
+      description: |
+        `crm.contact.delete`; запись в реестре помечается удалённой.
+
+        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, контакт — из реестра тестовых объектов.
+        Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: Контакт удалён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/test/deals:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [test-objects]
+      operationId: createTestDeal
+      summary: Создать тестовую сделку
+      description: |
+        `crm.item.add` (`entityTypeId=2`, `useOriginalUfNames=Y`); воронка — тестовая из конфига шлюза
+        (в запросе не задаётся). Сделка заносится в реестр тестовых объектов шлюза.
+
+        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего; контакты — только из реестра.
+        Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
+        Тело (поля и файлы) не логируется. Данные и файлы — только выдуманные.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TestDealWrite"
+      responses:
+        "201":
+          description: Сделка создана.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestObject"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/test/deals/{deal_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/DealIDPath"
+    patch:
+      tags: [test-objects]
+      operationId: updateTestDeal
+      summary: Изменить тестовую сделку
+      description: |
+        `crm.item.update` (`entityTypeId=2`, `useOriginalUfNames=Y`).
+
+        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+        Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
+        Тело не логируется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TestDealWrite"
+      responses:
+        "200":
+          description: Сделка изменена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestObject"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+    delete:
+      tags: [test-objects]
+      operationId: deleteTestDeal
+      summary: Удалить тестовую сделку
+      description: |
+        `crm.item.delete` (`entityTypeId=2`); запись в реестре помечается удалённой.
+
+        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+        Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: Сделка удалена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен вызывающего сервиса (`BITRIX_GW_TOKEN_<CALLER>`), сравнение за постоянное время.
+
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Сквозной идентификатор запроса (UUIDv7). Нет — шлюз создаёт новый.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Шлюз хранит ключ и ответ
+        не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+        тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 200
+        pattern: "^[a-z0-9-]+:[A-Za-z0-9_.:-]+$"
+      example: "video-access:deal:9001:send-email:1"
+    Cursor:
+      name: cursor
+      in: query
+      description: Непрозрачный курсор из `next_cursor` предыдущей страницы.
+      schema:
+        type: string
+        maxLength: 500
+    Limit:
+      name: limit
+      in: query
+      description: Размер страницы.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    DealIDPath:
+      name: deal_id
+      in: path
+      required: true
+      description: Идентификатор сделки.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    ContactIDPath:
+      name: contact_id
+      in: path
+      required: true
+      description: Идентификатор контакта.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    CategoryIDPath:
+      name: category_id
+      in: path
+      required: true
+      description: Идентификатор воронки (`0` — основная).
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+
+  headers:
+    RequestID:
+      description: Сквозной идентификатор запроса (UUIDv7).
+      schema:
+        type: string
+        format: uuid
+    RetryAfter:
+      description: Через сколько секунд повторить запрос.
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    ValidationFailed:
+      description: Ошибка валидации запроса (`validation_failed`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Неверный запрос
+            status: 400
+            code: validation_failed
+            detail: "limit: ожидается число от 1 до 500"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Unauthorized:
+      description: Нет или неверный токен (`unauthorized`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Требуется авторизация
+            status: 401
+            code: unauthorized
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    ForbiddenByGuard:
+      description: |
+        Действие запрещено защитой шлюза (`forbidden_by_guard`): политика вызывающего, режим записи,
+        whitelist методов, реестр тестовых объектов, лимит размера файла.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Действие запрещено защитой
+            status: 403
+            code: forbidden_by_guard
+            detail: "запись выключена (режим off)"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    NotFound:
+      description: |
+        Объект не найден: `deal_not_found`, `contact_not_found`, `user_not_found`, `category_not_found`,
+        `file_not_found`, `todo_not_found`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Сделка не найдена
+            status: 404
+            code: deal_not_found
+            detail: "Сделка 9001 не существует или недоступна вебхуку"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Conflict:
+      description: |
+        Конфликт состояния (`conflict`): ключ идемпотентности уже использован с другим телом или первая попытка
+        с этим ключом ещё выполняется.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Конфликт состояния
+            status: 409
+            code: conflict
+            detail: "ключ идемпотентности использован с другим телом запроса"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    UpstreamRateLimited:
+      description: |
+        Лимит запросов к порталу (`upstream_rate_limited`): очередь шлюза не дождалась слота или портал ответил
+        `QUERY_LIMIT_EXCEEDED` после всех повторов. Повторить после `Retry-After`; запись в этом случае точно не
+        выполнялась.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Лимит запросов к Битрикс24
+            status: 429
+            code: upstream_rate_limited
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    UpstreamUnavailable:
+      description: Портал недоступен или ответил ошибкой, запись точно не выполнена (`upstream_unavailable`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Битрикс24 недоступен
+            status: 502
+            code: upstream_unavailable
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    OutcomeUnknown:
+      description: |
+        Исход записи неизвестен (`outcome_unknown`): запрос ушёл в портал, ответа нет (таймаут, обрыв, 5xx).
+        Вызывающий **не повторяет** запись, а сверяет фактическое состояние сделки.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Исход записи неизвестен
+            status: 504
+            code: outcome_unknown
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Internal:
+      description: Внутренняя ошибка шлюза (`internal`), без деталей реализации.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Внутренняя ошибка
+            status: 500
+            code: internal
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+
+  schemas:
+    ProblemDetails:
+      type: object
+      description: Ошибка по RFC 9457.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          enum: [about:blank]
+          description: Всегда `about:blank`.
+        title:
+          type: string
+          description: Короткое описание ситуации (для людей, на русском).
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: HTTP-статус ответа.
+        code:
+          type: string
+          pattern: "^[a-z][a-z0-9_]*$"
+          description: |
+            Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `forbidden_by_guard`,
+            `<entity>_not_found`, `conflict`, `upstream_rate_limited`, `upstream_unavailable`, `outcome_unknown`,
+            `internal`.
+        detail:
+          type: string
+          description: Подробности для этого случая (без секретов и ПДн).
+        request_id:
+          type: string
+          format: uuid
+          description: "`X-Request-ID` запроса."
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessCheck"
+    ReadinessCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          description: Что проверено (`db`, `portal`).
+        ok:
+          type: boolean
+        detail:
+          type: string
+          description: Пояснение (без секретов).
+
+    StageID:
+      type: string
+      description: Стадия сделки (`STATUS_ID` справочника стадий), например `C5:NEW`.
+      minLength: 1
+      maxLength: 50
+      pattern: "^[A-Za-z0-9_:]+$"
+
+    Category:
+      type: object
+      description: Воронка (направление) сделок.
+      required: [id, name, sort, is_default]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        sort:
+          type: integer
+          format: int64
+        is_default:
+          type: boolean
+    CategoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Category"
+
+    Stage:
+      type: object
+      description: Стадия сделки из справочника `crm.status`.
+      required: [stage_id, name, sort, semantics, category_id]
+      properties:
+        stage_id:
+          $ref: "#/components/schemas/StageID"
+        name:
+          type: string
+        sort:
+          type: integer
+          format: int64
+        semantics:
+          type: string
+          enum: [in_progress, success, failure]
+          description: "Смысл стадии: в работе (`SEMANTICS` пусто), успех (`S`), провал (`F`)."
+        category_id:
+          type: integer
+          format: int64
+    StageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stage"
+
+    FieldMeta:
+      type: object
+      description: Описание поля сделки из `crm.item.fields`.
+      required: [code, upper_name, type, title, is_multiple, is_required, is_read_only]
+      properties:
+        code:
+          type: string
+          description: Ключ поля в `Deal.fields` (`title`, `stageId`, `UF_CRM_…`).
+        upper_name:
+          type: string
+          description: Имя в верхнем регистре (`TITLE`, `STAGE_ID`, `UF_CRM_…`).
+        type:
+          type: string
+          description: Тип поля портала (`string`, `integer`, `crm_status`, `enumeration`, `file`, `user`, …).
+        title:
+          type: string
+        list_label:
+          type: string
+          description: Подпись в списке (у UF-полей, если портал её вернул).
+        form_label:
+          type: string
+          description: Подпись в форме (у UF-полей, если портал её вернул).
+        is_multiple:
+          type: boolean
+        is_required:
+          type: boolean
+        is_read_only:
+          type: boolean
+        status_type:
+          type: string
+          description: Справочник для полей типа `crm_status`.
+        items:
+          type: object
+          description: "Варианты списка (`enumeration`): идентификатор варианта → значение."
+          additionalProperties:
+            type: string
+    FieldMetaList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldMeta"
+
+    FileRef:
+      type: object
+      description: Файл файлового UF-поля сделки. Ссылки с подписью шлюз наружу не отдаёт.
+      required: [id, field]
+      properties:
+        id:
+          type: integer
+          format: int64
+        field:
+          type: string
+          description: Код файлового UF-поля.
+
+    Deal:
+      type: object
+      description: |
+        Сделка. Основные поля разобраны; все поля портала — в `fields` (ключи — коды из `/v1/deal-fields`,
+        UF-поля — `UF_CRM_*`, стандартные — camelCase, значения — как отдаёт портал, время — со смещением).
+        Значения файловых полей в `fields` заменены списком `[{"id": …}]`; те же файлы — в `files`.
+        Поля сделки содержат ПДн жильцов — не выводить.
+      required: [id, title, category_id, stage_id, created_at, contact_ids, files, fields]
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        category_id:
+          type: integer
+          format: int64
+        stage_id:
+          $ref: "#/components/schemas/StageID"
+        assignee_id:
+          type: integer
+          format: int64
+          description: Ответственный (`assignedById`); нет — поле отсутствует.
+        created_at:
+          type: string
+          format: date-time
+          description: Время создания (UTC).
+        moved_at:
+          type: string
+          format: date-time
+          description: Время последней смены стадии (UTC); нет — поле отсутствует.
+        contact_ids:
+          type: array
+          description: Контакты сделки (`contactIds`, а также устаревшее `contactId`), без повторов.
+          items:
+            type: integer
+            format: int64
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileRef"
+        fields:
+          type: object
+          description: Все запрошенные поля сделки с произвольными ключами.
+          additionalProperties: true
+    DealList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Deal"
+        next_cursor:
+          type: string
+          description: Курсор следующей страницы; нет — это последняя страница.
+
+    ActivityDirection:
+      type: string
+      enum: [incoming, outgoing]
+      description: "Направление (`DIRECTION`: 1 — входящее, 2 — исходящее)."
+    Activity:
+      type: object
+      description: |
+        Дело CRM. Тема, текст, отправитель и получатели — ПДн жильцов (в письме о доступе — пароль):
+        не выводить без обезличивания.
+      required: [id, deal_id, type_id, completed, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        deal_id:
+          type: integer
+          format: int64
+        type_id:
+          type: integer
+          description: Тип дела (`TYPE_ID`; 4 — письмо).
+        provider_id:
+          type: string
+          description: Провайдер дела (`PROVIDER_ID`).
+        direction:
+          $ref: "#/components/schemas/ActivityDirection"
+        completed:
+          type: boolean
+        subject:
+          type: string
+        description:
+          type: string
+        description_type:
+          type: string
+          enum: [text, bbcode, html]
+        from:
+          type: string
+          description: Адрес отправителя письма.
+        from_raw:
+          type: string
+          description: Отправитель как записан порталом (`MESSAGE_FROM` или `EMAIL_META.from`).
+        to:
+          type: array
+          description: Адреса получателей (`COMMUNICATIONS`).
+          items:
+            type: string
+        author_id:
+          type: integer
+          format: int64
+        assignee_id:
+          type: integer
+          format: int64
+          description: Ответственный (`RESPONSIBLE_ID`).
+        created_at:
+          type: string
+          format: date-time
+    ActivityList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Activity"
+        next_cursor:
+          type: string
+
+    ProductRow:
+      type: object
+      description: Товарная позиция сделки.
+      required: [product_name, price, quantity]
+      properties:
+        product_name:
+          type: string
+        price:
+          type: number
+          format: double
+          description: Цена за единицу, как в портале.
+        quantity:
+          type: number
+          format: double
+    ProductRowList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProductRow"
+
+    StageMove:
+      type: object
+      description: Переход сделки на стадию.
+      required: [deal_id, stage_id, moved_at]
+      properties:
+        deal_id:
+          type: integer
+          format: int64
+        stage_id:
+          $ref: "#/components/schemas/StageID"
+        moved_at:
+          type: string
+          format: date-time
+    StageMoveList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StageMove"
+        next_cursor:
+          type: string
+
+    Multifield:
+      type: object
+      description: Значение множественного поля контакта (телефон, email) — ПДн.
+      required: [id, value]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Идентификатор значения.
+        value:
+          type: string
+        value_type:
+          type: string
+          description: "`WORK`, `HOME`, `MOBILE`, …"
+    Contact:
+      type: object
+      description: Контакт CRM — ПДн.
+      required: [id, emails, phones]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        second_name:
+          type: string
+        last_name:
+          type: string
+        emails:
+          type: array
+          items:
+            $ref: "#/components/schemas/Multifield"
+        phones:
+          type: array
+          items:
+            $ref: "#/components/schemas/Multifield"
+
+    User:
+      type: object
+      description: Сотрудник портала.
+      required: [id]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        second_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+
+    StageUpdate:
+      type: object
+      required: [stage_id]
+      additionalProperties: false
+      properties:
+        stage_id:
+          $ref: "#/components/schemas/StageID"
+    StageUpdateResult:
+      type: object
+      required: [deal_id, stage_id, verified_after_error]
+      properties:
+        deal_id:
+          type: integer
+          format: int64
+        stage_id:
+          $ref: "#/components/schemas/StageID"
+        verified_after_error:
+          type: boolean
+          description: Ответ портала был неоднозначным, целевая стадия подтверждена чтением сделки.
+
+    TimelineCommentCreate:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 20000
+          description: Текст комментария (не логируется).
+    TimelineComment:
+      type: object
+      required: [timeline_comment_id, deal_id]
+      properties:
+        timeline_comment_id:
+          type: integer
+          format: int64
+        deal_id:
+          type: integer
+          format: int64
+
+    EmailCreate:
+      type: object
+      description: Письмо контакту сделки. Все поля — ПДн или пароль, не логируются.
+      required: [contact_id, to, subject, html]
+      additionalProperties: false
+      properties:
+        contact_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Получатель — контакт этой сделки.
+        to:
+          type: string
+          format: email
+          description: Адрес получателя (один из email контакта).
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+        html:
+          type: string
+          minLength: 1
+          maxLength: 100000
+          description: Текст письма в HTML.
+    EmailSent:
+      type: object
+      required: [activity_id, deal_id]
+      properties:
+        activity_id:
+          type: integer
+          format: int64
+          description: Идентификатор дела-письма.
+        deal_id:
+          type: integer
+          format: int64
+
+    TodoCreate:
+      type: object
+      required: [title, deadline]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          maxLength: 20000
+        deadline:
+          type: string
+          format: date-time
+        assignee_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Ответственный; не задан — из политики вызывающего.
+    Todo:
+      type: object
+      required: [todo_id, deal_id, completed]
+      properties:
+        todo_id:
+          type: integer
+          format: int64
+        deal_id:
+          type: integer
+          format: int64
+        completed:
+          type: boolean
+
+    TestContactCreate:
+      type: object
+      description: Тестовый контакт (только выдуманные данные).
+      required: [name, last_name, email]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        second_name:
+          type: string
+          maxLength: 100
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        comment:
+          type: string
+          maxLength: 1000
+        assignee_id:
+          type: integer
+          format: int64
+          minimum: 1
+    TestContactUpdate:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+    UploadFile:
+      type: object
+      description: Файл для файлового UF-поля тестовой сделки (только выдуманный).
+      required: [name, content_base64]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        content_base64:
+          type: string
+          contentEncoding: base64
+    TestDealWrite:
+      type: object
+      description: Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы файловых полей.
+      required: [fields]
+      additionalProperties: false
+      properties:
+        fields:
+          type: object
+          additionalProperties: true
+        files:
+          type: object
+          description: "Код файлового UF-поля → файлы."
+          additionalProperties:
+            type: array
+            minItems: 1
+            items:
+              $ref: "#/components/schemas/UploadFile"
+    TestObject:
+      type: object
+      description: Объект реестра тестовых объектов шлюза.
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          enum: [contact, deal]
+        id:
+          type: integer
+          format: int64

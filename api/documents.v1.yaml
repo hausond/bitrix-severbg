@@ -1,0 +1,496 @@
+openapi: 3.1.0
+info:
+  title: documents
+  version: 1.0.0
+  summary: Распознавание документов жильцов (паспорт, текст страниц, текстовый слой PDF).
+  description: |
+    Сервис только распознаёт: разбор текста ЕГРН, классификация документа и сверка остаются в `video-access`.
+    Эндпоинты и форматы успешных ответов совпадают с нынешним `ocrsvc`. Два процесса одного сервиса: основной
+    (паспорт, Tesseract, PDF) и PaddleOCR (отдельный контейнер); движок, не включённый в процессе, — `400`.
+
+    Общие правила (стандарт §6):
+    - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`DOCUMENTS_TOKEN_<CALLER>`);
+    - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4. Нынешний `ocrsvc` отвечает на ошибки
+      телом `{"error": "..."}` со статусами 413, 422 и 501 — приводится к контракту при переносе сервиса.
+
+    Персональные данные: тело запроса — файл документа жильца, ответ — его текст и ФИО. Файлы обрабатываются
+    только в памяти и нигде не сохраняются; **тела запросов и ответов, тексты документов и имена файлов не
+    логируются** — в журнале только метод, путь без query, статус, длительность, `request_id`, `caller`.
+
+    Тело всех `POST` — сырые байты файла: JPEG, PNG, WEBP, BMP, TIFF, HEIC/HEIF или PDF (страницы
+    растеризуются, не больше 10). Размер тела ограничен конфигом (сейчас 40 МБ). Распознавание долгое: таймаут
+    клиента — до 300 с (конфиг).
+
+    Запросы не меняют внешних систем и состояния сервиса, поэтому `Idempotency-Key` не нужен, а повтор безопасен.
+servers:
+  - url: http://localhost:8010
+    description: локальный запуск — паспорт, Tesseract, PDF
+  - url: http://localhost:8011
+    description: локальный запуск — PaddleOCR
+security:
+  - bearerAuth: []
+tags:
+  - name: service
+    description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: recognition
+    description: Распознавание.
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Процесс жив
+      description: Всегда `200`, зависимости не проверяются.
+      security: []
+      responses:
+        "200":
+          description: Процесс жив.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность обслуживать запросы
+      description: |
+        Включён хотя бы один движок, для Tesseract найден исполняемый файл. Модели паспорта и PaddleOCR грузятся
+        лениво и здесь не проверяются.
+      security: []
+      responses:
+        "200":
+          description: Готов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов; в `problems` — что мешает.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      description: Добавляется при переносе сервиса (сейчас в `ocrsvc` его нет).
+      security: []
+      responses:
+        "200":
+          description: Метрики в текстовом формате Prometheus.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/passport:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [recognition]
+      operationId: recognizePassport
+      summary: Распознать паспорт
+      description: |
+        Паспорт РФ (RussianDocsOCR): вид документа, ФИО, MRZ — только то, что нужно для сверки ФИО.
+        Ответ — ПДн: выводить только маскированным.
+      parameters:
+        - $ref: "#/components/parameters/MaxSide"
+      requestBody:
+        $ref: "#/components/requestBodies/Document"
+      responses:
+        "200":
+          description: Результат распознавания.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PassportResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/ocr:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [recognition]
+      operationId: recognizeText
+      summary: Распознать текст страниц
+      description: |
+        Текст страниц изображения или PDF движком `tesseract` или `paddle`. При таймауте Tesseract на странице
+        (60 с) страница повторяется с уменьшением до 2500 px (`retries`). Ответ — текст документа (ПДн).
+      parameters:
+        - name: engine
+          in: query
+          description: Движок распознавания.
+          schema:
+            type: string
+            enum: [tesseract, paddle]
+            default: tesseract
+        - name: prep
+          in: query
+          description: Предобработка для Tesseract; не задана — из конфига сервиса (`basic`).
+          schema:
+            type: string
+            enum: [basic, deskew, norm, adaptive]
+        - name: layout
+          in: query
+          description: Раскладка текста для Tesseract (`rows` — склейка строк по координатам слов).
+          schema:
+            type: string
+            enum: [auto, rows]
+            default: auto
+        - $ref: "#/components/parameters/MaxSide"
+        - name: pages
+          in: query
+          description: Только эти страницы PDF (с нуля, через запятую); не задано — все.
+          style: form
+          explode: false
+          schema:
+            type: array
+            maxItems: 10
+            items:
+              type: integer
+              minimum: 0
+      requestBody:
+        $ref: "#/components/requestBodies/Document"
+      responses:
+        "200":
+          description: Текст страниц.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OCRResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/pdf/text:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [recognition]
+      operationId: extractPDFText
+      summary: Текстовый слой PDF
+      description: Текстовый слой первых 10 страниц PDF без распознавания. Ответ — текст документа (ПДн).
+      requestBody:
+        $ref: "#/components/requestBodies/Document"
+      responses:
+        "200":
+          description: Текст страниц.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PDFTextResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен вызывающего сервиса (`DOCUMENTS_TOKEN_<CALLER>`), сравнение за постоянное время.
+
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+      schema:
+        type: string
+        format: uuid
+    MaxSide:
+      name: max_side
+      in: query
+      description: Уменьшить страницы до длинной стороны N px; `0` или не задано — без уменьшения.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+  requestBodies:
+    Document:
+      required: true
+      description: Файл документа (сырые байты) — изображение или PDF.
+      content:
+        application/octet-stream:
+          schema:
+            type: string
+            format: binary
+
+  headers:
+    RequestID:
+      description: Сквозной идентификатор запроса (UUIDv7).
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    ValidationFailed:
+      description: |
+        Ошибка валидации (`validation_failed`): пустое тело, файл не читается или не того формата, неверный
+        параметр, движок не включён в этом процессе.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Неверный запрос
+            status: 400
+            code: validation_failed
+            detail: "изображение не читается: UnidentifiedImageError"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    PayloadTooLarge:
+      description: Файл больше предела из конфига (`validation_failed`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Файл слишком большой
+            status: 413
+            code: validation_failed
+            detail: "файл больше 40 МБ"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Unauthorized:
+      description: Нет или неверный токен (`unauthorized`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Требуется авторизация
+            status: 401
+            code: unauthorized
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Internal:
+      description: Внутренняя ошибка (`internal`); в `detail` — только тип исключения, без фрагментов данных.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Внутренняя ошибка
+            status: 500
+            code: internal
+            detail: "RuntimeError"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+
+  schemas:
+    ProblemDetails:
+      type: object
+      description: Ошибка по RFC 9457.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          enum: [about:blank]
+          description: Всегда `about:blank`.
+        title:
+          type: string
+          description: Короткое описание ситуации (для людей, на русском).
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: HTTP-статус ответа.
+        code:
+          type: string
+          pattern: "^[a-z][a-z0-9_]*$"
+          description: "Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `internal`."
+        detail:
+          type: string
+          description: Подробности для этого случая (без текста документа и ПДн).
+        request_id:
+          type: string
+          format: uuid
+          description: "`X-Request-ID` запроса."
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Readiness:
+      type: object
+      required: [status, engines]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        engines:
+          type: array
+          description: Движки, включённые в этом процессе.
+          items:
+            $ref: "#/components/schemas/Engine"
+        problems:
+          type: array
+          description: Что мешает обслуживать запросы; есть только при `unavailable`.
+          items:
+            type: string
+    Engine:
+      type: string
+      enum: [passport, tesseract, paddle, pdf]
+
+    ImageInfo:
+      type: object
+      description: Размер страницы до и после уменьшения.
+      required: [page, src_w, src_h, w, h]
+      properties:
+        page:
+          type: integer
+          minimum: 0
+        src_w:
+          type: integer
+        src_h:
+          type: integer
+        w:
+          type: integer
+        h:
+          type: integer
+
+    PassportDocument:
+      type: object
+      description: Документ, найденный на странице. ФИО и MRZ — ПДн.
+      required: [page, doc_type, last_name, first_name, middle_name, mrz, quality]
+      properties:
+        page:
+          type: integer
+          minimum: 0
+        doc_type:
+          type: string
+          description: Вид документа по классификатору модели; `NONE` — не определён.
+        last_name:
+          type: string
+          description: Фамилия; пустая строка — не распознана.
+        first_name:
+          type: string
+          description: Имя; пустая строка — не распознано.
+        middle_name:
+          type: string
+          description: Отчество; пустая строка — не распознано.
+        mrz:
+          type: string
+          description: Машиночитаемая зона; пустая строка — не найдена.
+        mrz_checksum:
+          type: boolean
+          description: Контрольные суммы MRZ сошлись; есть только при непустой `mrz`.
+        quality:
+          type: object
+          description: Оценки качества изображения от модели (ключ — название оценки).
+          additionalProperties: true
+    PassportResult:
+      type: object
+      required: [documents, images, load_ms, ms]
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/PassportDocument"
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageInfo"
+        load_ms:
+          type: integer
+          description: Время загрузки и подготовки изображений, мс.
+        ms:
+          type: integer
+          description: Время обработки запроса, мс.
+
+    OCRResult:
+      type: object
+      required: [pages, images, load_ms, ms]
+      properties:
+        pages:
+          type: array
+          description: Текст страниц по порядку (ПДн).
+          items:
+            type: string
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageInfo"
+        load_ms:
+          type: integer
+          description: Время загрузки и подготовки изображений, мс.
+        retries:
+          type: integer
+          description: Сколько страниц Tesseract повторно распознал с уменьшением; есть только у `tesseract`.
+        ms:
+          type: integer
+          description: Время обработки запроса, мс.
+
+    PDFTextResult:
+      type: object
+      required: [pages, page_count, ms]
+      properties:
+        pages:
+          type: array
+          description: Текстовый слой первых страниц (не больше 10), ПДн.
+          items:
+            type: string
+        page_count:
+          type: integer
+          description: Всего страниц в PDF.
+        ms:
+          type: integer
+          description: Время обработки запроса, мс.

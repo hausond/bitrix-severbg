@@ -1,0 +1,659 @@
+openapi: 3.1.0
+info:
+  title: video-access
+  version: 1.0.0
+  summary: Заявки жильцов на доступ к видеонаблюдению — состояние и журнал для панели.
+  description: |
+    API для панели управления: состояние рабочего цикла, заявки, журнал действий, запуск цикла.
+    Только идентификаторы сделок, коды и статусы — **без ПДн** (ФИО, адресов с квартирами, email, логинов
+    жильцов и текстов документов в ответах нет). Ручные действия (повторить письмо, повторить попытку) — позже,
+    отдельными эндпоинтами.
+
+    Общие правила (стандарт §6):
+    - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`VIDEO_ACCESS_TOKEN_<CALLER>`);
+    - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
+    - время — RFC 3339 в UTC; списки — `{"items": [...], "next_cursor": "..."}`, `limit` по умолчанию 50,
+      максимум 500.
+servers:
+  - url: http://localhost:8082
+    description: локальный запуск
+security:
+  - bearerAuth: []
+tags:
+  - name: service
+    description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: status
+    description: Состояние сервиса и запуск цикла.
+  - name: requests
+    description: Заявки и журнал действий.
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Процесс жив
+      description: Всегда `200`, зависимости не проверяются.
+      security: []
+      responses:
+        "200":
+          description: Процесс жив.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность обслуживать запросы
+      description: |
+        Локальная база и обязательные зависимости: `bitrix-gateway`, `ipeye-gateway`, `documents` (по их `/readyz`
+        и по результату последнего цикла — внешние системы на каждый `/readyz` не опрашиваются).
+      security: []
+      responses:
+        "200":
+          description: Готов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов; в `checks` — что именно не так.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      security: []
+      responses:
+        "200":
+          description: Метрики в текстовом формате Prometheus.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/status:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [status]
+      operationId: getStatus
+      summary: Состояние сервиса
+      description: Режим, последний цикл, счётчики заявок по статусам и вердиктам, готовность зависимостей.
+      responses:
+        "200":
+          description: Состояние.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/requests:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [requests]
+      operationId: listRequests
+      summary: Заявки
+      description: Заявки по фильтру, новые (по `updated_at`) сначала.
+      parameters:
+        - name: status
+          in: query
+          description: Статусы заявки; можно несколько.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              $ref: "#/components/schemas/RequestStatus"
+        - name: verdict
+          in: query
+          description: Вердикт проверки.
+          schema:
+            $ref: "#/components/schemas/Verdict"
+        - name: route
+          in: query
+          description: Кто разбирает заявку.
+          schema:
+            $ref: "#/components/schemas/Route"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Страница заявок.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessRequestList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/requests/{deal_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - name: deal_id
+        in: path
+        required: true
+        description: Идентификатор сделки-заявки.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [requests]
+      operationId: getRequest
+      summary: Заявка с журналом
+      responses:
+        "200":
+          description: Заявка и журнал действий по ней.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessRequestDetail"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/journal:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [requests]
+      operationId: listJournal
+      summary: Журнал действий
+      description: Записи журнала действий автомата, новые (по `started_at`) сначала.
+      parameters:
+        - name: deal_id
+          in: query
+          description: Только по этой сделке.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Страница журнала.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JournalEntryList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/cycles:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [status]
+      operationId: startCycle
+      summary: Запустить цикл сейчас
+      description: |
+        Ставит внеочередной цикл обработки заявок и сразу отвечает `202`; итог — в `GET /v1/status`.
+        Цикл выполняется в текущем режиме сервиса (в теневом — изменения только в журнале), все защиты записи
+        действуют в шлюзах как обычно. Если цикл уже идёт или уже поставлен — `409 conflict`.
+
+        `Idempotency-Key` обязателен: повтор с тем же ключом в течение 24 ч возвращает сохранённый ответ и второй
+        цикл не ставит. Внешние системы в обработке запроса не вызываются, поэтому `429`, `502` и `504` здесь не
+        возвращаются — ошибки цикла видны в `last_cycle`. Тело запроса пустое, ничего не логируется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: Цикл поставлен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен вызывающего сервиса (`VIDEO_ACCESS_TOKEN_<CALLER>`), сравнение за постоянное время.
+
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+        не меньше 24 ч: повтор с тем же ключом возвращает сохранённый ответ, не выполняя действие.
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 200
+        pattern: "^[a-z0-9-]+:[A-Za-z0-9_.:-]+$"
+      example: "panel:cycle:20261028T0912:start"
+    Cursor:
+      name: cursor
+      in: query
+      description: Непрозрачный курсор из `next_cursor` предыдущей страницы.
+      schema:
+        type: string
+        maxLength: 500
+    Limit:
+      name: limit
+      in: query
+      description: Размер страницы.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+
+  headers:
+    RequestID:
+      description: Сквозной идентификатор запроса (UUIDv7).
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    ValidationFailed:
+      description: Ошибка валидации запроса (`validation_failed`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Неверный запрос
+            status: 400
+            code: validation_failed
+            detail: "status: неизвестный статус"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Unauthorized:
+      description: Нет или неверный токен (`unauthorized`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Требуется авторизация
+            status: 401
+            code: unauthorized
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    NotFound:
+      description: Заявки по этой сделке нет (`request_not_found`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Заявка не найдена
+            status: 404
+            code: request_not_found
+            detail: "Заявки по сделке 9001 нет"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Conflict:
+      description: Цикл уже идёт или уже поставлен; ключ идемпотентности использован иначе (`conflict`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Цикл уже идёт
+            status: 409
+            code: conflict
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Internal:
+      description: Внутренняя ошибка (`internal`), без деталей реализации.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Внутренняя ошибка
+            status: 500
+            code: internal
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+
+  schemas:
+    ProblemDetails:
+      type: object
+      description: Ошибка по RFC 9457.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          enum: [about:blank]
+          description: Всегда `about:blank`.
+        title:
+          type: string
+          description: Короткое описание ситуации (для людей, на русском).
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: HTTP-статус ответа.
+        code:
+          type: string
+          pattern: "^[a-z][a-z0-9_]*$"
+          description: |
+            Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `request_not_found`,
+            `conflict`, `internal`.
+        detail:
+          type: string
+          description: Подробности для этого случая (без секретов и ПДн).
+        request_id:
+          type: string
+          format: uuid
+          description: "`X-Request-ID` запроса."
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyCheck"
+    DependencyCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          enum: [db, bitrix-gateway, ipeye-gateway, documents]
+        ok:
+          type: boolean
+        checked_at:
+          type: string
+          format: date-time
+          description: Когда проверено; нет — ещё не проверялось.
+        detail:
+          type: string
+          description: Пояснение (без секретов и ПДн).
+
+    Mode:
+      type: string
+      enum: [shadow, live]
+      description: Теневой режим (изменения только в журнале) или боевой.
+    RequestStatus:
+      type: string
+      description: Состояние заявки в конечном автомате.
+      enum:
+        - new
+        - checking
+        - pass
+        - review
+        - provisioning
+        - requesting_user
+        - requesting_rights
+        - waiting_ipeye_user
+        - setting_password
+        - emailing
+        - closing_request
+        - commenting
+        - requesting_review
+        - emailing_resident
+        - moving_stage
+        - waiting_documents
+        - done
+        - failed
+    Verdict:
+      type: string
+      enum: [PASS, REVIEW]
+      description: Вердикт проверки документов и заявки.
+    Route:
+      type: string
+      enum: [auto, resident, staff]
+      description: "Кто разбирает заявку: автоматически (PASS), жилец (письмо о документах), сотрудник."
+    ReasonCode:
+      type: string
+      description: Стабильный код причины REVIEW (например, `egrn_missing`, `house_not_found`).
+      pattern: "^[a-z][a-z0-9_]*$"
+
+    CycleInfo:
+      type: object
+      description: Последний цикл обработки.
+      required: [started_at]
+      properties:
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          description: Нет — цикл ещё идёт.
+        duration_ms:
+          type: integer
+          format: int64
+          description: Длительность, мс; нет — цикл ещё идёт.
+        processed:
+          type: integer
+          description: Сколько заявок обработано в цикле.
+        error:
+          type: string
+          description: Ошибка цикла (без ПДн); нет — без ошибок.
+    ServiceStatus:
+      type: object
+      required: [mode, requests_by_status, requests_by_verdict, dependencies]
+      properties:
+        mode:
+          $ref: "#/components/schemas/Mode"
+        last_cycle:
+          $ref: "#/components/schemas/CycleInfo"
+        cycle_queued:
+          type: boolean
+          description: Поставлен внеочередной цикл.
+        requests_by_status:
+          type: object
+          description: Число заявок по статусам (ключ — статус).
+          additionalProperties:
+            type: integer
+            format: int64
+        requests_by_verdict:
+          type: object
+          description: Число заявок по вердиктам (ключ — `PASS` или `REVIEW`).
+          additionalProperties:
+            type: integer
+            format: int64
+        dependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyCheck"
+
+    AccessRequest:
+      type: object
+      description: Заявка на доступ к видео — без ПДн.
+      required: [deal_id, form_id, status, mode, reasons, attempts, created_at, updated_at]
+      properties:
+        deal_id:
+          type: integer
+          format: int64
+        form_id:
+          type: string
+          description: Форма заявки из конфига (`ipeye_access`, `video_fragment`).
+        status:
+          $ref: "#/components/schemas/RequestStatus"
+        mode:
+          $ref: "#/components/schemas/Mode"
+        verdict:
+          $ref: "#/components/schemas/Verdict"
+        reasons:
+          type: array
+          description: Коды причин REVIEW по алфавиту; пусто — причин нет.
+          items:
+            $ref: "#/components/schemas/ReasonCode"
+        route:
+          $ref: "#/components/schemas/Route"
+        house_id:
+          type: string
+          description: Дом из справочника (`h0001`); нет — дом не определён.
+        attempts:
+          type: integer
+          description: Попыток обработки после ошибок.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AccessRequestList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccessRequest"
+        next_cursor:
+          type: string
+          description: Курсор следующей страницы; нет — это последняя страница.
+    AccessRequestDetail:
+      description: Заявка и журнал действий по ней.
+      allOf:
+        - $ref: "#/components/schemas/AccessRequest"
+        - type: object
+          required: [journal]
+          properties:
+            journal:
+              type: array
+              items:
+                $ref: "#/components/schemas/JournalEntry"
+
+    JournalEntry:
+      type: object
+      description: |
+        Запись журнала действий автомата: пишется до внешнего действия (`started`) и после (`done`).
+        `started` без `done` — исход неизвестен, действие не повторяется вслепую.
+      required: [deal_id, step, state, mode, started_at]
+      properties:
+        deal_id:
+          type: integer
+          format: int64
+        step:
+          type: string
+          description: Шаг автомата (`emailing`, `moving_stage`, `reminder:2`, …).
+        state:
+          type: string
+          enum: [started, done]
+        result:
+          type: string
+          description: Результат шага без ПДн (например, id созданного дела); нет — пусто.
+        mode:
+          $ref: "#/components/schemas/Mode"
+        started_at:
+          type: string
+          format: date-time
+        done_at:
+          type: string
+          format: date-time
+          description: Нет — действие не подтверждено.
+    JournalEntryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/JournalEntry"
+        next_cursor:
+          type: string
+
+    CycleAccepted:
+      type: object
+      required: [queued_at]
+      properties:
+        queued_at:
+          type: string
+          format: date-time
