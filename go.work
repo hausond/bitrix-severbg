@@ -1,6 +1,8 @@
 go 1.22
 
 use (
+	./clients/go/bitrix-gateway
 	./libs/go
+	./services/bitrix-gateway
 	./services/video-access
 )

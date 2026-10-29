@@ -1,0 +1,19 @@
+# Секреты и локальные конфигурации
+.env
+.env.*
+!.env.example
+policy.yaml
+policy.yaml.*
+!.policy.example.yaml
+
+# Бинарники и артефакты сборки
+/bitrix-gateway
+*.exe
+*.test
+bin/
+
+# База данных и локальные данные
+data/
+*.db
+*.db-wal
+*.db-shm

@@ -1,0 +1,12 @@
+# Исключения для сборки из корня репозитория (BuildKit берёт <Dockerfile>.dockerignore рядом с Dockerfile).
+# В контекст попадают только libs/go и сам сервис, без секретов и данных.
+*
+!libs/go/
+!services/bitrix-gateway/
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/data/
+**/out/
+**/logs/

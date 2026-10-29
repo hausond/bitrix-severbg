@@ -1,0 +1,45 @@
+# Политики вызывающих bitrix-gateway (путь — BITRIX_GW_POLICY_FILE). Секретов здесь нет.
+# Незнакомый ключ — ошибка при старте. Запись по умолчанию выключена у всех (write_mode: off).
+
+# Воронка тестовых сделок для /v1/test/deals (сами эндпоинты — только при BITRIX_GW_TEST_OBJECTS=on).
+test_category_id: 5
+
+callers:
+  video-access:
+    # Эндпоинты — operationId из api/bitrix-gateway.v1.yaml.
+    endpoints:
+      - listStages
+      - listDealFields
+      - listDeals
+      - getDeal
+      - downloadDealFile
+      - listDealActivities
+      - listStageHistory
+      - getContact
+      - getUser
+      - getCurrentUser
+      - updateDealStage
+      - createDealComment
+      - sendDealEmail
+      - createDealTodo
+      - completeDealTodo
+    # Воронка «КЛЮЧИ, ВИДЕО, СПРАВКИ».
+    categories: [5]
+    # Целевые стадии смены стадии: review_stage/documents_stage и pass_stage форм video-access.
+    target_stages: ["C5:UC_10SFAP", "C5:FINAL_INVOICE"]
+    # off | test_objects | all
+    write_mode: "off"
+    # Отправитель и ответственный писем (в запросе их нет), как service.mail_* в config.yaml video-access.
+    email:
+      sender: sender@example.com
+      sender_name: УК Северный берег
+      responsible_id: 89
+    # Ответственный дела, если в запросе не задан (0 — владелец вебхука).
+    todo_assignee_id: 0
+
+  parking:
+    # Поток «Парковки» (10.7): воронка 1. Пока parking ходит в портал своим клиентом, токена у него нет.
+    endpoints: [listCategories, listStages, listDealFields, listDeals, getDeal, listDealProductRows, getContact]
+    categories: [1]
+    target_stages: []
+    write_mode: "off"

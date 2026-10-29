@@ -1,0 +1,136 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"bitrix-auto/services/bitrix-gateway/internal/domain"
+)
+
+const examplePolicy = `test_category_id: 5
+callers:
+  video-access:
+    endpoints: [listDeals, sendDealEmail]
+    categories: [5]
+    target_stages: ["C5:UC_10SFAP"]
+    write_mode: "off"
+    email: {sender: sender@example.com, sender_name: УК Пример, responsible_id: 89}
+`
+
+func writePolicy(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func envOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestLoad_Defaults(t *testing.T) {
+	c, err := Load(envOf(map[string]string{
+		EnvWebhookURL: "https://example.bitrix24.ru/rest/1/exampletoken0001/",
+		EnvPolicyFile: writePolicy(t, examplePolicy),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Rate != 1 || c.Addr != "0.0.0.0:8080" || c.IdempotencyTTL != 24*time.Hour || c.TestObjects {
+		t.Errorf("значения по умолчанию: %+v", c)
+	}
+	p := c.Policies.ByCaller["video-access"]
+	if p.WriteMode() != domain.WriteOff || c.Policies.TestCategoryID != 5 {
+		t.Errorf("политика: режим %s, тестовая воронка %d", p.WriteMode(), c.Policies.TestCategoryID)
+	}
+}
+
+func TestLoad_Errors(t *testing.T) {
+	policy := writePolicy(t, examplePolicy)
+	base := map[string]string{EnvWebhookURL: "https://example.bitrix24.ru/rest/1/exampletoken0001/", EnvPolicyFile: policy}
+	for _, tc := range []struct {
+		name, key, value string
+	}{
+		{"no_webhook", EnvWebhookURL, ""},
+		{"rate_zero", EnvRate, "0"},
+		{"rate_too_high", EnvRate, "3"},
+		{"rate_not_number", EnvRate, "fast"},
+		{"short_ttl", EnvIdempotencyTTL, "1h"},
+		{"bad_wait", EnvRateMaxWait, "soon"},
+		{"bad_addr", EnvAddr, "8083"},
+		{"bad_test_objects", EnvTestObjects, "yes"},
+		{"bad_log_level", EnvLogLevel, "loud"},
+		{"bad_file_mb", EnvMaxFileMB, "x"},
+		{"no_policy_file", EnvPolicyFile, filepath.Join(t.TempDir(), "missing.yaml")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := map[string]string{}
+			for k, v := range base {
+				m[k] = v
+			}
+			m[tc.key] = tc.value
+			_, err := Load(envOf(m))
+			if err == nil {
+				t.Fatal("ожидалась ошибка")
+			}
+			if strings.Contains(err.Error(), "exampletoken0001") {
+				t.Errorf("значение вебхука в ошибке: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadPolicies_Errors(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown_key":      examplePolicy + "    writemode: all\n",
+		"no_test_category": strings.Replace(examplePolicy, "test_category_id: 5\n", "", 1),
+		"no_callers":       "test_category_id: 5\n",
+		"bad_mode":         strings.Replace(examplePolicy, `write_mode: "off"`, `write_mode: "maybe"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadPolicies(writePolicy(t, body)); err == nil {
+				t.Fatal("ожидалась ошибка")
+			}
+		})
+	}
+}
+
+func TestLoadPolicies_ExampleFile(t *testing.T) {
+	p, err := LoadPolicies(filepath.Join("..", "..", "policy.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, caller := range []string{"video-access", "parking"} {
+		if p.ByCaller[caller].WriteMode() != domain.WriteOff {
+			t.Errorf("%s: в примере запись должна быть выключена", caller)
+		}
+	}
+}
+
+func TestLoadDotEnv(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	body := "# комментарий\nBITRIX_GW_TEST_DOTENV_A=1\nBITRIX_GW_TEST_DOTENV_B=\"2\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BITRIX_GW_TEST_DOTENV_B", "from-env")
+	if err := LoadDotEnv(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Unsetenv("BITRIX_GW_TEST_DOTENV_A") })
+	if os.Getenv("BITRIX_GW_TEST_DOTENV_A") != "1" || os.Getenv("BITRIX_GW_TEST_DOTENV_B") != "from-env" {
+		t.Error("окружение должно быть важнее .env")
+	}
+	if err := LoadDotEnv(filepath.Join(t.TempDir(), "none")); err != nil {
+		t.Errorf("нет файла — не ошибка: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("NOEQUALS\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadDotEnv(path); err == nil {
+		t.Error("строка без = — ожидалась ошибка")
+	}
+}
