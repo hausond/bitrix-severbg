@@ -404,7 +404,7 @@ components:
       properties:
         type:
           type: string
-          enum: [about:blank]
+          enum: ["about:blank"]
           description: Всегда `about:blank`.
         title:
           type: string

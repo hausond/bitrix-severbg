@@ -1,0 +1,6 @@
+# Генерация Go-клиента из api/bitrix-gateway.v1.yaml (команда — в services/bitrix-gateway/README.md).
+package: bitrixgateway
+output: client.gen.go
+generate:
+  models: true
+  client: true

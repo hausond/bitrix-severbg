@@ -201,6 +201,10 @@ paths:
           $ref: "#/components/responses/OutcomeUnknown"
 
   /v1/pseudo-users/{login}:
+    description: |
+      Логин псевдопользователя в пути — ПДн (адрес с квартирой или ФИО): в журнале запросов шлюза путь пишется
+      с маскированным логином (как `ipeye.MaskLogin`), полностью — только логины из `test_logins`. Это же правило
+      действует для всех путей `/v1/pseudo-users/{login}/…`.
     parameters:
       - $ref: "#/components/parameters/RequestID"
       - $ref: "#/components/parameters/LoginPath"
@@ -579,7 +583,7 @@ components:
       properties:
         type:
           type: string
-          enum: [about:blank]
+          enum: ["about:blank"]
           description: Всегда `about:blank`.
         title:
           type: string

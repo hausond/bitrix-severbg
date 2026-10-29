@@ -5,14 +5,19 @@ info:
   summary: Распознавание документов жильцов (паспорт, текст страниц, текстовый слой PDF).
   description: |
     Сервис только распознаёт: разбор текста ЕГРН, классификация документа и сверка остаются в `video-access`.
-    Эндпоинты и форматы успешных ответов совпадают с нынешним `ocrsvc`. Два процесса одного сервиса: основной
-    (паспорт, Tesseract, PDF) и PaddleOCR (отдельный контейнер); движок, не включённый в процессе, — `400`.
+    Эндпоинты совпадают с нынешним `ocrsvc`. Два процесса одного сервиса: основной (паспорт, Tesseract, PDF) и
+    PaddleOCR (отдельный контейнер); движок, не включённый в процессе, — `400`.
+
+    Контракт описывает **целевой вид** сервиса: отсутствующие значения — `null` (не пустая строка), ошибки —
+    `application/problem+json`, слишком большое тело — `413 payload_too_large`. Нынешний `ocrsvc` от него
+    отличается (пустые строки вместо `null`, ошибки телом `{"error": "..."}` со статусами 413, 422 и 501) и
+    приводится к контракту в подшаге 10.4.
 
     Общие правила (стандарт §6):
     - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`DOCUMENTS_TOKEN_<CALLER>`);
     - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
-    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4. Нынешний `ocrsvc` отвечает на ошибки
-      телом `{"error": "..."}` со статусами 413, 422 и 501 — приводится к контракту при переносе сервиса.
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
+    - отсутствующее значение — `null` (стандарт §6.3), пустые строки вместо `null` не используются.
 
     Персональные данные: тело запроса — файл документа жильца, ответ — его текст и ФИО. Файлы обрабатываются
     только в памяти и нигде не сохраняются; **тела запросов и ответов, тексты документов и имена файлов не
@@ -285,7 +290,7 @@ components:
             detail: "изображение не читается: UnidentifiedImageError"
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     PayloadTooLarge:
-      description: Файл больше предела из конфига (`validation_failed`).
+      description: Тело запроса (файл) больше предела из конфига (`payload_too_large`).
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -297,7 +302,7 @@ components:
             type: about:blank
             title: Файл слишком большой
             status: 413
-            code: validation_failed
+            code: payload_too_large
             detail: "файл больше 40 МБ"
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     Unauthorized:
@@ -340,7 +345,7 @@ components:
       properties:
         type:
           type: string
-          enum: [about:blank]
+          enum: ["about:blank"]
           description: Всегда `about:blank`.
         title:
           type: string
@@ -353,7 +358,9 @@ components:
         code:
           type: string
           pattern: "^[a-z][a-z0-9_]*$"
-          description: "Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `internal`."
+          description: |
+            Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `payload_too_large`,
+            `internal`.
         detail:
           type: string
           description: Подробности для этого случая (без текста документа и ПДн).
@@ -419,20 +426,24 @@ components:
           type: string
           description: Вид документа по классификатору модели; `NONE` — не определён.
         last_name:
-          type: string
-          description: Фамилия; пустая строка — не распознана.
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Фамилия; `null` — не распознана.
         first_name:
-          type: string
-          description: Имя; пустая строка — не распознано.
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Имя; `null` — не распознано.
         middle_name:
-          type: string
-          description: Отчество; пустая строка — не распознано.
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Отчество; `null` — не распознано.
         mrz:
-          type: string
-          description: Машиночитаемая зона; пустая строка — не найдена.
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Машиночитаемая зона; `null` — не найдена.
         mrz_checksum:
           type: boolean
-          description: Контрольные суммы MRZ сошлись; есть только при непустой `mrz`.
+          description: Контрольные суммы MRZ сошлись; есть только при `mrz`, отличной от `null`.
         quality:
           type: object
           description: Оценки качества изображения от модели (ключ — название оценки).

@@ -442,7 +442,7 @@ paths:
       tags: [deals]
       operationId: listDealProductRows
       summary: Товарные позиции сделки
-      description: "`crm.deal.productrows.get`."
+      description: "`crm.deal.productrows.get`; валюта — из сделки (`crm.item.get`)."
       responses:
         "200":
           description: Товарные позиции.
@@ -1405,7 +1405,7 @@ components:
       properties:
         type:
           type: string
-          enum: [about:blank]
+          enum: ["about:blank"]
           description: Всегда `about:blank`.
         title:
           type: string
@@ -1702,15 +1702,23 @@ components:
 
     ProductRow:
       type: object
-      description: Товарная позиция сделки.
-      required: [product_name, price, quantity]
+      description: |
+        Товарная позиция сделки. Деньги — по стандарту §6.3: строка с десятичной точкой и двумя знаками после неё
+        и код валюты ISO 4217; числа с плавающей точкой для денег не используются.
+      required: [product_name, price, currency, quantity]
       properties:
         product_name:
           type: string
         price:
-          type: number
-          format: double
-          description: Цена за единицу, как в портале.
+          type: string
+          pattern: "^-?[0-9]+[.][0-9]{2}$"
+          description: Цена за единицу (`PRICE` портала), округлённая до копеек, например `"1500.00"`.
+          example: "1500.00"
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          description: Валюта цены (ISO 4217) — валюта сделки (`currencyId`).
+          example: RUB
         quantity:
           type: number
           format: double
