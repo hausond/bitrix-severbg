@@ -1,8 +1,8 @@
 // Package config загружает настройки сервиса: YAML-файл (необязательный)
 // и переменные окружения, в том числе из файла .env.
 //
-// Секреты (B24_WEBHOOK_URL, IPEYE_LOGIN, IPEYE_PASSWORD) берутся только из
-// окружения и в YAML не хранятся.
+// Секреты (B24_WEBHOOK_URL, VIDEO_ACCESS_BITRIX_GW_TOKEN, IPEYE_LOGIN,
+// IPEYE_PASSWORD) берутся только из окружения и в YAML не хранятся.
 package config
 
 import (
@@ -20,6 +20,18 @@ import (
 // EnvWebhookURL — переменная окружения с URL входящего вебхука Битрикс24.
 const EnvWebhookURL = "B24_WEBHOOK_URL"
 
+// Шлюз bitrix-gateway (bitrix.mode: gateway): адрес и токен вызывающего video-access.
+const (
+	EnvBitrixGatewayURL   = "VIDEO_ACCESS_BITRIX_GW_URL"
+	EnvBitrixGatewayToken = "VIDEO_ACCESS_BITRIX_GW_TOKEN" // getenv
+)
+
+// Источники данных Битрикс24 (bitrix.mode).
+const (
+	BitrixDirect  = "direct"  // прямой клиент с вебхуком (internal/bitrix)
+	BitrixGateway = "gateway" // через сервис bitrix-gateway (internal/bitrixgw)
+)
+
 // Учётная запись ЛК IPEYE (основной кабинет УК, где псевдопользователи и группы).
 const (
 	EnvIPEYELogin    = "IPEYE_LOGIN"
@@ -30,6 +42,9 @@ const (
 type Config struct {
 	// WebhookURL — секрет, только из окружения. Не логировать и не печатать.
 	WebhookURL string `yaml:"-"`
+	// GatewayURL, GatewayToken — шлюз bitrix-gateway, только из окружения; токен — секрет.
+	GatewayURL   string `yaml:"-"`
+	GatewayToken string `yaml:"-"`
 	// IPEYELogin, IPEYEPassword — секреты, только из окружения.
 	IPEYELogin    string `yaml:"-"`
 	IPEYEPassword string `yaml:"-"`
@@ -44,6 +59,12 @@ type Config struct {
 
 // Bitrix — параметры обращения к порталу.
 type Bitrix struct {
+	// Mode — источник данных рабочего цикла run: direct | gateway (флаг run --bitrix
+	// важнее). Диагностические команды всегда ходят напрямую.
+	Mode string `yaml:"mode"`
+	// GatewayTimeout — срок одного запроса к шлюзу (шлюз сам ждёт очередь лимита
+	// и повторяет чтение).
+	GatewayTimeout time.Duration `yaml:"gateway_timeout"`
 	RateLimitRPS   float64       `yaml:"rate_limit_rps"`
 	RateLimitBurst int           `yaml:"rate_limit_burst"`
 	MaxAttempts    int           `yaml:"max_attempts"`
@@ -266,6 +287,8 @@ type Log struct {
 func Default() Config {
 	return Config{
 		Bitrix: Bitrix{
+			Mode:                BitrixDirect,
+			GatewayTimeout:      5 * time.Minute,
 			RateLimitRPS:        2,
 			RateLimitBurst:      1,
 			MaxAttempts:         6,
@@ -370,6 +393,8 @@ func Load(configPath, envPath string, requireConfig bool) (Config, error) {
 	}
 
 	cfg.WebhookURL = strings.TrimSpace(os.Getenv(EnvWebhookURL))
+	cfg.GatewayURL = strings.TrimSpace(os.Getenv(EnvBitrixGatewayURL))
+	cfg.GatewayToken = strings.TrimSpace(os.Getenv(EnvBitrixGatewayToken))
 	cfg.IPEYELogin = strings.TrimSpace(os.Getenv(EnvIPEYELogin))
 	cfg.IPEYEPassword = os.Getenv(EnvIPEYEPassword)
 	return cfg, cfg.Validate()
@@ -381,6 +406,28 @@ var ErrNoWebhook = fmt.Errorf("не задан %s: укажите его в ок
 
 // ErrNoIPEYE — не заданы учётные данные ЛК IPEYE (нужны run и проверкам IPEYE).
 var ErrNoIPEYE = fmt.Errorf("не заданы %s и %s: укажите их в окружении или в файле .env", EnvIPEYELogin, EnvIPEYEPassword)
+
+// ErrNoGateway — не заданы адрес или токен шлюза для bitrix.mode: gateway.
+var ErrNoGateway = fmt.Errorf("bitrix.mode gateway: не заданы %s и %s (окружение или .env)",
+	EnvBitrixGatewayURL, EnvBitrixGatewayToken)
+
+// RequireBitrix проверяет секреты выбранного источника данных Битрикс24:
+// вебхук (direct) или адрес и токен шлюза (gateway). Значения в ошибку не попадают.
+func (c Config) RequireBitrix(mode string) error {
+	switch mode {
+	case BitrixDirect:
+		if c.WebhookURL == "" {
+			return ErrNoWebhook
+		}
+	case BitrixGateway:
+		if c.GatewayURL == "" || c.GatewayToken == "" {
+			return ErrNoGateway
+		}
+	default:
+		return fmt.Errorf("bitrix.mode: ожидается direct или gateway, получено %q", mode)
+	}
+	return nil
+}
 
 // RequireIPEYE — заданы ли учётные данные IPEYE. Значения в ошибку не попадают.
 func (c Config) RequireIPEYE() error {
@@ -396,15 +443,18 @@ func (c Config) Validate() error {
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if c.WebhookURL == "" {
-		return ErrNoWebhook
-	}
-	return nil
+	return c.RequireBitrix(c.Bitrix.Mode)
 }
 
 func (c Config) validate() error {
 	if c.Bitrix.RateLimitRPS <= 0 {
 		return errors.New("bitrix.rate_limit_rps должен быть больше 0")
+	}
+	if c.Bitrix.Mode != BitrixDirect && c.Bitrix.Mode != BitrixGateway {
+		return fmt.Errorf("bitrix.mode: ожидается direct или gateway, получено %q", c.Bitrix.Mode)
+	}
+	if c.Bitrix.GatewayTimeout <= 0 {
+		return errors.New("bitrix.gateway_timeout должен быть больше 0")
 	}
 	if c.Bitrix.MaxAttempts < 1 {
 		return errors.New("bitrix.max_attempts должен быть не меньше 1")

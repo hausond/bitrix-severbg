@@ -749,6 +749,7 @@ func (e *Engine) runAction(ctx context.Context, r *store.Request, step store.Sta
 	// вызов оставил бы результат неизвестным.
 	actx, cancel := context.WithTimeout(bg(ctx), e.opts.ActionTimeout)
 	defer cancel()
+	actx = actions.WithOperation(actx, string(step), r.Attempt)
 	if err := st.StartAction(actx, r.DealID, step, e.modeFor(r.DealID)); err != nil {
 		return "", err
 	}

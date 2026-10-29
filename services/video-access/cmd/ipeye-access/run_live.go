@@ -37,7 +37,7 @@ func newProvisioner(cfg config.Config, tmpl *messages.Templates, log *slog.Logge
 
 type liveParams struct {
 	cfg    config.Config
-	a      *app
+	writer func(reg *bitrix.TestRegistry) actions.DealWriter
 	st     *store.Store
 	ipc    *ipeye.Client
 	tmpl   *messages.Templates
@@ -84,7 +84,7 @@ func liveWriters(ctx context.Context, p liveParams) (liveSet, error) {
 	p.log.Info("живой режим для тестовых сделок", "test_deals", len(deals), "sender", from,
 		"mail_responsible", sc.MailResponsibleID)
 
-	crm := actions.LiveCRM{W: p.a.client.DealWriter(reg), From: from, ResponsibleID: sc.MailResponsibleID, Log: p.log}
+	crm := actions.LiveCRM{W: p.writer(reg), From: from, ResponsibleID: sc.MailResponsibleID, Log: p.log}
 	var lk actions.LKAdmin
 	if p.cfg.IPEYE.CreateVia == config.CreateViaLK {
 		lkc, err := newLK(p.cfg, p.logger, false)

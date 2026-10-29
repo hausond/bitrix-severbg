@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -234,5 +235,25 @@ func TestServiceMailFrom(t *testing.T) {
 	}
 	if got := (Service{MailSenderName: "УК"}).MailFrom(); got != "" {
 		t.Errorf("без адреса: %q", got)
+	}
+}
+
+func TestRequireBitrix(t *testing.T) {
+	c := Config{}
+	if err := c.RequireBitrix(BitrixDirect); !errors.Is(err, ErrNoWebhook) {
+		t.Errorf("direct без вебхука: %v", err)
+	}
+	if err := c.RequireBitrix(BitrixGateway); !errors.Is(err, ErrNoGateway) {
+		t.Errorf("gateway без адреса и токена: %v", err)
+	}
+	if err := c.RequireBitrix("both"); err == nil {
+		t.Error("неизвестный источник — ожидалась ошибка")
+	}
+	c.GatewayURL, c.GatewayToken = "http://127.0.0.1:8083", "example-token-video-0001"
+	if err := c.RequireBitrix(BitrixGateway); err != nil {
+		t.Errorf("gateway с адресом и токеном: %v", err)
+	}
+	if err := c.RequireBitrix(BitrixDirect); !errors.Is(err, ErrNoWebhook) {
+		t.Errorf("direct требует вебхук и при заданном шлюзе: %v", err)
 	}
 }

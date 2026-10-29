@@ -3,6 +3,12 @@
 # Секреты (URL вебхука) здесь НЕ хранятся — только в окружении / .env.
 
 bitrix:
+  # Источник данных рабочего цикла run: direct — напрямую с вебхуком (B24_WEBHOOK_URL);
+  # gateway — через сервис bitrix-gateway (VIDEO_ACCESS_BITRIX_GW_URL и VIDEO_ACCESS_BITRIX_GW_TOKEN в .env).
+  # Флаг run --bitrix direct|gateway важнее. Диагностические команды всегда ходят напрямую.
+  mode: direct
+  # Срок одного запроса к шлюзу (шлюз сам ждёт очередь общего лимита и повторяет чтение).
+  gateway_timeout: 5m
   # Лимит облачного Битрикс24 — ~2 запроса/с (leaky bucket, порог 50).
   rate_limit_rps: 2
   rate_limit_burst: 1

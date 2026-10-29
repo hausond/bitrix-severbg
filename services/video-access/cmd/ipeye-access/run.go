@@ -44,6 +44,8 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		httpAddr string
 		ocrCache bool
 		cacheDir string
+		source   string
+		logFile  string
 	)
 	common.register(fs)
 	fs.BoolVar(&shadow, "shadow", false, "теневой режим: ничего не менять, только логировать (перекрывает service.mode)")
@@ -56,6 +58,8 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	fs.StringVar(&httpAddr, "http", "", "адрес /healthz и /metrics (по умолчанию service.http_addr; \"off\" — не поднимать)")
 	fs.BoolVar(&ocrCache, "ocr-cache", false, "кэш скачанных файлов, контактов и результатов распознавания (как у evaluate --ocr-cache; ПДн, только для теневых прогонов по архиву)")
 	fs.StringVar(&cacheDir, "cache-dir", filepath.Join("out", "cache"), "каталог кэша для --ocr-cache (общий с evaluate)")
+	fs.StringVar(&source, "bitrix", "", "источник данных Битрикс24: direct | gateway (по умолчанию bitrix.mode)")
+	fs.StringVar(&logFile, "log-file", "", "файл лога этого прогона (по умолчанию service.log_file)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "ipeye-access run — рабочий цикл: новые IPEYE-заявки → проверка документов → решение → действия")
 		fs.PrintDefaults()
@@ -73,8 +77,20 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	}
 
 	cfg, err := loadConfig(fs, &common)
+	if source != "" && (errors.Is(err, config.ErrNoWebhook) || errors.Is(err, config.ErrNoGateway)) {
+		err = nil // секреты проверяются ниже — для источника из флага
+	}
 	if err != nil {
 		return err
+	}
+	if source != "" {
+		cfg.Bitrix.Mode = source
+	}
+	if err := cfg.RequireBitrix(cfg.Bitrix.Mode); err != nil {
+		return err
+	}
+	if logFile != "" {
+		cfg.Service.LogFile = logFile
 	}
 	sc := cfg.Service
 	mode := sc.Mode
@@ -123,7 +139,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	defer closeLog()
-	a, err := newApp(cfg, logger)
+	src, err := newBitrixSource(cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -135,11 +151,11 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	log := logger.With("mode", mode)
 
 	// Справочники портала.
-	stageList, err := a.client.ListStages(ctx, sc.CategoryID)
+	stageList, err := src.catalog.ListStages(ctx, sc.CategoryID)
 	if err != nil {
 		return err
 	}
-	fields, err := a.client.DealFields(ctx)
+	fields, err := src.catalog.DealFields(ctx)
 	if err != nil {
 		return err
 	}
@@ -183,14 +199,14 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		proc.Fallback = paddle.WithMaxSide(dc.PaddleMaxSide)
 	}
 	// Кэш (только теневой прогон): файлы, контакты и распознавание — как у evaluate.
-	var portal service.Portal = a.client
+	portal := src.portal
 	if ocrCache {
 		cache, err := openRunCache(cacheDir)
 		if err != nil {
 			return err
 		}
 		wrapProcessor(proc, ocr, cache, "passport"+maxSideSuffix(dc.PassportMaxSide))
-		portal = cachedPortal{Portal: a.client, cache: cache}
+		portal = cachedPortal{Portal: src.portal, cache: cache}
 		log.Info("кэш распознавания включён: файлы, контакты и тексты берутся из кэша", "dir", cacheDir)
 	}
 
@@ -220,7 +236,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	crm, provisioner := actions.CRMWriter(shadowCRM), shadowProv
 	var liveDeals map[int64]bool
 	if mode == config.ModeLive {
-		lw, err := liveWriters(ctx, liveParams{cfg: cfg, a: a, st: st, ipc: ipc, tmpl: tmpl, log: log, logger: logger, deals: dealIDs})
+		lw, err := liveWriters(ctx, liveParams{cfg: cfg, writer: src.writer, st: st, ipc: ipc, tmpl: tmpl, log: log, logger: logger, deals: dealIDs})
 		if err != nil {
 			return err
 		}
@@ -304,7 +320,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	for _, f := range forms {
 		formIDs = append(formIDs, f.ID+"→"+f.PassStage)
 	}
-	log.Info("сервис запущен", "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
+	log.Info("сервис запущен", "bitrix", src.mode, "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
 		"review_stage", sc.ReviewStage, "documents_stage", sc.DocumentsStage, "resident_reasons", sc.ReasonGroups.Resident,
 		"interval", sc.PollInterval.String(), "once", once, "limit", limit, "db", dbPath, "houses", sc.HousesFile)
 

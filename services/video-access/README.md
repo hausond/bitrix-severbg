@@ -549,6 +549,11 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 - `--limit N` — ограничить число обрабатываемых заявок за один цикл (0 — без ограничений).
 - `--db <путь>` — путь к SQLite-базе состояний (по умолчанию из конфига `data/ipeye-access.db`).
 - `--http <хост:порт>|off` — адрес HTTP-сервера метрик `/healthz` и `/metrics` (`off` — отключить сервер).
+- `--bitrix direct|gateway` — источник данных Битрикс24 (по умолчанию `bitrix.mode`): `direct` — напрямую с
+  вебхуком, `gateway` — через сервис `bitrix-gateway` (`services/bitrix-gateway`). Автомат и решения от
+  источника не зависят; прямой адаптер остаётся за флагом до перехода на сервисы целиком.
+- `--log-file <путь>` — файл лога этого прогона (по умолчанию `service.log_file`): у каждого прогона свой лог.
+- `--ocr-cache [--cache-dir out/cache]` — только с `--shadow`: файлы, контакты и распознавание из кэша `evaluate`.
 
 ---
 
@@ -825,7 +830,18 @@ B24_WEBHOOK_URL=https://your-portal.bitrix24.ru/rest/1/secret_token_here/
 # Учетная запись основного личного кабинета IPEYE:
 IPEYE_LOGIN=uk_operator_login
 IPEYE_PASSWORD=uk_operator_password
+
+# bitrix-gateway (bitrix.mode: gateway или run --bitrix gateway): адрес и токен вызывающего video-access
+# (тот же токен — BITRIX_GW_TOKEN_VIDEO_ACCESS у шлюза). В режиме gateway вебхук рабочему циклу не нужен.
+VIDEO_ACCESS_BITRIX_GW_URL=http://127.0.0.1:8083
+VIDEO_ACCESS_BITRIX_GW_TOKEN=<случайный токен>
 ```
+
+В режиме `gateway` записи в сделки (стадия, письмо, комментарий, дело) идут с ключом идемпотентности
+`video-access:deal:<id>:<действие>:<шаг журнала>.<попытка>`; отправителя и ответственного писем задаёт политика
+шлюза, а запрет записи — режим записи этой политики (по умолчанию `off`). Ответы шлюза переводятся в ошибки
+прямого клиента: `403` — запись точно не выполнена, `504 outcome_unknown` и `409` — исход неизвестен (автомат
+такую запись не повторяет), `429` и `502` — временные (чтение повторяется).
 
 ### Конфигурационный файл (`config.yaml`)
 
