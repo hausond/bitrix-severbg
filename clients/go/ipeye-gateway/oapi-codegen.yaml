@@ -1,0 +1,6 @@
+# Генерация Go-клиента из api/ipeye-gateway.v1.yaml (команда — в services/ipeye-gateway/README.md).
+package: ipeyegateway
+output: client.gen.go
+generate:
+  models: true
+  client: true

@@ -2,7 +2,9 @@ go 1.22
 
 use (
 	./clients/go/bitrix-gateway
+	./clients/go/ipeye-gateway
 	./libs/go
 	./services/bitrix-gateway
+	./services/ipeye-gateway
 	./services/video-access
 )
