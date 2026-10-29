@@ -1,3 +1,6 @@
 go 1.22
 
-use ./services/video-access
+use (
+	./libs/go
+	./services/video-access
+)
