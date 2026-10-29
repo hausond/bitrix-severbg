@@ -26,6 +26,7 @@ const (
 	CodeUnauthorized        Code = "unauthorized"
 	CodeForbiddenByGuard    Code = "forbidden_by_guard"
 	CodeConflict            Code = "conflict"
+	CodePayloadTooLarge     Code = "payload_too_large"
 	CodeUpstreamRateLimited Code = "upstream_rate_limited"
 	CodeUpstreamUnavailable Code = "upstream_unavailable"
 	CodeOutcomeUnknown      Code = "outcome_unknown"
@@ -95,6 +96,12 @@ func NotFound(w http.ResponseWriter, r *http.Request, entity, title, detail stri
 // Conflict — 409: конфликт состояния (например, ключ идемпотентности с другим телом).
 func Conflict(w http.ResponseWriter, r *http.Request, detail string) {
 	Write(w, r, Details{Title: "Конфликт состояния", Status: http.StatusConflict, Code: CodeConflict, Detail: detail})
+}
+
+// PayloadTooLarge — 413: тело запроса больше допустимого; detail — предел.
+func PayloadTooLarge(w http.ResponseWriter, r *http.Request, detail string) {
+	Write(w, r, Details{Title: "Тело запроса слишком большое", Status: http.StatusRequestEntityTooLarge,
+		Code: CodePayloadTooLarge, Detail: detail})
 }
 
 // UpstreamRateLimited — 429: лимит внешней системы; Retry-After — retryAfter,

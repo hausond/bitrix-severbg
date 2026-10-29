@@ -63,6 +63,8 @@ func TestHelpers(t *testing.T) {
 			404, "deal_not_found", "сделка 9001"},
 		{"conflict", func(w http.ResponseWriter, r *http.Request) { Conflict(w, r, "ключ занят") },
 			409, CodeConflict, "ключ занят"},
+		{"payload_too_large", func(w http.ResponseWriter, r *http.Request) { PayloadTooLarge(w, r, "больше 30 МБ") },
+			413, CodePayloadTooLarge, "больше 30 МБ"},
 		{"upstream_unavailable", func(w http.ResponseWriter, r *http.Request) {
 			UpstreamUnavailable(w, r, "портал недоступен")
 		},
