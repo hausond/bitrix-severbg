@@ -1,6 +1,6 @@
 # Существующий сервис ipeye-access (Go) — методы Битрикс24 и точка интеграции
 
-Папка: `C:\Users\KIPSAN-IT\Desktop\Bitrix-auto\services/video-access`
+Путь в монорепозитории: `services/video-access`
 
 ## Что это
 
@@ -11,7 +11,7 @@
 
 ## Доступные методы Битрикс24 (whitelist, только чтение)
 
-Из [`internal/bitrix/client.go`](../../../Users/KIPSAN-IT/Desktop/Bitrix-auto/services/video-access/internal/bitrix/client.go):
+Из `services/video-access/internal/bitrix/client.go`:
 
 | Метод | Назначение | Реализация |
 |-------|-----------|-----------|
@@ -61,7 +61,7 @@
 
 ## Готовые интерфейсы действий — точка расширения для камер Redline
 
-В [`internal/actions/actions.go`](../../../Users/KIPSAN-IT/Desktop/Bitrix-auto/services/video-access/internal/actions/actions.go):
+В `services/video-access/internal/actions/actions.go`:
 
 ```go
 // Provisioner — учётные записи IPEYE (аналогично нужен интерфейс для Whitelist камеры)

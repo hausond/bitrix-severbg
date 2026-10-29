@@ -57,7 +57,7 @@
 
 ### 2.3. Карта «адрес заявки → панель Beward»
 
-Справочник панелей: [`intercom/devices.py`](../parking-integration/intercom/devices.py).
+Справочник панелей: [`intercom/devices.py`](../../intercom/devices.py).
 
 | Город | Улица | Объект (site) | Подъезды |
 |-------|-------|---------------|---------|
@@ -118,7 +118,7 @@ PHP/IIS веб-приложение, REST-API (POST/GET JSON), авториза�
 
 ### Шаг 3. Сопоставление с панелью
 `город + улица + дом` → `site`; `№ подъезда` → `entrance` →
-конкретная панель из [`devices.py`](../parking-integration/intercom/devices.py).
+конкретная панель из [`devices.py`](../../intercom/devices.py).
 Не нашли — статус «на проверку», стоп.
 
 ### Шаг 4. Скачивание и подготовка фото
@@ -172,7 +172,7 @@ PHP/IIS веб-приложение, REST-API (POST/GET JSON), авториза�
 **Блокер №1 (критичный):** запись лица в панель Beward закрыта прошивкой.
 `action=add/remove/upload` на всех панелях → `400 Param error` (Basic и Digest,
 GET/POST, все параметры). Чтение (`list` 144 лица, `getface`, `export`) работает.
-Подробности — в [`docs/15_intercom_beward.md`](../parking-integration/docs/15_intercom_beward.md).
+Подробности — в [`docs/15_intercom_beward.md`](../15_intercom_beward.md).
 
 **Нужно от вас:**
 

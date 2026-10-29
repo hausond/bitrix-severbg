@@ -151,12 +151,7 @@ py -3 scripts/redline_api.py 11.100.24.18 plate-del -U admin -P <пароль> -
 py -3 scripts/redline_api.py 11.100.24.18 ai --path Plates/Add --data "{...}" -U admin -P <пароль>
 ```
 
-Вспомогательные инструменты реверса:
-- [`scripts/extract_web_api.py`](../scripts/extract_web_api.py) — карта API из web-интерфейса.
-- [`scripts/grep_context.py`](../scripts/grep_context.py) — поиск по минифицированному JS.
-- [`scripts/slice_text.py`](../scripts/slice_text.py) — срез фрагментов.
-- [`scripts/http_fingerprint.py`](../scripts/http_fingerprint.py) — HTTP-отпечаток.
-- [`scripts/fetch_asset.py`](../scripts/fetch_asset.py) — скачивание JS с распаковкой gzip.
+Вспомогательные исследовательские скрипты реверса хранятся локально и в репозиторий не входят.
 
 ## Безопасность
 

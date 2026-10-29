@@ -36,7 +36,6 @@
 - [`docs/11_parking_bitrix_fields.md`](docs/11_parking_bitrix_fields.md) — **воронка «ПАРКИНГ-автооткрытие», поля и определение услуги** (живые данные портала).
 - [`docs/12_verification.md`](docs/12_verification.md) — **отчёт проверки**: доступность 3 камер, API, Битрикс, артефакты.
 - [`docs/13_plate_format_rules.md`](docs/13_plate_format_rules.md) — **формат госномера**: нормализация, требования к форме Битрикс24.
-- `scaffold/` (перенесено в research/parking/scaffold-go) — **заготовка кода**: пакет `internal/redline` (клиент камеры), интерфейс `PlateRegistry`, конфиг `cameras`, индекс «дом → камера». Без боевых вызовов (теневой режим).
 - [`scripts/b24_client.py`](scripts/b24_client.py) — **клиент API Битрикс24**:
   - Token Bucket Rate Limiter (строго <= 2 rps) для исключения HTTP 503 и блокировок облака Битрикс24.
   - Защита белым списком (`B24_WRITE_WHITELIST`) перед любыми мутирующими операциями.
@@ -134,21 +133,7 @@ py -3 scripts/redline_api.py $HOST plate-del -U admin -P <пароль> --num A0
 
 ## Инструменты
 
-- [`scripts/probe_device.py`](scripts/probe_device.py) — диагностика устройства (порты, вендор, API).
-- [`scripts/http_fingerprint.py`](scripts/http_fingerprint.py) — HTTP-отпечаток (заголовки, тело).
-- [`scripts/extract_web_api.py`](scripts/extract_web_api.py) — карта API из web-интерфейса.
-- [`scripts/grep_context.py`](scripts/grep_context.py) — поиск по минифицированному JS.
-- [`scripts/slice_text.py`](scripts/slice_text.py) — срез фрагментов минифицированного кода.
-- [`scripts/redline_api.py`](scripts/redline_api.py) — **клиент API камеры Redline** (Digest-логин, номера).
-
-## Быстрый старт диагностики
-
-```bash
-python scripts/probe_device.py 192.168.1.100
-```
-
-Скрипт определит открытые порты, вендора камеры и доступные API —
-это определит, какой способ интеграции выбрать.
+Исследовательские скрипты (разбор веб-интерфейса камер, пробы домофонов) хранятся локально и в репозиторий не входят.
 
 ---
 

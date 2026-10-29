@@ -41,15 +41,15 @@
 - `ipeye-access.exe requests --category 1 --stage C1:NEW` → **0 заявок** (очередь пуста).
 - Архив `C1:WON`: 493 сделки; разобраны 50 (docs/11).
 
-## 4. Артефакты проекта `c:/VSWork/parking-integration`
+## 4. Артефакты проекта
 
 | Раздел | Содержимое |
 |--------|-----------|
 | `docs/01…12` | варианты подключения, экспорт, план, размещение, архитектура, API камеры, карта полей/PII, бизнес-процесс, сервис ipeye-access, план встраивания, поля паркинга, этот отчёт |
-| `scripts/` | `redline_api.py`, `backup.py`, `export_details.py`, `probe_device.py`, `http_fingerprint.py`, `extract_web_api.py`, `grep_context.py`, `slice_text.py`, `fetch_asset.py`, `analyze_details.py`, `analyze_parking.py` |
-| `scaffold/` | Go-заготовка: `internal/redline` (клиент камеры + тест), `internal/plates` (домен + Build + тесты), `internal/actions` (PlateRegistry), `internal/config` (cameras), `internal/houses` |
+| `scripts/` | эксплуатационные скрипты: `redline_api.py`, `b24_client.py`, `backup.py` (исследовательские скрипты вынесены в локальный `research/`) |
+| `scaffold/` | заготовка Go-модулей (вынесена в локальный `research/`) |
 | `backups/` | бэкап номеров (JSON/TXT/SHA) и детальная выгрузка (JSON/CSV) |
-| `recon/` | скачанные JS/фрагменты, дампы discover/requests, анализ |
+| `recon/` | скачанные JS/фрагменты, дампы discover/requests, анализ (вынесены в локальный `research/`) |
 
 ## 5. Согласованные решения
 
