@@ -1,0 +1,6 @@
+# Генерация Go-клиента из api/documents.v1.yaml (команда — в services/documents/README.md).
+package: documents
+output: client.gen.go
+generate:
+  models: true
+  client: true

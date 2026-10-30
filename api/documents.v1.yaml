@@ -8,10 +8,10 @@ info:
     Эндпоинты совпадают с нынешним `ocrsvc`. Два процесса одного сервиса: основной (паспорт, Tesseract, PDF) и
     PaddleOCR (отдельный контейнер); движок, не включённый в процессе, — `400`.
 
-    Контракт описывает **целевой вид** сервиса: отсутствующие значения — `null` (не пустая строка), ошибки —
-    `application/problem+json`, слишком большое тело — `413 payload_too_large`. Нынешний `ocrsvc` от него
-    отличается (пустые строки вместо `null`, ошибки телом `{"error": "..."}` со статусами 413, 422 и 501) и
-    приводится к контракту в подшаге 10.4.
+    Отсутствующие значения — `null` (не пустая строка), ошибки — `application/problem+json`, слишком большое
+    тело — `413 payload_too_large`. Реализация — `services/documents` (с подшага 10.4). Прежний `ocrsvc`
+    (`services/video-access/ocrsvc`, до подшага 10.5) от контракта отличается: пустые строки вместо `null`,
+    ошибки телом `{"error": "..."}` со статусами 413, 422 и 501, нет авторизации и `/metrics`.
 
     Общие правила (стандарт §6):
     - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`DOCUMENTS_TOKEN_<CALLER>`);
@@ -23,9 +23,9 @@ info:
     только в памяти и нигде не сохраняются; **тела запросов и ответов, тексты документов и имена файлов не
     логируются** — в журнале только метод, путь без query, статус, длительность, `request_id`, `caller`.
 
-    Тело всех `POST` — сырые байты файла: JPEG, PNG, WEBP, BMP, TIFF, HEIC/HEIF или PDF (страницы
-    растеризуются, не больше 10). Размер тела ограничен конфигом (сейчас 40 МБ). Распознавание долгое: таймаут
-    клиента — до 300 с (конфиг).
+    Тело всех `POST` — сырые байты файла: JPEG, PNG, WEBP, BMP, TIFF, HEIC/HEIF, PDF (страницы растеризуются,
+    не больше 10) или DOCX (растровые картинки документа — страницы, не больше 10). Размер тела ограничен
+    конфигом (сейчас 40 МБ). Распознавание долгое: таймаут клиента — до 300 с (конфиг).
 
     Запросы не меняют внешних систем и состояния сервиса, поэтому `Idempotency-Key` не нужен, а повтор безопасен.
 servers:
@@ -92,7 +92,9 @@ paths:
       tags: [service]
       operationId: getMetrics
       summary: Метрики Prometheus
-      description: Добавляется при переносе сервиса (сейчас в `ocrsvc` его нет).
+      description: |
+        `documents_http_requests_total{path, status}` — запросы (путь — только известные маршруты, остальные —
+        `other`); `documents_recognition_duration_seconds{engine}` — длительность распознавания по движку.
       security: []
       responses:
         "200":
@@ -169,7 +171,7 @@ paths:
         - $ref: "#/components/parameters/MaxSide"
         - name: pages
           in: query
-          description: Только эти страницы PDF (с нуля, через запятую); не задано — все.
+          description: Только эти страницы PDF или картинки DOCX (с нуля, через запятую); не задано — все.
           style: form
           explode: false
           schema:
@@ -256,7 +258,14 @@ components:
   requestBodies:
     Document:
       required: true
-      description: Файл документа (сырые байты) — изображение или PDF.
+      description: |
+        Файл документа (сырые байты) — изображение, PDF или DOCX. Формат определяется по содержимому, не по
+        `Content-Type`.
+
+        DOCX: страницы — растровые картинки из `word/media` (PNG, JPEG, BMP, TIFF, GIF, WEBP; векторные EMF/WMF
+        пропускаются) в порядке ссылок из `word/document.xml`, затем остальные — по имени с учётом чисел
+        (`image2` раньше `image10`); не больше 10. Распакованный размер ограничен конфигом (защита от
+        zip-бомбы), больше — `400`. Текстовый слой DOCX не читается.
       content:
         application/octet-stream:
           schema:
@@ -274,7 +283,7 @@ components:
     ValidationFailed:
       description: |
         Ошибка валидации (`validation_failed`): пустое тело, файл не читается или не того формата, неверный
-        параметр, движок не включён в этом процессе.
+        параметр, движок не включён в этом процессе. В `param` — что именно: `body` (файл) или имя параметра.
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -288,6 +297,7 @@ components:
             status: 400
             code: validation_failed
             detail: "изображение не читается: UnidentifiedImageError"
+            param: body
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     PayloadTooLarge:
       description: Тело запроса (файл) больше предела из конфига (`payload_too_large`).
@@ -304,6 +314,7 @@ components:
             status: 413
             code: payload_too_large
             detail: "файл больше 40 МБ"
+            param: body
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     Unauthorized:
       description: Нет или неверный токен (`unauthorized`).
@@ -364,6 +375,12 @@ components:
         detail:
           type: string
           description: Подробности для этого случая (без текста документа и ПДн).
+        param:
+          type: string
+          description: |
+            Часть запроса, которая не прошла проверку (`400`, `413`): `body` — файл (не читается, не тот формат,
+            пустой, больше предела), иначе — имя параметра (`engine`, `prep`, `layout`, `max_side`, `pages`).
+            Вызывающий по нему отличает «файл жильца не подходит» от ошибки своей настройки.
         request_id:
           type: string
           format: uuid
