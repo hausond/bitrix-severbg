@@ -58,7 +58,7 @@
 | `video-access` | Go | Видео | `internal/service`, `store`, `docs` (разбор), `houses`, `requests`, `messages` | 8082 | `video-access.db` |
 | `bitrix-gateway` | Go | Видео | `internal/bitrix` + методы парковок | 8083 | `bitrix-gateway.db` (ключи идемпотентности) |
 | `ipeye-gateway` | Go | Видео | `internal/ipeye` (API + веб-ЛК) | 8084 | `ipeye-gateway.db` (ключи идемпотентности) |
-| `redline-gateway` | Python | Парковки | `redline_manager.py`, `scripts/redline_api.py`, `cameras.py`, `parking_backup.py` | 8086 | файлы бэкапов |
+| `redline-gateway` | Python | Парковки | `services/redline-gateway` (на базе `redline_manager.py`, `redline_api.py`) | 8086 | `redline_gateway.db` (ключи идемпотентности) |
 | `documents` | Python | Видео | `ocrsvc/server.py` | 8010, 8011 (paddle) | нет (только память) |
 | `KKT-Inventory` | PowerShell | — | без изменений, вне Docker | — | — |
 
@@ -156,7 +156,18 @@
 
 ### 3.5. `parking`, `redline-gateway`, `panel`
 
-Контракты ведёт поток «Парковки»: `api/parking.v1.yaml`, `api/redline-gateway.v1.yaml`, `api/panel.v1.yaml` (сюда переезжает `docs/openapi/panel-v1.yaml`). Требования с нашей стороны: `parking` ходит в Битрикс24 только через `bitrix-gateway` (воронка 1); `panel` берёт данные видео только из API `video-access` (3.4), чтение его базы убирается.
+Контракты ведёт поток «Парковки»: `api/parking.v1.yaml`, `api/redline-gateway.v1.yaml`, `api/panel.v1.yaml` (сюда переезжает `docs/openapi/panel-v1.yaml`).
+
+#### Спецификация `redline-gateway` (`api/redline-gateway.v1.yaml`):
+- **Камеры**: `GET /v1/cameras`, `GET /v1/cameras/{camera_id}` — список камер и их состояние (доступность, сессия, защитный кулдаун; без учетных данных).
+- **Номера**: `GET /v1/cameras/{camera_id}/plates` — список ID группы (`AddedPlates/GetId`), `POST /v1/cameras/{camera_id}/plates/details` — детали номеров (`AddedPlates/GetById`).
+- **Мутации**: `POST /v1/cameras/{camera_id}/plates` (`Plates/Add`), `DELETE /v1/cameras/{camera_id}/plates/{plate}` (`Plates/Remove`), `POST /v1/cameras/{camera_id}/plates/{plate}/change` (замена номера).
+- **Защита записи**: `REDLINE_GW_WRITE_MODE=off|test_plates|all` (по умолчанию `off`). Валидация выдуманных номеров с цифрами 000 (`A000AA00`) при старте сервиса.
+- **Защита от блокировки IP камеры**: персональный мьютекс на камеру, Digest в памяти (без файлов cookie на диске), автоматический кулдаун 180 с при `login_failed_or_block`.
+- **Идемпотентность**: заголовок `Idempotency-Key`, сохранение в локальной SQLite (`redline_gateway.db`) со сроком жизни не менее 24 ч. Проверка фактического состояния в камере перед возвратом 504 `outcome_unknown`.
+- **Переключатель в парковках**: `REDLINE_TRANSPORT=direct|gateway` (по умолчанию `direct`). В режиме `gateway` сервисы парковок вызывают шлюз через Python-клиент `clients/python/redline_gateway`.
+
+Требования с нашей стороны: `parking` ходит в Битрикс24 только через `bitrix-gateway` (воронка 1); `panel` берёт данные видео только из API `video-access` (3.4), чтение его базы убирается.
 
 ---
 
@@ -219,7 +230,7 @@ Bitrix-auto/                     # git: GitHub hausond/bitrix-auto (приват
 | **10.4** | `documents`: `ocrsvc` → `services/documents` (Bearer, лимиты, `/healthz` `/readyz`, Dockerfile, DOCX) | Видео | 10.1 | A/B-прогон с настоящим распознаванием: разница пустая |
 | **10.5a** | `video-access` по стандарту: раскладка `internal/{app,config,httpapi,domain,store}`, `cmd/video-access` и `cmd/video-access-tools` (раздел 8), миграции SQL, конфиг из окружения; старые адаптеры и `ocrsvc` удаляются | Видео | 10.2–10.4 | итоговое сравнение с эталоном 10.0a; образы сервисов «Видео» собираются |
 | **10.5b** | API для панели (3.4); защита «боевой режим только на эталоне»; живая проверка через оба шлюза на тестовых сделках | Видео | 10.5a | API отвечает по контракту; боевой режим на компьютере разработчика не включается; живая проверка пройдена |
-| **10.6** | `redline-gateway` из кода парковок | Парковки | 10.0c | парковки работают через шлюз в теневом режиме; образ собирается |
+| **10.6** | `redline-gateway` из кода парковок | Парковки | 10.0c | контракт OpenAPI 3.1, сервис на FastAPI/uv, клиент `clients/python/redline_gateway`, переключатель `REDLINE_TRANSPORT=direct|gateway`, A/B-верификация чтений и dry-run |
 | **10.7** | Разделение `panel` и `parking`; `parking` → `bitrix-gateway`; `panel` → API `video-access` вместо чтения базы | Парковки | 10.2, 10.5b, 10.6 | панель показывает видео через API; лимит Битрикс24 общий; образы `panel` и `parking` собираются |
 | **10.8a** | Docker для разработки, часть «Видео»: `deploy/compose.yaml` + `deploy/compose.dev.yaml` — `bitrix-gateway`, `ipeye-gateway`, `documents` (обе цели), `video-access`, Portainer; та же сборка на эталонном компьютере (клон, перенос локальных файлов скриптом, выкат по git-тегу) | Видео | 10.5b | `docker compose up -d` поднимает часть «Видео», все контейнеры healthy, весь стек в теневом режиме; на компьютере разработчика и на эталоне |
 | **10.8b** | Полная сборка: в тот же compose добавляются `parking`, `panel`, `redline-gateway`, nginx с самоподписанным сертификатом | Видео (сервисы парковок — по образам потока «Парковки») | 10.7, 10.8a | `docker compose up -d` поднимает всё, все контейнеры healthy, панель открывается по HTTPS, весь стек в теневом режиме |
