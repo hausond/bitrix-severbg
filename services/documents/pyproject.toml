@@ -1,0 +1,104 @@
+[project]
+name = "documents"
+version = "1.0.0"
+description = "Распознавание документов жильцов: паспорт, текст страниц, текстовый слой PDF"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# Общее для обоих наборов: HTTP-сервер, конфиг, метрики, чтение PDF и HEIC.
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "python-dotenv>=1.0",
+    "prometheus-client>=0.21",
+    "pypdfium2==5.14.0",
+    "pillow-heif==1.8.1",
+]
+
+[project.optional-dependencies]
+# Основной процесс: паспорт (RussianDocsOCR), Tesseract, текстовый слой PDF.
+# Версии numpy, opencv и pillow закреплены самим russian_docs_ocr; коммит — тот,
+# что работает в ocrsvc (direct_url.json его venv).
+main = [
+    "russian-docs-ocr @ git+https://github.com/protei300/RussianDocsOCR.git@65c88400d5d76289d754bdcbf427eeed374ac169",
+    "numpy==2.2.6",
+    "opencv-python-headless==4.12.0.88",
+    "pillow==12.3.0",
+]
+# Процесс PaddleOCR: конфликтует с основным по numpy и opencv. Версии — как в
+# рабочем venv ocrsvc (.venv-paddle), чтобы распознавание не изменилось.
+paddle = [
+    "paddlepaddle==3.0.0",
+    "paddleocr==3.2.0",
+    "paddlex==3.2.1",
+    "numpy==2.4.1",
+    "opencv-contrib-python==4.10.0.84",
+    "pillow==12.1.0",
+    # paddle читает модели через protobuf; 7.x с paddlepaddle 3.0.0 не проверялся.
+    "protobuf==6.33.4",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "pyyaml>=6.0",
+    "ruff>=0.9",
+    "types-pyyaml>=6.0",
+]
+
+[project.scripts]
+documents = "documents.main:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Один код, два набора: extras main и paddle не ставятся вместе (одна блокировка uv.lock).
+conflicts = [[{ extra = "main" }, { extra = "paddle" }]]
+# Сервис запускается на Windows (разработка) и в Linux-контейнере (x86_64).
+environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[tool.uv.sources]
+paddlepaddle = { index = "paddle" }
+
+[[tool.uv.index]]
+name = "paddle"
+url = "https://www.paddlepaddle.org.cn/packages/stable/cpu/"
+explicit = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "S", "RUF", "PTH", "DTZ", "T20", "LOG", "G"]
+# Кириллица в строках и комментариях — норма (тексты для людей на русском, стандарт §0).
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# Без аннотаций типов: модели распознавания и OpenCV.
+module = ["document_processing.*", "paddleocr.*", "cv2.*", "pypdfium2.*", "pillow_heif.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: нужны Tesseract и модели распознавания (запуск вручную)"]
+addopts = "-m 'not integration'"

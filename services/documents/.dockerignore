@@ -1,0 +1,10 @@
+# В контекст сборки — только pyproject.toml, uv.lock, README.md и src/.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*
