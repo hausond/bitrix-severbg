@@ -1,0 +1,35 @@
+# Исключения для сборки из корня репозитория (BuildKit берёт <Dockerfile>.dockerignore рядом с Dockerfile).
+# В контекст попадают только клиенты шлюзов и documents и сам сервис, без секретов, ПДн и данных.
+*
+!clients/go/bitrix-gateway/
+!clients/go/documents/
+!clients/go/ipeye-gateway/
+!services/video-access/
+**/.git
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/data/
+**/out/
+**/logs/
+**/bin/
+**/*.exe
+**/.*
+**/*.md
+**/*.pdf
+**/*.jpg
+**/*.jpeg
+**/*.png
+**/*.heic
+**/*.har
+**/*.csv
+services/video-access/ocrsvc/
+services/video-access/docs/
+services/video-access/config.yaml
+services/video-access/config.yaml.*
+services/video-access/houses.yaml
+services/video-access/houses.yaml.*
+services/video-access/desktop.ini
+services/video-access/Dockerfile
+services/video-access/Dockerfile.dockerignore
