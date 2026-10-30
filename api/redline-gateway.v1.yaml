@@ -1,0 +1,851 @@
+openapi: 3.1.0
+info:
+  title: redline-gateway
+  version: 1.0.0
+  summary: Шлюз к камерам Redline (ANPR/LPR) для управления белыми списками номеров.
+  description: |
+    Шлюз предоставляет единую точку доступа к камерам Redline для сервиса парковок.
+    Управляет сессиями камер в памяти, сериализует запросы к каждой камере и защищает от аппаратной блокировки IP.
+
+    Общие правила (стандарт §6):
+    - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`REDLINE_GW_TOKEN_<CALLER>`);
+    - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
+    - отсутствующее значение — `null` (стандарт §6.3);
+    - все мутирующие операции (добавление, удаление, замена) требуют заголовок `Idempotency-Key`.
+
+    Защиты в шлюзе:
+    - режим записи `REDLINE_GW_WRITE_MODE=off|test_plates|all` (по умолчанию `off`); при запрете — `403 forbidden_by_guard`;
+    - сериализация запросов: к одной камере — строго по очереди под мьютексом, разные камеры — параллельно;
+    - защита от аппаратного бана: отслеживание неудачных логинов, кулдаун `block_remain_time` (по умолчанию 180 с),
+      во время кулдауна — `503 upstream_unavailable` с заголовком `Retry-After`;
+    - идемпотентность: повтор добавления существующего номера (код камеры -2) и удаления отсутствующего — успех;
+    - после неоднозначного исхода (таймаут сокета после отправки) шлюз проверяет факт через `GetById`,
+      при невозможности определить результат — `504 outcome_unknown`.
+servers:
+  - url: http://localhost:8086
+    description: локальный запуск
+security:
+  - bearerAuth: []
+tags:
+  - name: service
+    description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: cameras
+    description: Список камер и их состояние (доступность, сессия, кулдаун).
+  - name: plates
+    description: Управление номерами белого списка на камерах.
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Процесс жив
+      description: Всегда 200, зависимости не проверяются.
+      security: []
+      responses:
+        "200":
+          description: Процесс жив.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность обслуживать запросы
+      description: Проверяет доступность локальной БД идемпотентности и статус конфигурации камер.
+      security: []
+      responses:
+        "200":
+          description: Готов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов; в checks перечень проверок.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      description: Счётчики обращений к камерам, длительности, кулдауны и сессии.
+      security: []
+      responses:
+        "200":
+          description: Метрики Prometheus.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/cameras:
+    get:
+      tags: [cameras]
+      operationId: listCameras
+      summary: Список камер и их текущее состояние
+      description: |
+        Возвращает настроенные камеры без учётных данных: состояние TCP/HTTP, наличие активной сессии,
+        статус кулдауна и счётчик ошибок.
+      responses:
+        "200":
+          description: Список камер.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/cameras/{camera_id}:
+    get:
+      tags: [cameras]
+      operationId: getCamera
+      summary: Состояние конкретной камеры
+      description: Возвращает информацию и статус одной камеры по её идентификатору.
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "cam-mkr17-1"
+      responses:
+        "200":
+          description: Информация о камере.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/cameras/{camera_id}/plates:
+    get:
+      tags: [plates]
+      operationId: listPlates
+      summary: Полный список номеров группы на камере
+      description: |
+        Выполняет запрос AddedPlates/GetId к камере и возвращает полный список госномеров группы.
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "cam-mkr17-1"
+        - name: group
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+          description: Номер группы белого списка (по умолчанию 1).
+      responses:
+        "200":
+          description: Полный список номеров группы.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "503":
+          $ref: "#/components/responses/UpstreamCooldown"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [plates]
+      operationId: addPlate
+      summary: Добавить номер в группу на камере
+      description: |
+        Выполняет запрос Plates/Add к камере. Требует Idempotency-Key.
+        При наличии номера (код -2) обновляет данные (Plates/Modify) и возвращает успех.
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "cam-mkr17-1"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlateCreateRequest"
+      responses:
+        "200":
+          description: Номер добавлен или обновлен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateOperationResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "503":
+          $ref: "#/components/responses/UpstreamCooldown"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/cameras/{camera_id}/plates/details:
+    post:
+      tags: [plates]
+      operationId: getPlatesDetails
+      summary: Детали номеров по их идентификаторам
+      description: |
+        Выполняет запрос AddedPlates/GetById к камере для пачки номеров.
+        Возвращает поля PlateInfo (номер, цвет, владелец, телефон, марка, тип, примечание).
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "cam-mkr17-1"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlateDetailsRequest"
+      responses:
+        "200":
+          description: Детали номеров.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateDetailsResponse"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "503":
+          $ref: "#/components/responses/UpstreamCooldown"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/cameras/{camera_id}/plates/{plate}:
+    delete:
+      tags: [plates]
+      operationId: removePlate
+      summary: Удалить номер из группы на камере
+      description: |
+        Выполняет запрос Plates/Remove к камере. Требует Idempotency-Key.
+        Удаление отсутствующего номера считается успешным.
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "cam-mkr17-1"
+        - name: plate
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "A000AA00"
+        - name: group
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+          description: Номер группы (по умолчанию 1).
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Номер удален.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateOperationResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "503":
+          $ref: "#/components/responses/UpstreamCooldown"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/cameras/{camera_id}/plates/{plate}/change:
+    post:
+      tags: [plates]
+      operationId: changePlate
+      summary: Заменить номер на камере
+      description: |
+        Удаляет старый номер из группы и добавляет новый номер. Требует Idempotency-Key.
+      parameters:
+        - name: camera_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "cam-mkr17-1"
+        - name: plate
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "A000AA00"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlateChangeRequest"
+      responses:
+        "200":
+          description: Номер заменен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateOperationResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+        "503":
+          $ref: "#/components/responses/UpstreamCooldown"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен вызывающего сервиса (REDLINE_GW_TOKEN_<CALLER>).
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+      description: Ключ идемпотентности мутирующей операции (хранится не менее 24 ч).
+
+  headers:
+    RequestID:
+      description: Сквозной идентификатор запроса (UUIDv7).
+      schema:
+        type: string
+    RetryAfter:
+      description: Время ожидания в секундах до повторной попытки.
+      schema:
+        type: integer
+
+  responses:
+    ValidationFailed:
+      description: Неверные параметры запроса.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Отсутствует или неверен Bearer-токен.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    ForbiddenByGuard:
+      description: Действие запрещено защитой записи (режим off или номер не в test_plates).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Камера не найдена.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    UpstreamUnavailable:
+      description: Камера недоступна (сетевая ошибка, сброс соединения, неверные учетные данные).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    UpstreamCooldown:
+      description: Камера находится во временном защитном кулдауне во избежание блокировки IP.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    OutcomeUnknown:
+      description: Исход записи неизвестен (таймаут после отправки, фактическое состояние не подтверждено).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    InternalError:
+      description: Внутренняя ошибка сервиса.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  schemas:
+    Health:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [pass, fail]
+          example: pass
+
+    ReadinessCheck:
+      type: object
+      required:
+        - name
+        - status
+      properties:
+        name:
+          type: string
+          example: sqlite
+        status:
+          type: string
+          enum: [pass, fail]
+          example: pass
+        message:
+          type: string
+          example: "БД идемпотентности доступна"
+
+    Readiness:
+      type: object
+      required:
+        - status
+        - checks
+      properties:
+        status:
+          type: string
+          enum: [pass, fail]
+          example: pass
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessCheck"
+
+    CameraItem:
+      type: object
+      required:
+        - id
+        - name
+        - park
+        - addr
+        - group
+        - is_online
+        - has_session
+        - in_cooldown
+        - cooldown_remaining_seconds
+        - failed_login_attempts
+        - last_authenticated_at
+      properties:
+        id:
+          type: string
+          example: "cam-mkr17-1"
+        name:
+          type: string
+          example: "Строение 1 (мкр. 17)"
+        park:
+          type: string
+          example: "51"
+        addr:
+          type: string
+          example: "г. Нефтеюганск, мкр. 17, строение 1"
+        group:
+          type: integer
+          example: 1
+        is_online:
+          type: boolean
+          description: Доступность камеры по TCP/HTTP.
+        has_session:
+          type: boolean
+          description: Наличие сохранённого токена сессии в памяти.
+        in_cooldown:
+          type: boolean
+          description: Находится ли камера в защитном кулдауне против бана IP.
+        cooldown_remaining_seconds:
+          type: number
+          format: float
+          description: Оставшееся время защитного кулдауна в секундах.
+        failed_login_attempts:
+          type: integer
+          description: Число подряд неудачных попыток аутентификации.
+        last_authenticated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Время последней успешной аутентификации (RFC 3339 UTC).
+
+    CameraList:
+      type: object
+      required:
+        - items
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CameraItem"
+        total:
+          type: integer
+          example: 3
+
+    PlateList:
+      type: object
+      required:
+        - camera_id
+        - group
+        - items
+        - total
+      properties:
+        camera_id:
+          type: string
+          example: "cam-mkr17-1"
+        group:
+          type: integer
+          example: 1
+        items:
+          type: array
+          items:
+            type: string
+          example: ["A000AA00", "B000BB00"]
+        total:
+          type: integer
+          example: 2
+
+    PlateInfo:
+      type: object
+      required:
+        - plate
+        - group
+        - plate_color
+        - color_name
+        - owner
+        - phone
+        - car_brand
+        - car_type
+        - remark
+      properties:
+        plate:
+          type: string
+          example: "A000AA00"
+        group:
+          type: integer
+          default: 1
+          example: 1
+        plate_color:
+          type: integer
+          default: 5
+          example: 5
+        color_name:
+          type: string
+          example: "Прочее"
+        owner:
+          type: string
+          default: ""
+          example: "12 Иванов И.И."
+        phone:
+          type: string
+          default: ""
+          example: "+7 900 000-00-00"
+        car_brand:
+          type: string
+          default: ""
+        car_type:
+          type: string
+          default: ""
+        remark:
+          type: string
+          default: ""
+
+    PlateDetailsRequest:
+      type: object
+      required:
+        - plate_ids
+      properties:
+        group:
+          type: integer
+          default: 1
+          example: 1
+        plate_ids:
+          type: array
+          items:
+            type: string
+          example: ["A000AA00", "B000BB00"]
+
+    PlateDetailsResponse:
+      type: object
+      required:
+        - camera_id
+        - group
+        - items
+        - total
+      properties:
+        camera_id:
+          type: string
+          example: "cam-mkr17-1"
+        group:
+          type: integer
+          example: 1
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlateInfo"
+        total:
+          type: integer
+          example: 2
+
+    PlateCreateRequest:
+      type: object
+      required:
+        - plate
+      properties:
+        plate:
+          type: string
+          example: "A000AA00"
+        group:
+          type: integer
+          default: 1
+          example: 1
+        plate_color:
+          type: integer
+          default: 5
+          example: 5
+        owner:
+          type: string
+          default: ""
+          example: "Иванов И.И."
+        phone:
+          type: string
+          default: ""
+          example: "+7 900 000-00-00"
+        place:
+          type: string
+          default: ""
+          example: "12"
+        car_brand:
+          type: string
+          default: ""
+        car_type:
+          type: string
+          default: ""
+        remark:
+          type: string
+          default: ""
+
+    PlateChangeRequest:
+      type: object
+      required:
+        - new_plate
+      properties:
+        new_plate:
+          type: string
+          example: "B000BB00"
+        group:
+          type: integer
+          default: 1
+          example: 1
+        plate_color:
+          type: integer
+          default: 5
+          example: 5
+        owner:
+          type: string
+          default: ""
+          example: "Иванов И.И."
+        phone:
+          type: string
+          default: ""
+          example: "+7 900 000-00-00"
+        place:
+          type: string
+          default: ""
+          example: "12"
+        car_brand:
+          type: string
+          default: ""
+        car_type:
+          type: string
+          default: ""
+        remark:
+          type: string
+          default: ""
+
+    PlateOperationResult:
+      type: object
+      required:
+        - camera_id
+        - operation
+        - plate
+        - new_plate
+        - group
+        - result
+        - message
+      properties:
+        camera_id:
+          type: string
+          example: "cam-mkr17-1"
+        operation:
+          type: string
+          enum: [add, remove, change]
+          example: "add"
+        plate:
+          type: string
+          example: "A000AA00"
+        new_plate:
+          type: string
+          nullable: true
+          example: null
+        group:
+          type: integer
+          example: 1
+        result:
+          type: string
+          example: "ok"
+        message:
+          type: string
+          example: "добавлен A000AA00"
+
+    ProblemDetails:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - code
+      properties:
+        type:
+          type: string
+          default: "about:blank"
+          example: "about:blank"
+        title:
+          type: string
+          example: "Камера недоступна"
+        status:
+          type: integer
+          example: 502
+        code:
+          type: string
+          example: "upstream_unavailable"
+        detail:
+          type: string
+          nullable: true
+          example: "Камера разорвала соединение"
+        request_id:
+          type: string
+          nullable: true
+          example: "0192c3a4-5678-7000-8000-000000000001"
