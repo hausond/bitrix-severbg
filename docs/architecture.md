@@ -267,6 +267,8 @@ Bitrix-auto/                     # git: GitHub hausond/bitrix-auto (приват
 
 Рабочий цикл `run` становится `services/video-access/cmd/video-access`. Диагностика — отдельный бинарник `cmd/video-access-tools`. Кандидаты на удаление в 10.5a (разовые расследования завершены): `mail-diag`, `mail-incoming`, `mail-sender`, `staff-letters`, `discover`, `requests`. Окончательный список подтверждает пользователь.
 
+Итог 10.5a (решение пользователя): удалены `mail-diag`, `mail-incoming`, `mail-sender`, `staff-letters`, `requests` и `ipeye lk-info` (списка пользователей веб-ЛК и групп пользователей нет в контракте `ipeye-gateway`; при необходимости — расширить контракт). `discover` остался: подсчёт сделок по стадиям — одним обходом воронки через шлюз. Остальные команды переведены на `clients/go/*`; прямых клиентов Битрикс24 и IPEYE и `ocrsvc` в `video-access` больше нет.
+
 ---
 
 ## 9. Развёртывание (шаг 12)
