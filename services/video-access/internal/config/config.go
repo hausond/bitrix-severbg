@@ -44,6 +44,20 @@ const (
 	IPEYEGateway = "gateway" // через сервис ipeye-gateway (internal/ipeyegw)
 )
 
+// Сервис documents (documents.ocr_mode: documents): адреса основного экземпляра
+// (паспорт, Tesseract, PDF) и PaddleOCR, токен вызывающего video-access (один на оба).
+const (
+	EnvDocumentsURL       = "VIDEO_ACCESS_DOCUMENTS_URL"
+	EnvDocumentsPaddleURL = "VIDEO_ACCESS_DOCUMENTS_PADDLE_URL"
+	EnvDocumentsToken     = "VIDEO_ACCESS_DOCUMENTS_TOKEN" // getenv
+)
+
+// Путь распознавания рабочего цикла (documents.ocr_mode).
+const (
+	OCRLegacy    = "legacy"    // прежний ocrsvc (internal/docs.OCRService), до шага 10.5
+	OCRDocuments = "documents" // сервис documents (internal/documentsgw)
+)
+
 // Учётная запись ЛК IPEYE (основной кабинет УК, где псевдопользователи и группы).
 const (
 	EnvIPEYELogin    = "IPEYE_LOGIN"
@@ -63,6 +77,11 @@ type Config struct {
 	// IPEYEGatewayURL, IPEYEGatewayToken — шлюз ipeye-gateway, только из окружения; токен — секрет.
 	IPEYEGatewayURL   string `yaml:"-"`
 	IPEYEGatewayToken string `yaml:"-"`
+	// DocumentsURL, DocumentsPaddleURL, DocumentsToken — сервис documents, только из
+	// окружения; токен — секрет.
+	DocumentsURL       string `yaml:"-"`
+	DocumentsPaddleURL string `yaml:"-"`
+	DocumentsToken     string `yaml:"-"`
 
 	Bitrix    Bitrix    `yaml:"bitrix"`
 	IPEYE     IPEYE     `yaml:"ipeye"`
@@ -143,6 +162,9 @@ type Requests struct {
 
 // Documents — проверка документов заявки (паспорт, выписка ЕГРН).
 type Documents struct {
+	// OCRMode — путь распознавания run: legacy (ocrsvc по ocr_url/paddle_url) |
+	// documents (сервис documents по VIDEO_ACCESS_DOCUMENTS_*); флаг run --ocr важнее.
+	OCRMode string `yaml:"ocr_mode"`
 	// OCRURL — локальный сервис распознавания (ocrsvc): паспорт, текст PDF, Tesseract.
 	OCRURL string `yaml:"ocr_url"`
 	// PaddleURL — экземпляр ocrsvc с движком paddle (отдельный venv); пусто — не используется.
@@ -340,6 +362,7 @@ func Default() Config {
 		},
 		Requests: Requests{CategoryName: "КЛЮЧИ, ВИДЕО, СПРАВКИ"},
 		Documents: Documents{
+			OCRMode:             OCRLegacy,
 			OCRURL:              "http://127.0.0.1:8010",
 			EGRNEngine:          "tesseract",
 			OCRPrep:             "basic",
@@ -422,6 +445,9 @@ func Load(configPath, envPath string, requireConfig bool) (Config, error) {
 	cfg.IPEYEPassword = os.Getenv(EnvIPEYEPassword)
 	cfg.IPEYEGatewayURL = strings.TrimSpace(os.Getenv(EnvIPEYEGatewayURL))
 	cfg.IPEYEGatewayToken = strings.TrimSpace(os.Getenv(EnvIPEYEGatewayToken))
+	cfg.DocumentsURL = strings.TrimSpace(os.Getenv(EnvDocumentsURL))
+	cfg.DocumentsPaddleURL = strings.TrimSpace(os.Getenv(EnvDocumentsPaddleURL))
+	cfg.DocumentsToken = strings.TrimSpace(os.Getenv(EnvDocumentsToken))
 	return cfg, cfg.Validate()
 }
 
@@ -473,6 +499,29 @@ func (c Config) RequireIPEYEMode(mode string) error {
 	return fmt.Errorf("ipeye.mode: ожидается direct или gateway, получено %q", mode)
 }
 
+// ErrNoDocuments — не заданы адрес или токен сервиса documents для ocr_mode: documents.
+var ErrNoDocuments = fmt.Errorf("documents.ocr_mode documents: не заданы %s и %s (окружение или .env)",
+	EnvDocumentsURL, EnvDocumentsToken)
+
+// RequireOCRMode проверяет настройки выбранного пути распознавания: для documents —
+// адрес и токен сервиса, а при запасном PaddleOCR — ещё адрес его экземпляра.
+// Значения в ошибку не попадают.
+func (c Config) RequireOCRMode(mode string) error {
+	switch mode {
+	case OCRLegacy:
+		return nil
+	case OCRDocuments:
+		if c.DocumentsURL == "" || c.DocumentsToken == "" {
+			return ErrNoDocuments
+		}
+		if c.Documents.EGRNFallbackEngine == "paddle" && c.DocumentsPaddleURL == "" {
+			return fmt.Errorf("documents.egrn_fallback_engine: paddle при ocr_mode documents требует %s", EnvDocumentsPaddleURL)
+		}
+		return nil
+	}
+	return fmt.Errorf("documents.ocr_mode: ожидается legacy или documents, получено %q", mode)
+}
+
 // RequireIPEYE — заданы ли учётные данные IPEYE. Значения в ошибку не попадают.
 func (c Config) RequireIPEYE() error {
 	if c.IPEYELogin == "" || c.IPEYEPassword == "" {
@@ -502,6 +551,9 @@ func (c Config) validate() error {
 	}
 	if c.Bitrix.MaxAttempts < 1 {
 		return errors.New("bitrix.max_attempts должен быть не меньше 1")
+	}
+	if c.Documents.OCRMode != OCRLegacy && c.Documents.OCRMode != OCRDocuments {
+		return fmt.Errorf("documents.ocr_mode: ожидается legacy или documents, получено %q", c.Documents.OCRMode)
 	}
 	switch c.Documents.EGRNEngine {
 	case "tesseract", "paddle":

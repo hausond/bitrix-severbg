@@ -167,3 +167,36 @@ func TestDecisions_Usage(t *testing.T) {
 		t.Errorf("с одним файлом: код %d", code)
 	}
 }
+
+func TestDecisionsExport_OCRInMeta(t *testing.T) {
+	dir := t.TempDir()
+	db, out := filepath.Join(dir, "shadow.db"), filepath.Join(dir, "decisions.csv")
+	seedDecisionsDB(t, db)
+	housesPath := filepath.Join(dir, "houses.yaml")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(housesPath, []byte("houses: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("service:\n  houses_file: "+filepath.ToSlash(housesPath)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"decisions", "export", "--db", db, "--out", out, "--config", cfgPath, "--env", filepath.Join(dir, "нет.env")}
+	var stdout, stderr bytes.Buffer
+	if code := run(append(base, "--ocr", "other"), &stdout, &stderr); code == 0 {
+		t.Fatal("неизвестный --ocr должен быть ошибкой")
+	}
+	if code := run(append(base, "--ocr", "documents"), &stdout, &stderr); code != 0 {
+		t.Fatalf("код %d: %s", code, stderr.String())
+	}
+	data, err := os.ReadFile(out + ".meta.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta decisions.Meta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.OCR != "documents" || !strings.Contains(stdout.String(), "распознавание: documents") {
+		t.Errorf("meta.ocr = %q, вывод %q", meta.OCR, stdout.String())
+	}
+}

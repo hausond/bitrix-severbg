@@ -46,6 +46,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		cacheDir string
 		source   string
 		ipeyeSrc string
+		ocrSrc   string
 		logFile  string
 	)
 	common.register(fs)
@@ -61,6 +62,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	fs.StringVar(&cacheDir, "cache-dir", filepath.Join("out", "cache"), "каталог кэша для --ocr-cache (общий с evaluate)")
 	fs.StringVar(&source, "bitrix", "", "источник данных Битрикс24: direct | gateway (по умолчанию bitrix.mode)")
 	fs.StringVar(&ipeyeSrc, "ipeye", "", "источник ЛК IPEYE: direct | gateway (по умолчанию ipeye.mode)")
+	fs.StringVar(&ocrSrc, "ocr", "", "путь распознавания: legacy (ocrsvc) | documents (сервис documents); по умолчанию documents.ocr_mode")
 	fs.StringVar(&logFile, "log-file", "", "файл лога этого прогона (по умолчанию service.log_file)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "ipeye-access run — рабочий цикл: новые IPEYE-заявки → проверка документов → решение → действия")
@@ -118,6 +120,12 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		cfg.IPEYE.Mode = ipeyeSrc
 	}
 	if err := cfg.RequireIPEYEMode(cfg.IPEYE.Mode); err != nil {
+		return err
+	}
+	if ocrSrc != "" {
+		cfg.Documents.OCRMode = ocrSrc
+	}
+	if err := cfg.RequireOCRMode(cfg.Documents.OCRMode); err != nil {
 		return err
 	}
 	if dbPath == "" {
@@ -180,28 +188,12 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		}
 	}
 
-	// Распознавание: только локальный ocrsvc.
-	ocr, err := docs.NewOCRService(dc.OCRURL, dc.EGRNEngine, dc.OCRTimeout)
+	// Распознавание: прежний ocrsvc или сервис documents (run --ocr).
+	ocrs, err := newOCRSource(cfg)
 	if err != nil {
 		return err
 	}
-	if dc.EGRNEngine != "tesseract" {
-		return errors.New("run: пока поддерживается только documents.egrn_engine: tesseract")
-	}
-	proc := &docs.Processor{
-		Passport: ocr.WithPassportMaxSide(dc.PassportMaxSide),
-		PDF:      ocr,
-		OCR:      ocr.WithPrep(dc.OCRPrep).WithLayout(dc.OCRLayout).WithMaxSide(dc.TesseractMaxSide),
-	}
-	if dc.EGRNFallbackEngine == "paddle" {
-		// Запасной OCR — второй экземпляр ocrsvc; если он не отвечает, проверка
-		// заявки завершится ошибкой OCR и будет повторена (как при сбое основного).
-		paddle, err := docs.NewOCRService(dc.PaddleURL, "paddle", dc.OCRTimeout)
-		if err != nil {
-			return err
-		}
-		proc.Fallback = paddle.WithMaxSide(dc.PaddleMaxSide)
-	}
+	proc := ocrs.proc
 	// Кэш (только теневой прогон): файлы, контакты и распознавание — как у evaluate.
 	portal := src.portal
 	if ocrCache {
@@ -209,7 +201,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		if err != nil {
 			return err
 		}
-		wrapProcessor(proc, ocr, cache, "passport"+maxSideSuffix(dc.PassportMaxSide))
+		wrapProcessor(proc, ocrs.pdf, cache, "passport"+maxSideSuffix(dc.PassportMaxSide))
 		portal = cachedPortal{Portal: src.portal, cache: cache}
 		log.Info("кэш распознавания включён: файлы, контакты и тексты берутся из кэша", "dir", cacheDir)
 	}
@@ -285,7 +277,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		Portal:            portal,
 		Lookup:            lk,
 		Proc:              proc,
-		OCR:               ocr,
+		OCR:               ocrs.health,
 		Store:             st,
 		Houses:            func() (*houses.Directory, error) { return houses.Load(sc.HousesFile) },
 		IPEYE:             ips.reader,
@@ -324,7 +316,7 @@ func runService(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	for _, f := range forms {
 		formIDs = append(formIDs, f.ID+"→"+f.PassStage)
 	}
-	log.Info("сервис запущен", "bitrix", src.mode, "ipeye", ips.mode, "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
+	log.Info("сервис запущен", "bitrix", src.mode, "ipeye", ips.mode, "ocr", ocrs.mode, "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
 		"review_stage", sc.ReviewStage, "documents_stage", sc.DocumentsStage, "resident_reasons", sc.ReasonGroups.Resident,
 		"interval", sc.PollInterval.String(), "once", once, "limit", limit, "db", dbPath, "houses", sc.HousesFile)
 

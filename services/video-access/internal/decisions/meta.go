@@ -12,7 +12,9 @@ type Meta struct {
 	GitDirty     bool   `json:"git_dirty"`
 	ConfigSHA256 string `json:"config_sha256"`
 	HousesSHA256 string `json:"houses_sha256"`
-	Deals        int    `json:"deals"`
+	// OCR — путь распознавания прогона (legacy | documents), если его указали при выгрузке.
+	OCR   string `json:"ocr,omitempty"`
+	Deals int    `json:"deals"`
 	// ByForm, ByRoute, ByFormRoute — число сделок; не принятое решение — «none».
 	ByForm      map[string]int            `json:"by_form"`
 	ByRoute     map[string]int            `json:"by_route"`
@@ -27,13 +29,14 @@ type MetaInput struct {
 	GitDirty     bool
 	ConfigSHA256 string
 	HousesSHA256 string
+	OCR          string
 }
 
 // BuildMeta собирает описание выгрузки: числа сделок по формам и маршрутам.
 func BuildMeta(in MetaInput, rows []Row) Meta {
 	m := Meta{
 		CreatedAt: in.CreatedAt.UTC().Format(time.RFC3339), DB: in.DB, GitHead: in.GitHead, GitDirty: in.GitDirty,
-		ConfigSHA256: in.ConfigSHA256, HousesSHA256: in.HousesSHA256, Deals: len(rows),
+		ConfigSHA256: in.ConfigSHA256, HousesSHA256: in.HousesSHA256, OCR: in.OCR, Deals: len(rows),
 		ByForm: map[string]int{}, ByRoute: map[string]int{}, ByFormRoute: map[string]map[string]int{},
 	}
 	for _, r := range rows {

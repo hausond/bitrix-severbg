@@ -66,6 +66,9 @@ log:
   level: info
 
 documents:
+  # Путь распознавания run: legacy — ocrsvc по ocr_url/paddle_url (до шага 10.5); documents — сервис
+  # documents по VIDEO_ACCESS_DOCUMENTS_URL и VIDEO_ACCESS_DOCUMENTS_PADDLE_URL (флаг run --ocr важнее).
+  ocr_mode: legacy
   # Локальный сервис распознавания (ocrsvc/server.py): паспорт (RussianDocsOCR),
   # текстовый слой PDF, Tesseract. Только localhost — документы не покидают машину.
   ocr_url: http://127.0.0.1:8010

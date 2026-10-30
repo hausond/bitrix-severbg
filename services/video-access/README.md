@@ -509,6 +509,15 @@ curl --noproxy '*' http://127.0.0.1:8010/readyz
 200, либо 503 с перечнем `problems` (нет движков, не найден Tesseract). `/health` — прежнее имя `/readyz`.
 Клиент (`run`, `evaluate`) проверяет готовность по `/readyz`: после обновления кода ocrsvc нужно перезапустить.
 
+### Сервис documents (шаг 10.4)
+
+`ocrsvc` заменяется сервисом [`services/documents`](../documents/README.md) (те же алгоритмы, контракт
+`api/documents.v1.yaml`, Bearer). `run` выбирает путь распознавания флагом `--ocr legacy|documents` (по умолчанию —
+`documents.ocr_mode`, в примере конфига `legacy`). Для `documents` нужны переменные `VIDEO_ACCESS_DOCUMENTS_URL`,
+`VIDEO_ACCESS_DOCUMENTS_TOKEN` (тот же, что `DOCUMENTS_TOKEN_VIDEO_ACCESS` у сервиса) и при запасном PaddleOCR —
+`VIDEO_ACCESS_DOCUMENTS_PADDLE_URL`; срок запроса — `documents.ocr_timeout` (не больше 5 мин). `evaluate` и прочие
+команды по-прежнему ходят в `ocrsvc`. `decisions export --ocr legacy|documents` записывает путь в `.meta.json`.
+
 ---
 
 ## Полный справочник команд CLI

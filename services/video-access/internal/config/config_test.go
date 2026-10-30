@@ -285,3 +285,51 @@ func TestRequireIPEYEMode(t *testing.T) {
 		t.Error("неверный ipeye.mode — ожидалась ошибка")
 	}
 }
+
+func TestRequireOCRMode(t *testing.T) {
+	c := Default()
+	if c.Documents.OCRMode != OCRLegacy {
+		t.Errorf("по умолчанию documents.ocr_mode — legacy: %q", c.Documents.OCRMode)
+	}
+	if err := c.RequireOCRMode(OCRLegacy); err != nil {
+		t.Errorf("legacy не требует окружения: %v", err)
+	}
+	if err := c.RequireOCRMode(OCRDocuments); !errors.Is(err, ErrNoDocuments) {
+		t.Errorf("documents без адреса и токена: %v", err)
+	}
+	if err := c.RequireOCRMode("both"); err == nil {
+		t.Error("неизвестный путь — ожидалась ошибка")
+	}
+	c.DocumentsURL, c.DocumentsToken = "http://127.0.0.1:8010", "example-token-documents-0001"
+	if err := c.RequireOCRMode(OCRDocuments); err != nil {
+		t.Errorf("documents с адресом и токеном: %v", err)
+	}
+	c.Documents.EGRNFallbackEngine = "paddle"
+	err := c.RequireOCRMode(OCRDocuments)
+	if err == nil || !strings.Contains(err.Error(), EnvDocumentsPaddleURL) || strings.Contains(err.Error(), "example-token") {
+		t.Errorf("запасной paddle без адреса экземпляра: %v", err)
+	}
+	c.DocumentsPaddleURL = "http://127.0.0.1:8011"
+	if err := c.RequireOCRMode(OCRDocuments); err != nil {
+		t.Errorf("запасной paddle с адресом: %v", err)
+	}
+	c.Documents.OCRMode = "both"
+	if err := c.validate(); err == nil {
+		t.Error("неверный documents.ocr_mode — ожидалась ошибка")
+	}
+}
+
+func TestLoad_DocumentsEnv(t *testing.T) {
+	t.Setenv(EnvDocumentsURL, " http://127.0.0.1:8010 ")
+	t.Setenv(EnvDocumentsPaddleURL, "http://127.0.0.1:8011")
+	t.Setenv(EnvDocumentsToken, " example-token-documents-0001 ")
+	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/example/")
+	c, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), filepath.Join(t.TempDir(), "нет.env"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DocumentsURL != "http://127.0.0.1:8010" || c.DocumentsPaddleURL != "http://127.0.0.1:8011" ||
+		c.DocumentsToken != "example-token-documents-0001" {
+		t.Errorf("переменные documents: %q %q", c.DocumentsURL, c.DocumentsPaddleURL)
+	}
+}

@@ -26,7 +26,7 @@ var errDecisionsDiffer = errors.New("выгрузки решений отлич�
 
 const decisionsUsage = `ipeye-access decisions — эталон решений по заявкам (шаг 10.0a)
 
-  ipeye-access decisions export --db <база> --out <файл.csv> [общие флаги]
+  ipeye-access decisions export --db <база> --out <файл.csv> [--ocr legacy|documents] [общие флаги]
       строка на сделку без ПДн; рядом — <файл>.meta.json
   ipeye-access decisions diff <A.csv> <B.csv>
       отличия по сделкам и колонкам; код выхода 1, если они есть
@@ -57,15 +57,21 @@ func runDecisionsExport(ctx context.Context, args []string, stdout, stderr io.Wr
 		common commonFlags
 		dbPath string
 		out    string
+		ocr    string
 	)
 	common.register(fs)
 	fs.StringVar(&dbPath, "db", "", "база состояния теневого прогона (обязательно)")
 	fs.StringVar(&out, "out", "", "файл выгрузки CSV (обязательно); рядом пишется <файл>.meta.json")
+	fs.StringVar(&ocr, "ocr", "", "путь распознавания прогона (legacy | documents) — пишется в .meta.json для A/B")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if dbPath == "" || out == "" {
 		fmt.Fprintln(stderr, "decisions export: нужны --db и --out")
+		return errUsage
+	}
+	if ocr != "" && ocr != config.OCRLegacy && ocr != config.OCRDocuments {
+		fmt.Fprintln(stderr, "decisions export: --ocr — legacy или documents")
 		return errUsage
 	}
 	// Порталу выгрузка не нужна: отсутствие вебхука не мешает.
@@ -93,6 +99,7 @@ func runDecisionsExport(ctx context.Context, args []string, stdout, stderr io.Wr
 		GitDirty:     dirty,
 		ConfigSHA256: fileSHA256(common.configPath),
 		HousesSHA256: fileSHA256(cfg.Service.HousesFile),
+		OCR:          ocr,
 	}, rows)
 	if err := writeDecisions(out, rows, meta); err != nil {
 		return err
@@ -156,6 +163,9 @@ func writeDecisions(out string, rows []decisions.Row, meta decisions.Meta) error
 
 func printDecisionsMeta(w io.Writer, m decisions.Meta) {
 	fmt.Fprintf(w, "git %s (изменения в дереве: %v)\n", shortHash(m.GitHead), m.GitDirty)
+	if m.OCR != "" {
+		fmt.Fprintf(w, "распознавание: %s\n", m.OCR)
+	}
 	forms := make([]string, 0, len(m.ByFormRoute))
 	for f := range m.ByFormRoute {
 		forms = append(forms, f)
