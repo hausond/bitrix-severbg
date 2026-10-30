@@ -7,6 +7,9 @@ config.yaml.*
 config-*.yaml
 houses.yaml
 houses.yaml.*
+cameras.yaml
+cameras.yaml.*
+!cameras.example.yaml
 .session_cookie*
 
 # Базы данных
