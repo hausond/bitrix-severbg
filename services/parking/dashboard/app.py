@@ -726,11 +726,12 @@ class App:
         user, pwd, session = camera_creds(cam)
         group = cam.get("group", 1)
         ids, err = api_plates(cam["host"], cam.get("port", 80), group, user, pwd,
-                              session_path=session)
+                              session_path=session, camera_id=cam_id)
         if err:
             return {"error": err}
         details, err = api_plates_details(cam["host"], cam.get("port", 80), group,
-                                          ids or [], user, pwd, session_path=session)
+                                          ids or [], user, pwd, session_path=session,
+                                          camera_id=cam_id)
         if err:
             return {"error": err}
         self.store.save_details(cam_id, details or [])

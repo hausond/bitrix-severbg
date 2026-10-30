@@ -91,14 +91,28 @@ def make_backup(store: Any, out_dir: str | None = None) -> dict:
             "group": group, "ok": False, "error": "", "plates": [], "details": [],
         }
         try:
-            ids, err = api_plates(cam["host"], cam.get("port", 80), group, user, pwd,
-                                  session_path=session)
+            ids, err = api_plates(
+                cam["host"],
+                cam.get("port", 80),
+                group,
+                user,
+                pwd,
+                session_path=session,
+                camera_id=cam["id"],
+            )
             if err:
                 entry["error"] = err
             else:
-                details, err2 = api_plates_details(cam["host"], cam.get("port", 80),
-                                                   group, ids or [], user, pwd,
-                                                   session_path=session)
+                details, err2 = api_plates_details(
+                    cam["host"],
+                    cam.get("port", 80),
+                    group,
+                    ids or [],
+                    user,
+                    pwd,
+                    session_path=session,
+                    camera_id=cam["id"],
+                )
                 if err2:
                     entry["error"] = err2
                 else:
@@ -350,8 +364,15 @@ def restore_backup(store: Any, path: str, camera_id: str | None = None,
 
         user, pwd, session = camera_creds(cam)
         group = cam.get("group", 1)
-        cur, err = api_plates(cam["host"], cam.get("port", 80), group, user, pwd,
-                              session_path=session)
+        cur, err = api_plates(
+            cam["host"],
+            cam.get("port", 80),
+            group,
+            user,
+            pwd,
+            session_path=session,
+            camera_id=cam["id"],
+        )
         if err:
             summary["cameras"].append({"camera_id": cid, "error": err})
             summary["errors"] += 1

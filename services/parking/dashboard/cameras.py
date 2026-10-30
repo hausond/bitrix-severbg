@@ -140,10 +140,28 @@ def api_range(host: str, port: int = 80, timeout: float = 5.0) -> tuple[bool, st
         return False, "", str(exc)
 
 
+def _resolve_cam_id(host: str) -> str:
+    """Определяет camera_id по IP-адресу камеры."""
+    for c in CAMERAS:
+        if c.get("host") == host:
+            return c.get("id", "")
+    return ""
+
+
 def api_plates(host: str, port: int, group: int, user: str, password: str,
-               timeout: float = 8.0, session_path: str = "") -> tuple[list[str] | None, str]:
+               timeout: float = 8.0, session_path: str = "",
+               camera_id: str | None = None) -> tuple[list[str] | None, str]:
     """Логин (Digest) + AddedPlates/GetId → список госномеров. Без ПДн (только номера)."""
+    from redline_gateway_adapter import is_gateway_mode, gateway_api_plates
+
+    if is_gateway_mode():
+        cid = camera_id or _resolve_cam_id(host)
+        if not cid:
+            return None, f"не удалось сопоставить host {host} с camera_id"
+        return gateway_api_plates(cid, group)
+
     try:
+        from redline_api import RedlineClient
         from redline_manager import get_redline_manager  # noqa: E402
         mgr = get_redline_manager()
     except Exception as exc:  # noqa: BLE001
@@ -187,13 +205,23 @@ COLOR_NAMES = {0: "Синий", 1: "Зелёный", 2: "Жёлтый", 3: "Чё
 
 def api_plates_details(host: str, port: int, group: int, ids: list[str], user: str,
                        password: str, timeout: float = 10.0,
-                       session_path: str = "", chunk: int = 100) -> tuple[list[dict] | None, str]:
+                       session_path: str = "", chunk: int = 100,
+                       camera_id: str | None = None) -> tuple[list[dict] | None, str]:
     """Читает детали номеров пачками (AddedPlates/GetById).
 
     Возвращает список записей с полями Id, PlateColor, Owner, Phone (для таблицы).
     Персональные данные (ФИО/телефон) — по требованию заказчика показываем.
     """
+    from redline_gateway_adapter import is_gateway_mode, gateway_api_plates_details
+
+    if is_gateway_mode():
+        cid = camera_id or _resolve_cam_id(host)
+        if not cid:
+            return None, f"не удалось сопоставить host {host} с camera_id"
+        return gateway_api_plates_details(cid, group, ids)
+
     try:
+        from redline_api import RedlineClient
         from redline_manager import get_redline_manager  # noqa: E402
         mgr = get_redline_manager()
     except Exception as exc:  # noqa: BLE001
@@ -248,7 +276,9 @@ def check_camera(cam: dict, with_plates: bool = False) -> dict:
     plates: list[str] | None = None
     if with_plates and http_ok:
         user, pwd, _ = camera_creds(cam)
-        plates, perr = api_plates(host, port, cam.get("group", 1), user, pwd)
+        plates, perr = api_plates(
+            host, port, cam.get("group", 1), user, pwd, camera_id=cam.get("id")
+        )
         if perr and not err:
             err = perr
 

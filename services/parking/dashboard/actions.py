@@ -108,6 +108,23 @@ def apply_op(cam_id: str, op: str, plate: str, new_plate: str = "", place: str =
     if dry_run:
         return finish(True, "ok", f"[теневой] {op}: ничего не изменено")
 
+    from redline_gateway_adapter import is_gateway_mode, gateway_apply_op
+
+    if is_gateway_mode():
+        group = cam.get("group", 1)
+        res = gateway_apply_op(
+            cam_id=cam_id,
+            op=op,
+            plate=p,
+            new_plate=np_,
+            place=place,
+            owner=owner,
+            phone=phone,
+            group=group,
+            deal_id=deal_id,
+        )
+        return finish(res["ok"], res["result"], res["message"])
+
     from redline_manager import get_redline_manager  # noqa: E402
     mgr = get_redline_manager()
     host = cam["host"]
