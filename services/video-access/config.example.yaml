@@ -1,42 +1,21 @@
-# Пример конфигурации ipeye-access. Скопируйте в config.yaml и при необходимости измените.
+# Пример конфигурации video-access (и video-access-tools). Скопируйте в config.yaml и при необходимости измените.
 # Файл необязателен: без него используются значения по умолчанию (как ниже).
-# Секреты (URL вебхука) здесь НЕ хранятся — только в окружении / .env.
+# Адреса и токены сервисов здесь НЕ хранятся — только в окружении / .env (см. .env.example):
+# VIDEO_ACCESS_BITRIX_GW_*, VIDEO_ACCESS_IPEYE_GW_*, VIDEO_ACCESS_DOCUMENTS_*.
 
 bitrix:
-  # Источник данных рабочего цикла run: direct — напрямую с вебхуком (B24_WEBHOOK_URL);
-  # gateway — через сервис bitrix-gateway (VIDEO_ACCESS_BITRIX_GW_URL и VIDEO_ACCESS_BITRIX_GW_TOKEN в .env).
-  # Флаг run --bitrix direct|gateway важнее. Диагностические команды всегда ходят напрямую.
-  mode: direct
-  # Срок одного запроса к шлюзу (шлюз сам ждёт очередь общего лимита и повторяет чтение).
+  # Портал — только через bitrix-gateway. Срок одного запроса к шлюзу (шлюз сам ждёт
+  # очередь общего лимита и повторяет чтение).
   gateway_timeout: 5m
-  # Лимит облачного Битрикс24 — ~2 запроса/с (leaky bucket, порог 50).
-  rate_limit_rps: 2
-  rate_limit_burst: 1
-  # Попыток на один вызов, включая первую. Повторяются QUERY_LIMIT_EXCEEDED (503),
-  # OPERATION_TIME_LIMIT (429), сетевые ошибки и 5xx — с экспоненциальной задержкой.
-  max_attempts: 6
-  retry_base_delay: 1s
-  retry_max_delay: 30s
-  # Таймаут одного HTTP-запроса.
-  request_timeout: 60s
+  # Срок скачивания одного файла сделки через шлюз.
+  download_timeout: 15m
 
 ipeye:
-  # Источник ЛК рабочего цикла run: direct — напрямую (IPEYE_LOGIN, IPEYE_PASSWORD);
-  # gateway — через сервис ipeye-gateway (VIDEO_ACCESS_IPEYE_GW_URL и VIDEO_ACCESS_IPEYE_GW_TOKEN в .env).
-  # Флаг run --ipeye direct|gateway важнее. Диагностические команды всегда ходят напрямую.
-  mode: direct
-  # Срок одного запроса к шлюзу (создание через веб-ЛК — около десяти действий по 3 с плюс очередь).
+  # ЛК IPEYE (API и веб-ЛК) — только через ipeye-gateway. Срок одного запроса к шлюзу
+  # (создание через веб-ЛК — около десяти действий по 3 с плюс очередь).
   gateway_timeout: 6m
-  # API личного кабинета IPEYE. Логин и пароль ЛК — только в .env (IPEYE_LOGIN, IPEYE_PASSWORD).
-  base_url: https://ipeye.ru/api/rest
-  # Лимиты API не описаны; читающие запросы повторяются при 429/5xx/сети.
-  rate_limit_rps: 2
-  rate_limit_burst: 1
-  max_attempts: 4
-  retry_base_delay: 1s
-  retry_max_delay: 30s
-  request_timeout: 60s
-  # Псевдопользователи, которых можно менять (пароль, удаление) вне боевого режима.
+  # Тестовые псевдопользователи (логины тестовых сделок testdeals). Изменения вне боевого
+  # режима разрешает ipeye-gateway по своему списку (IPEYE_GW_TEST_LOGINS).
   test_logins: [test_s8_1, test_s8_2, test_s8_3]
   # Как часто проверять, создан ли псевдопользователь (и исправлены ли права).
   user_check_interval: 2m
@@ -51,11 +30,6 @@ ipeye:
   #          лишние камеры, занятый логин — делом сотруднику;
   #   todo — всегда делом сотруднику.
   create_via: lk
-  # Веб-интерфейс ЛК; учётная запись — та же (IPEYE_LOGIN, IPEYE_PASSWORD).
-  lk_url: https://www.ipeye.ru/ipeye_service/index.php
-  # Группа псевдопользователей ЛК для новых жильцов (метка в списке, прав не даёт;
-  # у неё не должно быть специальных прав и камер). Пусто — «Без группы».
-  lk_user_group: users
 
 requests:
   # Воронка по умолчанию, если не указан --category (сравнение без учёта регистра).
@@ -66,14 +40,9 @@ log:
   level: info
 
 documents:
-  # Путь распознавания run: legacy — ocrsvc по ocr_url/paddle_url (до шага 10.5); documents — сервис
-  # documents по VIDEO_ACCESS_DOCUMENTS_URL и VIDEO_ACCESS_DOCUMENTS_PADDLE_URL (флаг run --ocr важнее).
-  ocr_mode: legacy
-  # Локальный сервис распознавания (ocrsvc/server.py): паспорт (RussianDocsOCR),
-  # текстовый слой PDF, Tesseract. Только localhost — документы не покидают машину.
-  ocr_url: http://127.0.0.1:8010
-  # Второй экземпляр ocrsvc с PaddleOCR (отдельный venv); пусто — не используется.
-  paddle_url: ""
+  # Распознавание — сервис documents: основной экземпляр (паспорт, Tesseract, PDF) —
+  # VIDEO_ACCESS_DOCUMENTS_URL, PaddleOCR — VIDEO_ACCESS_DOCUMENTS_PADDLE_URL, токен —
+  # VIDEO_ACCESS_DOCUMENTS_TOKEN (.env).
   # OCR для фото/сканов выписки ЕГРН: tesseract | paddle.
   egrn_engine: tesseract
   # Предобработка фото/сканов перед Tesseract: basic (увеличение, оттенки серого) |
@@ -83,7 +52,7 @@ documents:
   # Раскладка текста Tesseract: auto | rows (строки по вертикали; на выписках хуже auto).
   ocr_layout: auto
   # Запасной OCR, если на фото/скане выписки не найдены адрес или правообладатели:
-  # "" — выключен, paddle — второй экземпляр ocrsvc (нужен paddle_url, ~1–3 мин на файл).
+  # "" — выключен, paddle — экземпляр documents с PaddleOCR (нужен VIDEO_ACCESS_DOCUMENTS_PADDLE_URL).
   egrn_fallback_engine: ""
   # Какие файлы перечитывать запасным OCR: needed — по одному (сначала выписки), пока
   # не останется причин REVIEW, которые он мог бы снять; all — все фото/сканы сделки.
@@ -224,8 +193,9 @@ service:
   # один аккаунт на квартиру. «Логин заявителя»: если заполнено — логин берётся из него
   # (сотрудник вписывает логин, если у жильца уже есть другой или нужный занят).
   login_field: UF_CRM_DEAL_1713849273576
-  houses_file: houses.yaml        # заготовку создаёт houses-scan; образец — houses.example.yaml
+  houses_file: houses.yaml        # заготовку создаёт video-access-tools houses-scan; образец — houses.example.yaml
   templates_dir: templates
+  # Путь к базе не менять: до шага 10.7 панель читает её напрямую. В образе — VIDEO_ACCESS_DB_PATH.
   db_path: data/ipeye-access.db
   # /healthz и /metrics — только localhost.
   http_addr: 127.0.0.1:8085

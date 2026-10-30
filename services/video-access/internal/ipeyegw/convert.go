@@ -3,7 +3,7 @@ package ipeyegw
 import (
 	igw "bitrix-auto/clients/go/ipeye-gateway"
 
-	"ipeye-access/internal/ipeye"
+	"bitrix-auto/services/video-access/internal/domain/ipeye"
 )
 
 // fromSnapshot — снимок шлюза в виде *ipeye.Snapshot, как его прочитал бы прямой

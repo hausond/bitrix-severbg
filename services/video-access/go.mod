@@ -1,4 +1,4 @@
-module ipeye-access
+module bitrix-auto/services/video-access
 
 go 1.22
 
@@ -6,9 +6,7 @@ require (
 	bitrix-auto/clients/go/bitrix-gateway v0.0.0-00010101000000-000000000000
 	bitrix-auto/clients/go/documents v0.0.0-00010101000000-000000000000
 	bitrix-auto/clients/go/ipeye-gateway v0.0.0-00010101000000-000000000000
-	github.com/bitrix24/b24gosdk v0.2.0
 	github.com/oapi-codegen/runtime v1.2.0
-	golang.org/x/time v0.10.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.36.0
 )

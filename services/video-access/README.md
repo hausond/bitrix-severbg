@@ -1,4 +1,4 @@
-# ipeye-access
+# video-access
 
 [![Go Version](https://img.shields.io/badge/Go-1.22%2B-00ADD8?style=flat&logo=go)](https://golang.org)
 [![Python Version](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python)](https://python.org)
@@ -9,7 +9,27 @@
 
 > **Сервис автоматизации выдачи жильцам многоквартирных домов доступа к облачному видеонаблюдению IPEYE по заявкам из облачной CRM Битрикс24.**
 
-Утилита работает в режиме демона 24/7 (или в виде разовых задач обслуживания): непрерывно отслеживает входящие сделки в CRM, скачивает сканы и фото документов жильцов, локально выполняет распознавание и верификацию прав собственности, сверяет адрес с адресным реестром управляющей компании, взаимодействует с API облака IPEYE, автоматически генерирует и высылает доступы либо ставит задачи ответственным менеджерам с детальным описанием необходимых действий.
+Сервис работает в режиме демона 24/7 (или в виде разовых задач обслуживания): непрерывно отслеживает входящие сделки в CRM, скачивает сканы и фото документов жильцов, локально выполняет распознавание и верификацию прав собственности, сверяет адрес с адресным реестром управляющей компании, взаимодействует с API облака IPEYE, автоматически генерирует и высылает доступы либо ставит задачи ответственным менеджерам с детальным описанием необходимых действий.
+
+Два бинарника: **`video-access`** — рабочий цикл (бывший `ipeye-access run`), **`video-access-tools`** —
+диагностика, справочник домов, тестовые сделки, выгрузка и сравнение решений. Портал, ЛК IPEYE и распознавание —
+только через сервисы [`bitrix-gateway`](../bitrix-gateway/README.md), [`ipeye-gateway`](../ipeye-gateway/README.md)
+и [`documents`](../documents/README.md); своих вебхука и учётной записи ЛК у сервиса нет.
+
+```
+cmd/video-access/          рабочий цикл (флаги — раздел CLI), подкоманда healthcheck для образа
+cmd/video-access-tools/    диагностика и decisions export/diff
+internal/app/              сборка зависимостей, Run, общие флаги и логгеры
+internal/config/           config.yaml + окружение; чтение houses.yaml и шаблонов
+internal/httpapi/          /healthz, /metrics
+internal/domain/           без ввода-вывода: workflow (автомат, решения, причины), requests (заявка и её
+                           состояние), docs (разбор паспорта и ЕГРН), houses, actions, messages, password,
+                           bitrix и ipeye (типы внешних систем)
+internal/store/            SQLite, миграции store/migrations (embed)
+internal/bitrixgw, ipeyegw, documentsgw   адаптеры поверх clients/go/*
+internal/doccache/         кэш прогонов по архиву (--ocr-cache, evaluate --cache; ПДн)
+internal/decisions/        выгрузка решений без ПДн
+```
 
 ---
 
@@ -35,17 +55,8 @@
    - [Сопоставление ФИО и адресов](#сопоставление-фио-и-адресов)
    - [Справочник кодов причин (Reason Codes)](#справочник-кодов-причин-reason-codes)
 7. [Справочник домов (houses.yaml)](#справочник-домов-housesyaml)
-8. [Сервис распознавания (ocrsvc)](#сервис-распознавания-ocrsvc)
+8. [Распознавание (сервис documents)](#распознавание-сервис-documents)
 9. [Полный справочник команд CLI](#полный-справочник-команд-cli)
-   - [ipeye-access run](#1-ipeye-access-run--основной-рабочий-цикл)
-   - [ipeye-access discover](#2-ipeye-access-discover--инспекция-crm)
-   - [ipeye-access requests](#3-ipeye-access-requests--выборка-заявок)
-   - [ipeye-access evaluate](#4-ipeye-access-evaluate--массовая-оценка-и-бенчмарки)
-   - [ipeye-access houses-scan](#5-ipeye-access-houses-scan--генерация-справочника-домов)
-   - [ipeye-access houses-check](#6-ipeye-access-houses-check--аудит-справочника)
-   - [ipeye-access houses-ipeye](#7-ipeye-access-houses-ipeye--сверка-доступов-и-префиксов)
-   - [ipeye-access ipeye](#8-ipeye-access-ipeye--ручные-операции-с-лк)
-   - [ipeye-access report](#9-ipeye-access-report--сводная-статистика-из-бд)
 10. [Мониторинг, метрики и логирование](#мониторинг-метрики-и-логирование)
 11. [Конфигурация, переменные окружения и шаблоны](#конфигурация-переменные-окружения-и-шаблоны)
 12. [Диагностика и устранение неполадок](#диагностика-и-устранение-неполадок)
@@ -67,7 +78,7 @@
 
 ## Обзор архитектуры и потоков данных
 
-Система спроектирована как модульный сервис, разделенный на оркестратор на языке Go (сверхбыстрый, потребляющий минимум памяти, надежный) и изолированный локальный сервис инференса на Python:
+Сервис на Go (автомат, решения, разбор документов) работает поверх шлюзов к Битрикс24 и IPEYE и сервиса распознавания `documents` на Python:
 
 ```mermaid
 flowchart TD
@@ -77,14 +88,14 @@ flowchart TD
         Tasks["Дела сотруднику (crm.activity.todo)\nи комментарии таймлайна"]
     end
 
-    subgraph IpeyeAccess ["Утилита ipeye-access (Go Daemon)"]
-        Engine["Движок рабочего цикла\n(internal/service)"]
+    subgraph IpeyeAccess ["Сервис video-access (Go)"]
+        Engine["Движок рабочего цикла\n(internal/domain/workflow)"]
         SM["Конечный автомат и журнал действий\n(internal/store — SQLite Zero-CGO)"]
         Houses["Справочник домов\n(houses.yaml)"]
-        Guard["Whitelists & Mutation Guards\n(Защита от несанкционированной записи)"]
+        Guard["bitrix-gateway, ipeye-gateway\n(защиты записи, ключи идемпотентности)"]
     end
 
-    subgraph OCR ["Локальный микросервис ocrsvc (Python 3.12, 127.0.0.1)"]
+    subgraph OCR ["Сервис documents (Python 3.12)"]
         direction TB
         Port8010["Основной инстанс :8010\n• RussianDocsOCR (ONNX CPU)\n• Tesseract 5 (rus+eng)\n• pypdfium2 (PDF text layer)"]
         Port8011["Запасной инстанс :8011\n• PaddleOCR v5 (eslav, oneDNN)"]
@@ -115,16 +126,15 @@ flowchart TD
    - **Чтение CRM и IPEYE — настоящее:** опрашивает входящие заявки, скачивает файлы, распознает документы, ищет дом, проверяет существование пользователя в IPEYE и сравнивает его права с камерами дома.
    - **Мутации — виртуальные:** сдвиг стадий сделки, отправка email жильцу, публикация комментариев в CRM, постановка задач менеджеру и смена пароля в IPEYE не выполняются физически, а логируются со статусом `"shadow": true` с маскированными данными.
    - Позволяет безопасно тестировать логику на реальном потоке заявок без влияния на продуктив.
-2. **Живой режим для тестовых сделок (`run --live-test --once --deal N`):**
+2. **Живой режим для тестовых сделок (`video-access --live-test --once --deal N`):**
    - Изменения выполняются только для сделок из таблицы `test_objects` (их создаёт `testdeals create`); любая
      другая сделка в том же запуске обрабатывается в теневом режиме. Проверка — в движке (`Options.LiveDeals`)
-     и в шлюзе Битрикс24 (`bitrix.DealWriter`: ID сделки и получатель письма сверяются с реестром до запроса
-     и в HTTP-транспорте).
+     и в `bitrix-gateway` (политика вызывающего, режим записи и реестр тестовых объектов шлюза).
    - Запись в CRM: `crm.item.update` (только `stageId`), `crm.activity.add` (только исходящее письмо: `TYPE_ID=4`,
      `DIRECTION=2`, `COMPLETED=Y`, один получатель — тестовый контакт, `SETTINGS.MESSAGE_FROM`,
      `DISABLE_SENDING_MESSAGE_COPY=Y`), `crm.timeline.comment.add`, `crm.activity.todo.add`. Закрытие дел
      (`crm.activity.update`) не включено.
-   - IPEYE (API и веб-ЛК) — только логины из `ipeye.test_logins`.
+   - IPEYE (API и веб-ЛК) — через `ipeye-gateway`, только тестовые логины (режим записи шлюза `test_logins`).
    - Отправитель писем — `service.mail_sender_name <service.mail_sender>`; ответственный за письмо —
      `service.mail_responsible_id` (0 — ответственный по сделке).
    - Email жильца на домене из `service.unsupported_email_domains` (по умолчанию gmail.com, googlemail.com — письма
@@ -200,7 +210,7 @@ stateDiagram-v2
 ### Интеграция с Битрикс24
 
 - **Сущность:** Сделки CRM (`entityTypeId = 2`) в специализированной воронке **«КЛЮЧИ, ВИДЕО, СПРАВКИ»** (по умолчанию `category_id: 5`).
-- **Идентификация формы:** В воронке присутствуют разнородные заявки. Сервис обрабатывает формы из списка `service.forms` (с шага 7.5 — две): «Заявка на включение ежемесячной платы в ЕПД … через приложение IPEYE …» (`ipeye_access`) и «Заявка на получение заказанного фрагмента видеозаписи … в формате MP4» (`video_fragment`; фрагмент выдаётся так же — постоянным аккаунтом IPEYE). Признак — подстроки в названии сделки (`title_contains`, без учёта регистра и вида кавычек), у каждой формы своя стадия после выдачи (`pass_stage`) и название услуги для писем. Сделки других форм не трогаются; `ipeye-access forms` показывает, сколько сделок подходит под каждую форму.
+- **Идентификация формы:** В воронке присутствуют разнородные заявки. Сервис обрабатывает формы из списка `service.forms` (с шага 7.5 — две): «Заявка на включение ежемесячной платы в ЕПД … через приложение IPEYE …» (`ipeye_access`) и «Заявка на получение заказанного фрагмента видеозаписи … в формате MP4» (`video_fragment`; фрагмент выдаётся так же — постоянным аккаунтом IPEYE). Признак — подстроки в названии сделки (`title_contains`, без учёта регистра и вида кавычек), у каждой формы своя стадия после выдачи (`pass_stage`) и название услуги для писем. Сделки других форм не трогаются; `video-access-tools forms` показывает, сколько сделок подходит под каждую форму.
 - **Проблемы с документами:** коды причин REVIEW разделены в `service.reason_groups`: `resident` (жилец исправляет) — письмо жильцу по `templates/resident_documents_email.txt` и стадия `documents_stage`; остальные (внутренние) — комментарий и дело сотруднику. Смешанные причины — только сотруднику. Сделку вернули на `source_stage` после письма — новая попытка; одинаковое письмо — не чаще `resident_email_interval`.
 - **Пользовательские поля сделки (`UF_CRM_*`):**
   - Паспорт: `UF_CRM_DEAL_1710909192664`
@@ -255,7 +265,7 @@ API IPEYE не умеет создавать псевдопользовател�
 
 ## Безопасность и соответствие 152-ФЗ
 
-Архитектура `ipeye-access` разработана с учетом жестких требований к обработке персональных данных (ПДн):
+Архитектура `video-access` разработана с учетом жестких требований к обработке персональных данных (ПДн):
 
 ### Концепция Zero-Storage (In-Memory Processing)
 - Скачанные сканы паспортов и выписок ЕГРН обрабатываются **исключительно в оперативной памяти** в виде байтовых срезов (`[]byte`).
@@ -264,21 +274,22 @@ API IPEYE не умеет создавать псевдопользовател�
 - Исключение: флаги отладки `evaluate --cache` (сохранение в `out/cache/` для локального подбора параметров OCR). Папка `out/` добавлена в `.gitignore` и подлежит обязательному удалению после тестов.
 
 ### Изоляция сервиса распознавания
-- Сервис `ocrsvc` слушает строго локальный интерфейс `127.0.0.1` (при попытке передачи внешнего IP сервис не запустится).
-- Клиент в Go проверяет адрес через `checkLocalAddr` и блокирует запросы к нелокальным хостам.
-- Документы ни при каких условиях не передаются во внешние облачные сервисы (Yandex Cloud, Google Vision и т. д.).
+- Распознавание — только сервис `documents` в своей сети (на машине разработки — `127.0.0.1:8010/8011`): документы
+  не передаются во внешние облачные сервисы; `documents` не сохраняет файлы и не логирует тексты.
 
 ### Маскирование данных и защита секретов
 - **ФИО:** `docs.MaskName` преобразует имя к формату `И*** И. И.`
 - **Адреса:** `docs.MaskAddress` преобразует адрес к формату `ул. П***, д. ##`.
 - **Логины жильцов:** `ipeye.MaskLogin` маскирует логины: `test10_kv9045` → `t************`. Открыто выводятся только тестовые логины из `ipeye.test_logins`.
 - **Маскирование текста при отладке:** Флаг `--debug-masked` заменяет все буквы на `*`, а цифры на `#`, оставляя читаемыми только типовые юридические формулировки выписки ЕГРН.
-- **Токены и пароли:** URL вебхука Битрикс24 и пароль IPEYE читаются строго из `.env`. В логах и ошибках секреты вырезаются регулярными выражениями (`bitrix.MaskWebhookURL`, `Client.redact`).
+- **Токены:** адреса и токены шлюзов и `documents` — только из окружения (`.env`), в логи и ошибки не попадают. Вебхук Битрикс24 и учётная запись ЛК IPEYE — только у шлюзов.
 
 ### Защитные контуры (Whitelists & Mutation Guards)
-- **Битрикс24 Whitelist:** Разрешены только безопасные читающие методы: `crm.category.list`, `crm.status.list`, `crm.item.fields`, `crm.item.list`, `crm.contact.get`, `user.get`, а также скачивание `crm.controller.item.getFile`. Любой другой запрос прерывается до отправки на уровне клиента и на уровне HTTP-транспорта (`guardTransport`).
-- **IPEYE Mutation Guard:** Любые изменяющие методы (`PATCH`, `DELETE`) в теневом режиме заблокированы на уровне сетевого транспорта для всех учетных записей, кроме явно указанных в `ipeye.test_logins` (`test_auto_1`).
-- **Веб-ЛК IPEYE:** транспорт пропускает только страницу входа, вход, три читающие таблицы и мастер псевдопользователя — с меткой метода клиента и телом из белого списка полей (логин и `sub_user` — ровно разрешённые, права — только «эфир» и «архив», без специальных прав, email и смены группы). Вне боевого режима — только `ipeye.test_logins`.
+- Запись в Битрикс24 и IPEYE защищают шлюзы: режим записи (по умолчанию `off`), политика вызывающего, реестр
+  тестовых объектов и тестовые логины, белые списки полей веб-ЛК, запрет специальных прав (см. README
+  `bitrix-gateway` и `ipeye-gateway`). Сервис добавляет свои проверки: живой режим — только сделки из
+  `test_objects`, команды `video-access-tools ipeye passwd|delete|lk-create|lk-grant` — только логины из
+  `ipeye.test_logins`.
 
 ---
 
@@ -460,71 +471,22 @@ ignored:
 
 ---
 
-## Сервис распознавания (ocrsvc)
+## Распознавание (сервис documents)
 
-Сервис `ocrsvc/server.py` работает как локальный HTTP-микросервис на стандартной библиотеке Python `http.server`:
-- Принимает бинарные данные файлов телом POST-запроса.
-- Ничего не сохраняет на диск.
-- Логирует только время выполнения, метод и размер в мегапикселях без ПДн.
-
-| Движок | Назначение | Окружение | Порт |
-|---|---|---|---|
-| **RussianDocsOCR** (MIT, ONNX CPU) | Разворот паспорта РФ, ФИО, MRZ | `ocrsvc/.venv` | 8010 |
-| **pypdfium2** | Прямое извлечение текстового слоя PDF | `ocrsvc/.venv` | 8010 |
-| **Tesseract 5** (`rus+eng`, tessdata_best) | OCR фото и сканов выписок ЕГРН | `ocrsvc/.venv` | 8010 |
-| **PaddleOCR v5** (eslav, oneDNN) | Запасной OCR при нехватке полей | `ocrsvc/.venv-paddle` | 8011 |
-
-### Установка (Windows, без прав администратора)
-
-1. Установите Python 3.12 и Tesseract OCR:
-   ```powershell
-   winget install -e --id Python.Python.3.12 --scope user
-   winget install -e --id UB-Mannheim.TesseractOCR
-   ```
-2. Разверните виртуальные окружения и скачайте модели весов:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File ocrsvc/setup.ps1 -Paddle
-   ```
-   *(Скрипт автоматически скопирует необходимые DLL рантайма `msvcp140.dll` и `vcomp140.dll` для совместимости ONNX Runtime и PaddleOCR с процессором).*
-
-### Запуск сервисов распознавания
-
-Запустите службы в отдельных терминалах (или оформите как службы Windows):
-
-```powershell
-# Основной сервис (порт 8010):
-powershell -ExecutionPolicy Bypass -File ocrsvc/start.ps1
-
-# Запасной сервис PaddleOCR (порт 8011):
-powershell -ExecutionPolicy Bypass -File ocrsvc/start.ps1 -Paddle
-```
-
-Проверка работоспособности:
-```bash
-curl --noproxy '*' http://127.0.0.1:8010/readyz
-# {"status": "ok", "engines": ["passport", "pdf", "tesseract"]}
-```
-
-`GET /healthz` — процесс жив (всегда 200, зависимости не проверяются). `GET /readyz` — готов обслуживать:
-200, либо 503 с перечнем `problems` (нет движков, не найден Tesseract). `/health` — прежнее имя `/readyz`.
-Клиент (`run`, `evaluate`) проверяет готовность по `/readyz`: после обновления кода ocrsvc нужно перезапустить.
-
-### Сервис documents (шаг 10.4)
-
-`ocrsvc` заменяется сервисом [`services/documents`](../documents/README.md) (те же алгоритмы, контракт
-`api/documents.v1.yaml`, Bearer). `run` выбирает путь распознавания флагом `--ocr legacy|documents` (по умолчанию —
-`documents.ocr_mode`, в примере конфига `legacy`). Для `documents` нужны переменные `VIDEO_ACCESS_DOCUMENTS_URL`,
-`VIDEO_ACCESS_DOCUMENTS_TOKEN` (тот же, что `DOCUMENTS_TOKEN_VIDEO_ACCESS` у сервиса) и при запасном PaddleOCR —
-`VIDEO_ACCESS_DOCUMENTS_PADDLE_URL`; срок запроса — `documents.ocr_timeout` (не больше 5 мин). `evaluate` и прочие
-команды по-прежнему ходят в `ocrsvc`. `decisions export --ocr legacy|documents` записывает путь в `.meta.json`.
+Паспорт (RussianDocsOCR), текстовый слой PDF и Tesseract — экземпляр [`documents`](../documents/README.md) на
+`:8010`, запасной PaddleOCR — экземпляр на `:8011` (`start.ps1` и `start.ps1 -Paddle`). Адреса и токен —
+`VIDEO_ACCESS_DOCUMENTS_URL`, `VIDEO_ACCESS_DOCUMENTS_PADDLE_URL`, `VIDEO_ACCESS_DOCUMENTS_TOKEN` (тот же, что
+`DOCUMENTS_TOKEN_VIDEO_ACCESS` у обоих экземпляров); срок запроса — `documents.ocr_timeout` (не больше 5 мин).
+Рабочий цикл проверяет готовность по `/readyz` и без неё заявки не берёт. Прежний `ocrsvc` удалён на шаге 10.5a.
 
 ---
 
 ## Полный справочник команд CLI
 
-Сборка бинарного файла утилиты:
+Сборка:
 ```bash
-go build -o ipeye-access.exe ./cmd/ipeye-access
+go build -o bin/video-access.exe ./cmd/video-access
+go build -o bin/video-access-tools.exe ./cmd/video-access-tools
 ```
 
 ### Общие флаги всех подкоманд
@@ -534,22 +496,22 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 1. `ipeye-access run` — основной рабочий цикл
+### 1. `video-access` — основной рабочий цикл
 
 Запускает непрерывный процесс обработки входящих заявок (демон 24/7).
 
 ```bash
 # Теневой режим (рекомендуется для регулярной работы на текущем этапе):
-./ipeye-access.exe run --shadow
+./bin/video-access.exe --shadow
 
 # Разовый тестовый прогон по архивным закрытым сделкам:
-./ipeye-access.exe run --shadow --once --stage C5:WON --limit 10 --db out/shadow-test.db
+./bin/video-access.exe --shadow --once --stage C5:WON --limit 10 --db out/shadow-test.db
 
 # Запуск с кастомным портом метрик:
-./ipeye-access.exe run --shadow --http 127.0.0.1:8085
+./bin/video-access.exe --shadow --http 127.0.0.1:8085
 ```
 
-**Флаги команды `run`:**
+**Флаги `video-access`:**
 - `--shadow` — принудительно включить теневой режим (перекрывает `service.mode` в конфиге).
 - `--live-test` — живой режим только для тестовых сделок из `test_objects`; требует `--once` и `--deal`.
 - `--deal N` — обработать только эту сделку (можно несколько раз).
@@ -558,21 +520,21 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 - `--limit N` — ограничить число обрабатываемых заявок за один цикл (0 — без ограничений).
 - `--db <путь>` — путь к SQLite-базе состояний (по умолчанию из конфига `data/ipeye-access.db`).
 - `--http <хост:порт>|off` — адрес HTTP-сервера метрик `/healthz` и `/metrics` (`off` — отключить сервер).
-- `--bitrix direct|gateway` — источник данных Битрикс24 (по умолчанию `bitrix.mode`): `direct` — напрямую с
-  вебхуком, `gateway` — через сервис `bitrix-gateway` (`services/bitrix-gateway`). Автомат и решения от
-  источника не зависят; прямой адаптер остаётся за флагом до перехода на сервисы целиком.
 - `--log-file <путь>` — файл лога этого прогона (по умолчанию `service.log_file`): у каждого прогона свой лог.
 - `--ocr-cache [--cache-dir out/cache]` — только с `--shadow`: файлы, контакты и распознавание из кэша `evaluate`.
 
+`video-access healthcheck` — `GET /healthz` по адресу `VIDEO_ACCESS_HTTP_ADDR` (для `HEALTHCHECK` образа).
+Флагов `--bitrix`, `--ipeye`, `--ocr` больше нет: путь один — шлюзы и `documents`.
+
 ---
 
-### 2. `ipeye-access discover` — инспекция CRM
+### 2. `video-access-tools discover` — инспекция CRM
 
 Исследует портал Битрикс24, выводит перечень воронок, стадии и соответствие пользовательских UF-полей.
 
 ```bash
-./ipeye-access.exe discover
-./ipeye-access.exe discover --category 5
+./bin/video-access-tools.exe discover
+./bin/video-access-tools.exe discover --category 5
 ```
 
 **Что выводит:**
@@ -582,45 +544,28 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 3. `ipeye-access requests` — выборка заявок
-
-Позволяет просматривать и отлаживать сделки прямо из консоли.
-
-```bash
-# Вывести 5 новейших заявок IPEYE:
-./ipeye-access.exe requests --title-contains "IPEYE" --limit 5
-
-# Фильтрация по стадиям и нескольким подстрокам названия:
-./ipeye-access.exe requests --category 5 --stage C5:NEW --title-contains "IPEYE" --title-contains "архиву"
-
-# Выгрузка полной структуры сделки в сыром JSON:
-./ipeye-access.exe requests --limit 1 --json
-```
-
----
-
-### 4. `ipeye-access evaluate` — массовая оценка и бенчмарки
+### 4. `video-access-tools evaluate` — массовая оценка и бенчмарки
 
 Пакетная проверка архивных сделок без изменения данных в CRM для контроля точности алгоритмов распознавания.
 
 ```bash
 # Экспресс-тест 5 новейших сделок:
-./ipeye-access.exe evaluate --limit 5
+./bin/video-access-tools.exe evaluate --limit 5
 
 # Создать фиксированный эталонный набор сделок для сравнения версий:
-./ipeye-access.exe evaluate --make-set out/eval-set.txt --limit 100
+./bin/video-access-tools.exe evaluate --make-set out/eval-set.txt --limit 100
 
 # Предварительно скачать все файлы набора в 4 потока:
-./ipeye-access.exe evaluate --set out/eval-set.txt --cache --prefetch 4
+./bin/video-access-tools.exe evaluate --set out/eval-set.txt --cache --prefetch 4
 
 # Прогон с кэшированием распознавания и замерами скорости:
-./ipeye-access.exe evaluate --set out/eval-set.txt --ocr-cache --tag step6
+./bin/video-access-tools.exe evaluate --set out/eval-set.txt --ocr-cache --tag step6
 
 # Сравнение Tesseract и PaddleOCR на сканах ЕГРН:
-./ipeye-access.exe evaluate --limit 20 --compare-ocr
+./bin/video-access-tools.exe evaluate --limit 20 --compare-ocr
 
 # Отладка разбора текста ЕГРН (маскированный вывод без ПДн):
-./ipeye-access.exe evaluate --limit 10 --debug-masked --debug-filter mismatch
+./bin/video-access-tools.exe evaluate --limit 10 --debug-masked --debug-filter mismatch
 ```
 
 **Флаги команды `evaluate`:**
@@ -637,13 +582,13 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 5. `ipeye-access houses-scan` — генерация справочника домов
+### 5. `video-access-tools houses-scan` — генерация справочника домов
 
 Сканирует все сделки во всех воронках Битрикс24, находит адреса домов, выполняет группировку и формирует заготовку `houses.yaml`.
 
 ```bash
-./ipeye-access.exe houses-scan
-./ipeye-access.exe houses-scan --out custom-houses.yaml
+./bin/video-access-tools.exe houses-scan
+./bin/video-access-tools.exe houses-scan --out custom-houses.yaml
 ```
 
 - Автоматически объединяет дублирующие названия улиц и микрорайонов.
@@ -653,13 +598,13 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 6. `ipeye-access houses-check` — аудит справочника
+### 6. `video-access-tools houses-check` — аудит справочника
 
 Проводит комплексную диагностику справочника домов по данным CRM и облака IPEYE.
 
 ```bash
-./ipeye-access.exe houses-check
-./ipeye-access.exe houses-check --recent 90 --idle 365
+./bin/video-access-tools.exe houses-check
+./bin/video-access-tools.exe houses-check --recent 90 --idle 365
 ```
 
 **Что проверяет:**
@@ -671,16 +616,16 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 7. `ipeye-access houses-ipeye` — сверка доступов и префиксов
+### 7. `video-access-tools houses-ipeye` — сверка доступов и префиксов
 
 Анализирует архив фактически выданных доступов жильцам и действующих псевдопользователей в облаке IPEYE.
 
 ```bash
 # Анализ соответствия камер и префиксов:
-./ipeye-access.exe houses-ipeye
+./bin/video-access-tools.exe houses-ipeye
 
 # Записать найденные по существующим логинам префиксы прямо в houses.yaml:
-./ipeye-access.exe houses-ipeye --write-prefixes
+./bin/video-access-tools.exe houses-ipeye --write-prefixes
 ```
 
 - Вычисляет, какие группы камер в ЛК реально соответствуют каждому дому.
@@ -691,51 +636,48 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 8. `ipeye-access ipeye` — ручные операции с ЛК
+### 8. `video-access-tools ipeye` — ручные операции с ЛК
 
 Утилита для прямого безопасного взаимодействия с облачным API IPEYE (вебхук CRM для этой команды не требуется).
 
 ```bash
 # Общая сводка (пользователи, камеры, группы):
-./ipeye-access.exe ipeye info
+./bin/video-access-tools.exe ipeye info
 
 # Список всех групп устройств с вычисленными ID:
-./ipeye-access.exe ipeye groups
+./bin/video-access-tools.exe ipeye groups
 
 # Сводка по мкр 17 и привязке камер к домам houses.yaml (только чтение, без логинов жильцов):
-./ipeye-access.exe ipeye audit
+./bin/video-access-tools.exe ipeye audit
 
 # Просмотр прав конкретного жильца на камеры:
-./ipeye-access.exe ipeye access --login test_auto_1
+./bin/video-access-tools.exe ipeye access --login test_auto_1
 
 # Генерация и установка нового пароля (только для ipeye.test_logins):
-./ipeye-access.exe ipeye passwd --login test_auto_1
+./bin/video-access-tools.exe ipeye passwd --login test_auto_1
 
 # Удаление тестового пользователя:
-./ipeye-access.exe ipeye delete --login test_auto_1 --yes
-
-# Веб-ЛК: группы псевдопользователей, специальные права тестовых логинов, камеры ЛК ↔ API:
-./ipeye-access.exe ipeye lk-info
+./bin/video-access-tools.exe ipeye delete --login test_auto_1 --yes
 
 # Веб-ЛК: создать тестового пользователя с «эфиром и архивом» на камеры групп устройств:
-./ipeye-access.exe ipeye lk-create --login test_auto_7 --groups 40871
+./bin/video-access-tools.exe ipeye lk-create --login test_auto_7 --groups 40871
 
 # Веб-ЛК: добавить существующему права на камеры групп:
-./ipeye-access.exe ipeye lk-grant --login test_auto_6 --groups 26443
+./bin/video-access-tools.exe ipeye lk-grant --login test_auto_6 --groups 26443
 ```
 
 > [!CAUTION]
-> Команды `passwd`, `delete`, `lk-create` и `lk-grant` защищены: вне боевого режима они сработают **исключительно** для логинов, перечисленных в `ipeye.test_logins` в `config.yaml`. Попытка изменить реального жильца будет жестко заблокирована сетевым транспортом.
+> Команды `passwd`, `delete`, `lk-create` и `lk-grant` защищены: вне боевого режима они сработают **исключительно** для логинов, перечисленных в `ipeye.test_logins` в `config.yaml`. Попытка изменить реального жильца отклоняется до запроса, а режим записи `ipeye-gateway` (по умолчанию `off`) — вторая защита.
 
 ---
 
-### 9. `ipeye-access report` — сводная статистика из БД
+### 9. `video-access-tools report` — сводная статистика из БД
 
 Генерирует подробный отчет по истории обработки из локальной базы SQLite (не требует подключения к Битрикс24 или IPEYE).
 
 ```bash
-./ipeye-access.exe report
-./ipeye-access.exe report --db out/shadow-test.db
+./bin/video-access-tools.exe report
+./bin/video-access-tools.exe report --db out/shadow-test.db
 ```
 
 **Отчет содержит:**
@@ -748,44 +690,34 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 
 ---
 
-### 10. `ipeye-access testdeals` — тестовые сделки (запись в CRM)
+### 10. `video-access-tools testdeals` — тестовые сделки (запись в CRM)
 
-Единственная команда, пишущая в Битрикс24: создаёт тестовые контакты и сделки воронки 5 и удаляет только
-те объекты, что записаны в таблицу `test_objects` базы состояния. Запись идёт через `bitrix.TestWriter`
-(метка в контексте + проверка метода, тела и реестра в HTTP-транспорте); обычный клиент остаётся
-«только чтение».
+Единственная команда, пишущая в Битрикс24: создаёт тестовые контакты и сделки и удаляет только
+те объекты, что записаны в таблицу `test_objects` базы состояния. Запись идёт через тестовые методы
+`bitrix-gateway` (`/v1/test/*`: включаются `BITRIX_GW_TEST_OBJECTS=on`, у шлюза свой реестр тестовых объектов).
 
 ```bash
-./ipeye-access.exe testdeals sources --shadow-db out/shadow-run.db
-./ipeye-access.exe testdeals create --s1 <сделка> --s2 <сделка> --shadow-db out/shadow-run.db --email box@example.test --dry-run
-./ipeye-access.exe testdeals show
-./ipeye-access.exe testdeals check [--deal N]          # стадия, письма (признаки текста), журнал, права IPEYE
-./ipeye-access.exe testdeals set-egrn --deal N --from S # выписка сделки S → тестовая сделка N, стадия — исходная
-./ipeye-access.exe testdeals set-email --deal N --email A # заменить email контакта тестовой сделки (только EMAIL)
-./ipeye-access.exe testdeals send-letter --deal N         # повторно отправить письмо жильцу о документах
-./ipeye-access.exe testdeals cleanup   # подтверждение вводом «да»
-./ipeye-access.exe testdeals verify-deleted            # проверка (чтение): тестовых сделок, контактов и аккаунтов IPEYE нет
+./bin/video-access-tools.exe testdeals sources --shadow-db out/shadow-run.db
+./bin/video-access-tools.exe testdeals create --s1 <сделка> --s2 <сделка> --shadow-db out/shadow-run.db --email box@example.test --dry-run
+./bin/video-access-tools.exe testdeals show
+./bin/video-access-tools.exe testdeals check [--deal N]          # стадия, письма (признаки текста), журнал, права IPEYE
+./bin/video-access-tools.exe testdeals set-egrn --deal N --from S # выписка сделки S → тестовая сделка N, стадия — исходная
+./bin/video-access-tools.exe testdeals set-email --deal N --email A # заменить email контакта тестовой сделки (только EMAIL)
+./bin/video-access-tools.exe testdeals send-letter --deal N         # повторно отправить письмо жильцу о документах
+./bin/video-access-tools.exe testdeals cleanup   # подтверждение вводом «да»
+./bin/video-access-tools.exe testdeals verify-deleted            # проверка (чтение): тестовых сделок, контактов и аккаунтов IPEYE нет
 ```
 
 `check` только читает: письма сделки — отправитель, получатель, тема и признаки текста (абзацы причин,
 строки логина и пароля, название услуги; сам текст и пароль не выводятся); журнал действий; права тестового
-логина по API IPEYE (эфир и архив ровно на обязательные камеры дома) и специальные права по веб-ЛК.
+логина по снимку ЛК (эфир и архив ровно на обязательные камеры дома) и специальные права (`GET /v1/pseudo-users/{login}`).
 `cleanup` удаляет объекты из `test_objects` и псевдопользователей IPEYE из `ipeye.test_logins`.
 
 Название тестовой сделки оканчивается меткой `[ТЕСТ ipeye-access]`; фильтр форм её отбрасывает. Адреса
-тестовых контактов — `local+s8a@домен` … `+s8d`. `run --deal N` обрабатывает только указанные сделки.
+тестовых контактов — `local+s8a@домен` … `+s8d`. `video-access --deal N` обрабатывает только указанные сделки.
 
-### 11. `ipeye-access mail-sender` — отправитель писем сотрудников
-
-Читает исходящие письма сделок воронки (`crm.activity.list`) и печатает самые частые адреса отправителя
-(общий ящик УК) с числом писем; результат записывается вручную в `service.mail_sender`.
-`--format <адрес>` показывает формат `MESSAGE_FROM` писем с этого адреса (имя — маскированно).
-
-`ipeye-access mail-diag --ids A=<id>,... [--staff <адреса>] [--n 3]` — сравнение писем-дел (`crm.activity.get`, чтение):
-наших и последних писем сотрудников с ящиков УК; тема, текст и адреса получателей не выводятся.
-
-`ipeye-access mail-incoming [--deal N] [--contact C] [--mailbox <адрес> --since 1h]` — входящие письма (ответы жильцов)
-по сделке, контакту и ящику УК (чтение): ID, к чему привязано, время, число вложений; `--since 0` — последние 200.
+Команды `requests`, `staff-letters`, `mail-sender`, `mail-diag`, `mail-incoming` и `ipeye lk-info` удалены на
+шаге 10.5a (разовые расследования завершены; методов последних четырёх нет в контрактах шлюзов).
 
 ---
 
@@ -819,7 +751,7 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 - `ipeye_api_up`, `ipeye_ocr_up` — доступность API IPEYE и сервиса OCR (1 — доступен, 0 — недоступен).
 
 ### Структурированное логирование
-Логи ведутся в формате Structured JSON (`log/slog`) одновременно в консоль и в файл `logs/ipeye-access.log`. Каждая запись содержит метки контекста, ID сделки, шаг автомата и маскированные атрибуты:
+Логи ведутся в формате Structured JSON (`log/slog`) одновременно в консоль и в файл `service.log_file` (по умолчанию `logs/ipeye-access.log`). Каждая запись содержит метки контекста, ID сделки, шаг автомата и маскированные атрибуты:
 ```json
 {"time":"2026-10-26T12:01:00Z","level":"INFO","msg":"вердикт вынесен","deal_id":7142,"verdict":"PASS","house":"h0002","flat":"12"}
 ```
@@ -833,24 +765,48 @@ go build -o ipeye-access.exe ./cmd/ipeye-access
 Создайте файл `.env` в корне проекта (образец — `.env.example`):
 
 ```bash
-# Вебхук Битрикс24 с правами CRM и Пользователи:
-B24_WEBHOOK_URL=https://your-portal.bitrix24.ru/rest/1/secret_token_here/
-
-# Учетная запись основного личного кабинета IPEYE:
-IPEYE_LOGIN=uk_operator_login
-IPEYE_PASSWORD=uk_operator_password
-
-# bitrix-gateway (bitrix.mode: gateway или run --bitrix gateway): адрес и токен вызывающего video-access
-# (тот же токен — BITRIX_GW_TOKEN_VIDEO_ACCESS у шлюза). В режиме gateway вебхук рабочему циклу не нужен.
+# bitrix-gateway: адрес и токен вызывающего video-access (тот же — BITRIX_GW_TOKEN_VIDEO_ACCESS у шлюза)
 VIDEO_ACCESS_BITRIX_GW_URL=http://127.0.0.1:8083
 VIDEO_ACCESS_BITRIX_GW_TOKEN=<случайный токен>
+# ipeye-gateway: адрес и токен (тот же — IPEYE_GW_TOKEN_VIDEO_ACCESS у шлюза)
+VIDEO_ACCESS_IPEYE_GW_URL=http://127.0.0.1:8084
+VIDEO_ACCESS_IPEYE_GW_TOKEN=<случайный токен>
+# documents: основной экземпляр, PaddleOCR и токен (тот же — DOCUMENTS_TOKEN_VIDEO_ACCESS)
+VIDEO_ACCESS_DOCUMENTS_URL=http://127.0.0.1:8010
+VIDEO_ACCESS_DOCUMENTS_PADDLE_URL=http://127.0.0.1:8011
+VIDEO_ACCESS_DOCUMENTS_TOKEN=<случайный токен>
+# необязательно: переопределить service.db_path и service.http_addr (в образе Docker заданы)
+VIDEO_ACCESS_DB_PATH=data/ipeye-access.db
+VIDEO_ACCESS_HTTP_ADDR=127.0.0.1:8085
 ```
 
-В режиме `gateway` записи в сделки (стадия, письмо, комментарий, дело) идут с ключом идемпотентности
+Записи в сделки (стадия, письмо, комментарий, дело) идут с ключом идемпотентности
 `video-access:deal:<id>:<действие>:<шаг журнала>.<попытка>`; отправителя и ответственного писем задаёт политика
 шлюза, а запрет записи — режим записи этой политики (по умолчанию `off`). Ответы шлюза переводятся в ошибки
-прямого клиента: `403` — запись точно не выполнена, `504 outcome_unknown` и `409` — исход неизвестен (автомат
-такую запись не повторяет), `429` и `502` — временные (чтение повторяется).
+`internal/domain/bitrix`: `403` — запись точно не выполнена, `504 outcome_unknown` и `409` — исход неизвестен
+(автомат такую запись не повторяет), `429` и `502` — временные (чтение повторяется).
+
+### База состояния и миграции
+
+`service.db_path` (по умолчанию `data/ipeye-access.db`; путь не менять — до шага 10.7 панель парковок читает базу
+напрямую). Схема — `internal/store/migrations/NNNN_*.sql` (встроены в бинарник), применяются при открытии базы,
+учёт — таблица `schema_migrations`. База, созданная до миграций (шаги 1–10.4), сверяется со схемой `0001_init.sql`:
+совпала — `0001` отмечается применённой, не совпала — сервис не стартует и пишет, какие таблицы и колонки
+отличаются. Перед первым запуском новой версии на рабочей базе — копия `data/backup-<дата>.db`.
+
+### Docker
+
+```bash
+docker build -f services/video-access/Dockerfile -t video-access .     # из корня репозитория (исключения — Dockerfile.dockerignore)
+```
+
+Образ: многоэтапная сборка (`golang:1.22.12-alpine3.21` → `alpine:3.21.3`), пользователь без root, база — том
+`/data` (`VIDEO_ACCESS_DB_PATH=/data/ipeye-access.db`), рабочий каталог `/app`: конфиг — смонтированные
+`/app/config.yaml` и `/app/houses.yaml` (в смонтированном конфиге — `log_file: ""`, логи — в консоль контейнера),
+шаблоны — в образе (`/app/templates`). Служебный HTTP — `127.0.0.1:8082` внутри контейнера
+(`VIDEO_ACCESS_HTTP_ADDR`; наружу не публикуется до API для панели), `HEALTHCHECK` — `video-access healthcheck`
+(`/healthz` проверяет и зависимости: без опроса Битрикс24 или `documents` контейнер — unhealthy). Секретов в
+образе нет: адреса и токены сервисов — переменные окружения контейнера. В образе есть и `video-access-tools`.
 
 ### Конфигурационный файл (`config.yaml`)
 
@@ -858,20 +814,12 @@ VIDEO_ACCESS_BITRIX_GW_TOKEN=<случайный токен>
 
 ```yaml
 bitrix:
-  rate_limit_rps: 2             # Ограничение частоты запросов к Битрикс24
-  rate_limit_burst: 1
-  max_attempts: 6               # Ретраи при OPERATION_TIME_LIMIT (429) и 5xx
-  retry_base_delay: 1s
-  retry_max_delay: 30s
-  request_timeout: 60s
+  gateway_timeout: 5m           # Срок запроса к bitrix-gateway (шлюз сам ждёт общий лимит)
   download_timeout: 15m         # Таймаут скачивания тяжелых сканов
-  download_idle_timeout: 45s
 
 ipeye:
-  base_url: https://ipeye.ru/api/rest
-  rate_limit_rps: 2
-  max_attempts: 4
-  test_logins: [test_auto_1]    # Разрешенные логины для тестов вне боевого режима
+  gateway_timeout: 6m           # Срок запроса к ipeye-gateway (создание через веб-ЛК — до минуты)
+  test_logins: [test_s8_1, test_s8_2, test_s8_3]  # Логины тестовых сделок (testdeals)
   user_check_interval: 2m       # Интервал проверки создания пользователя сотрудником
   remind_after: 24h             # Первое напоминание менеджеру через 24 часа
   remind_every: 24h             # Повторные напоминания каждые 24 часа
@@ -884,8 +832,6 @@ log:
   level: info                   # debug | info | warn | error
 
 documents:
-  ocr_url: http://127.0.0.1:8010
-  paddle_url: http://127.0.0.1:8011
   egrn_engine: tesseract
   ocr_prep: basic               # basic | deskew | norm | adaptive
   ocr_layout: auto              # auto | rows
@@ -941,13 +887,12 @@ service:
 
 | Ошибка / Симптом | Вероятная причина | Способ устранения |
 |---|---|---|
-| `insufficient_scope` | Вебхук Битрикс24 не имеет необходимых разрешений | Перейдите в настройки вебхука и добавьте права: **CRM (crm)** и **Пользователи (user / user_brief)** |
-| `INVALID_CREDENTIALS` | Неверный секрет вебхука или он удален в CRM | Проверьте актуальность строки `B24_WEBHOOK_URL` в файле `.env` |
-| `ACCESS_DENIED` | У сотрудника, создавшего вебхук, нет прав на воронку сделок | Пересоздайте вебхук от имени администратора портала с полным доступом к воронке |
-| `QUERY_LIMIT_EXCEEDED` / `OPERATION_TIME_LIMIT` | Превышены лимиты частоты вызовов облака Битрикс24 | Утилита повторяет запросы сама; если ошибка частая, уменьшите `rate_limit_rps` до `1` в `config.yaml` |
-| `режим live для всех сделок не включён` | Попытка запуска с `service.mode: live` | Запустите с `--shadow`; живой режим — только `run --live-test --once --deal N` для тестовых сделок |
-| `нет справочника домов houses.yaml` | Первый запуск сервиса без инициализации адресной базы | Выполните сканирование сделок: `./ipeye-access.exe houses-scan` |
-| `ошибка связи с ocrsvc (connection refused)` | Локальный сервис распознавания не запущен | Запустите скрипт `powershell -File ocrsvc/start.ps1` в отдельном окне терминала |
-| `onnxruntime: DLL initialization failed` | Отсутствует свежий VC++ Runtime для ONNX | Запустите `powershell -File ocrsvc/setup.ps1`, скрипт скопирует требуемую `msvcp140.dll` в окружение |
-| `house_no_ipeye_group` | Для дома найден адрес, но не привязана группа IPEYE | Запустите `./ipeye-access.exe houses-check`, скопируйте подсказанные группы и внесите их в `houses.yaml` |
-| `ipeye_group_empty` | В ЛК IPEYE группа удалена или переименована | Сверьте группы через `./ipeye-access.exe ipeye groups` и обновите `ipeye_group_ids` в `houses.yaml` |
+| `не заданы VIDEO_ACCESS_…_URL и …_TOKEN` | Нет адреса или токена шлюза / documents в окружении | Заполните `.env` по `.env.example` (токены — те же, что у сервисов) |
+| `401 unauthorized` от шлюза | Токен вызывающего не совпадает с токеном у шлюза | Сверьте `VIDEO_ACCESS_*_TOKEN` и `*_TOKEN_VIDEO_ACCESS` шлюза |
+| `insufficient_scope` / `ACCESS_DENIED` | У вебхука шлюза нет прав на CRM или воронку | Настройка вебхука — README `bitrix-gateway` |
+| `QUERY_LIMIT_EXCEEDED` / `429` | Превышены лимиты Битрикс24 | Шлюз повторяет запросы сам; лимит — настройка шлюза |
+| `режим live для всех сделок не включён` | Попытка запуска с `service.mode: live` | Запустите с `--shadow`; живой режим — только `video-access --live-test --once --deal N` для тестовых сделок |
+| `нет справочника домов houses.yaml` | Первый запуск сервиса без инициализации адресной базы | Выполните сканирование сделок: `./bin/video-access-tools.exe houses-scan` |
+| `сервис распознавания недоступен` | `documents` не запущен или не готов | `services/documents/start.ps1` и `start.ps1 -Paddle`; проверка — `GET /readyz` на :8010 и :8011 |
+| `house_no_ipeye_group` | Для дома найден адрес, но не привязана группа IPEYE | Запустите `./bin/video-access-tools.exe houses-check`, скопируйте подсказанные группы и внесите их в `houses.yaml` |
+| `ipeye_group_empty` | В ЛК IPEYE группа удалена или переименована | Сверьте группы через `./bin/video-access-tools.exe ipeye groups` и обновите `ipeye_group_ids` в `houses.yaml` |

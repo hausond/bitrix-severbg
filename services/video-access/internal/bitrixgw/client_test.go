@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"ipeye-access/internal/actions"
-	"ipeye-access/internal/bitrix"
+	"bitrix-auto/services/video-access/internal/domain/actions"
+	"bitrix-auto/services/video-access/internal/domain/bitrix"
 )
 
 const testToken = "example-token-video-0001"

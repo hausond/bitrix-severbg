@@ -12,7 +12,7 @@ import (
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
-	"ipeye-access/internal/bitrix"
+	"bitrix-auto/services/video-access/internal/domain/bitrix"
 )
 
 func bgwEmail(s string) openapi_types.Email { return openapi_types.Email(strings.TrimSpace(s)) }

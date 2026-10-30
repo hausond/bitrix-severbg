@@ -8,7 +8,7 @@ import (
 
 	bgw "bitrix-auto/clients/go/bitrix-gateway"
 
-	"ipeye-access/internal/bitrix"
+	"bitrix-auto/services/video-access/internal/domain/bitrix"
 )
 
 // portalZone — смещение портала: время из шлюза (UTC) возвращается в том же

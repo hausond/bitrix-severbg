@@ -1,5 +1,5 @@
 // Package bitrixgw — источник данных Битрикс24 через сервис bitrix-gateway
-// (клиент bitrix-auto/clients/go/bitrix-gateway). Реализует service.Portal,
+// (клиент bitrix-auto/clients/go/bitrix-gateway). Реализует workflow.Portal,
 // actions.DealWriter и справочники run (стадии, поля, история стадий, письма
 // сделки) с теми же типами и ошибками, что прямой клиент internal/bitrix, —
 // автомат не знает, каким путём идут данные (переключатель bitrix.mode).

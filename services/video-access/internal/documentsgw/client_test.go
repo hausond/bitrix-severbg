@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"ipeye-access/internal/docs"
+	"bitrix-auto/services/video-access/internal/domain/docs"
 )
 
 const testToken = "example-token-documents-0001"

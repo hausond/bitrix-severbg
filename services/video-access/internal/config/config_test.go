@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bitrix-auto/services/video-access/internal/domain/houses"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,49 +10,60 @@ import (
 	"time"
 )
 
+// unsetEnv убирает переменные сервиса на время теста.
+func unsetEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{EnvBitrixGatewayURL, EnvBitrixGatewayToken, EnvIPEYEGatewayURL, EnvIPEYEGatewayToken,
+		EnvDocumentsURL, EnvDocumentsPaddleURL, EnvDocumentsToken, EnvDBPath, EnvHTTPAddr} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+}
+
 func TestLoadDotEnvAndYAML(t *testing.T) {
+	unsetEnv(t)
 	dir := t.TempDir()
 	envPath := filepath.Join(dir, ".env")
 	cfgPath := filepath.Join(dir, "config.yaml")
-	secret := "https://example.bitrix24.ru/rest/1/secret123/"
+	token := "example-token-video-0001"
 
-	env := string(rune(0xFEFF)) + "# комментарий\nexport " + EnvWebhookURL + "=\"" + secret + "\"\nIPEYE_TEST_KEEP=from-file\n\n"
+	env := string(rune(0xFEFF)) + "# комментарий\nexport " + EnvBitrixGatewayToken + "=\"" + token + "\"\n" +
+		EnvBitrixGatewayURL + "=http://127.0.0.1:8083\nIPEYE_TEST_KEEP=from-file\n\n"
 	if err := os.WriteFile(envPath, []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	yml := "bitrix:\n  rate_limit_rps: 1.5\n  retry_max_delay: 10s\nrequests:\n  category_name: \"Видео\"\n"
+	yml := "bitrix:\n  gateway_timeout: 90s\nrequests:\n  category_name: \"Видео\"\n"
 	if err := os.WriteFile(cfgPath, []byte(yml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(EnvWebhookURL, "")
-	os.Unsetenv(EnvWebhookURL)
 	t.Setenv("IPEYE_TEST_KEEP", "from-env")
 
 	cfg, err := Load(cfgPath, envPath, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.WebhookURL != secret {
-		t.Fatal("вебхук не прочитан из .env")
+	if cfg.BitrixGatewayToken != token || cfg.BitrixGatewayURL != "http://127.0.0.1:8083" || cfg.RequireBitrix() != nil {
+		t.Fatal("адрес и токен шлюза не прочитаны из .env")
 	}
 	if os.Getenv("IPEYE_TEST_KEEP") != "from-env" {
 		t.Fatal(".env не должен перезаписывать уже заданные переменные")
 	}
-	if cfg.Bitrix.RateLimitRPS != 1.5 || cfg.Bitrix.RetryMaxDelay != 10*time.Second || cfg.Requests.CategoryName != "Видео" {
+	if cfg.Bitrix.GatewayTimeout != 90*time.Second || cfg.Requests.CategoryName != "Видео" {
 		t.Fatalf("YAML разобран неверно: %+v", cfg)
 	}
-	if cfg.Bitrix.MaxAttempts != 6 {
+	if cfg.Bitrix.DownloadTimeout != 15*time.Minute {
 		t.Fatalf("незаданные параметры должны остаться по умолчанию: %+v", cfg.Bitrix)
 	}
 }
 
 func TestLoadWithoutConfigFileUsesDefaults(t *testing.T) {
-	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/x/")
+	unsetEnv(t)
 	cfg, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Requests.CategoryName != "КЛЮЧИ, ВИДЕО, СПРАВКИ" || cfg.Bitrix.RateLimitRPS != 2 {
+	if cfg.Requests.CategoryName != "КЛЮЧИ, ВИДЕО, СПРАВКИ" || cfg.Service.DBPath != "data/ipeye-access.db" ||
+		cfg.Service.HTTPAddr != "127.0.0.1:8085" {
 		t.Fatalf("ожидались значения по умолчанию: %+v", cfg)
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", true); err == nil {
@@ -59,30 +71,16 @@ func TestLoadWithoutConfigFileUsesDefaults(t *testing.T) {
 	}
 }
 
-func TestIPEYECredentialsAndDefaults(t *testing.T) {
-	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/x/")
-	t.Setenv(EnvIPEYELogin, "")
-	t.Setenv(EnvIPEYEPassword, "")
+func TestIPEYEDefaults(t *testing.T) {
+	unsetEnv(t)
 	cfg, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.RequireIPEYE(); err == nil {
-		t.Fatal("без учётных данных IPEYE — ошибка")
-	}
 	if cfg.IPEYE.UserCheckInterval != 2*time.Minute || cfg.IPEYE.RemindAfter != 24*time.Hour ||
 		len(cfg.IPEYE.TestLogins) != 3 || cfg.IPEYE.TestLogins[0] != "test_s8_1" ||
-		cfg.Service.LoginField != "UF_CRM_DEAL_1713849273576" {
+		cfg.Service.LoginField != "UF_CRM_DEAL_1713849273576" || cfg.IPEYE.GatewayTimeout != 6*time.Minute {
 		t.Fatalf("значения по умолчанию: %+v %+v", cfg.IPEYE, cfg.Service)
-	}
-	t.Setenv(EnvIPEYELogin, " uk-login ")
-	t.Setenv(EnvIPEYEPassword, "secret-pass-1")
-	cfg, err = Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
-	if err != nil || cfg.RequireIPEYE() != nil || cfg.IPEYELogin != "uk-login" || cfg.IPEYEPassword != "secret-pass-1" {
-		t.Fatalf("учётные данные: %v", err)
-	}
-	if strings.Contains(ErrNoIPEYE.Error(), "secret") {
-		t.Fatal("значение в тексте ошибки")
 	}
 	cfg.IPEYE.UserCheckInterval = 0
 	if cfg.Validate() == nil {
@@ -90,11 +88,32 @@ func TestIPEYECredentialsAndDefaults(t *testing.T) {
 	}
 }
 
-func TestMissingWebhook(t *testing.T) {
-	t.Setenv(EnvWebhookURL, "")
-	_, err := Load("", "", false)
-	if err == nil || !strings.Contains(err.Error(), EnvWebhookURL) {
-		t.Fatalf("ожидалась ошибка про %s, получено %v", EnvWebhookURL, err)
+func TestLoadWithoutServicesEnv(t *testing.T) {
+	unsetEnv(t)
+	cfg, err := Load("", "", false)
+	if err != nil {
+		t.Fatalf("конфиг без адресов сервисов загружается (их требуют команды): %v", err)
+	}
+	for _, c := range []struct {
+		err  error
+		want error
+	}{{cfg.RequireBitrix(), ErrNoBitrixGateway}, {cfg.RequireIPEYE(), ErrNoIPEYEGateway}, {cfg.RequireDocuments(), ErrNoDocuments}} {
+		if !errors.Is(c.err, c.want) {
+			t.Errorf("ожидалась %v, получено %v", c.want, c.err)
+		}
+	}
+}
+
+func TestLoadDBPathAndHTTPAddrFromEnv(t *testing.T) {
+	unsetEnv(t)
+	t.Setenv(EnvDBPath, " /data/ipeye-access.db ")
+	t.Setenv(EnvHTTPAddr, "127.0.0.1:8082")
+	cfg, err := Load("", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Service.DBPath != "/data/ipeye-access.db" || cfg.Service.HTTPAddr != "127.0.0.1:8082" {
+		t.Fatalf("переопределения из окружения: %q %q", cfg.Service.DBPath, cfg.Service.HTTPAddr)
 	}
 }
 
@@ -110,17 +129,17 @@ func TestDotEnvErrorDoesNotLeakValue(t *testing.T) {
 }
 
 func TestDocumentsDefaultsAndValidation(t *testing.T) {
-	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/x/")
+	unsetEnv(t)
 	cfg, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := cfg.Documents
-	if d.OCRURL != "http://127.0.0.1:8010" || d.EGRNEngine != "tesseract" || d.NameMaxDistance != 2 ||
+	if d.EGRNEngine != "tesseract" || d.NameMaxDistance != 2 ||
 		d.PassportField != "UF_CRM_DEAL_1710909192664" || d.EGRNField != "UF_CRM_DEAL_1710908994638" || len(d.StreetFields) != 3 {
 		t.Fatalf("значения по умолчанию: %+v", d)
 	}
-	if cfg.Bitrix.DownloadTimeout <= cfg.Bitrix.RequestTimeout || cfg.Bitrix.DownloadIdleTimeout <= 0 {
+	if cfg.Bitrix.DownloadTimeout <= cfg.Bitrix.GatewayTimeout {
 		t.Fatalf("таймауты скачивания: %+v", cfg.Bitrix)
 	}
 
@@ -160,7 +179,6 @@ func TestFormsAndReasonGroups(t *testing.T) {
 		if err := os.WriteFile(p, []byte(yml), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/secret123/")
 		_, err := Load(p, "", true)
 		return err
 	}
@@ -210,7 +228,6 @@ func TestFormAccountRequired(t *testing.T) {
 
 func TestMailSenderValidation(t *testing.T) {
 	cfg := Default()
-	cfg.WebhookURL = "https://x.test/webhook"
 	for _, ok := range []string{"", "box@example.test"} {
 		cfg.Service.MailSender = ok
 		if err := cfg.Validate(); err != nil {
@@ -238,92 +255,40 @@ func TestServiceMailFrom(t *testing.T) {
 	}
 }
 
-func TestRequireBitrix(t *testing.T) {
-	c := Config{}
-	if err := c.RequireBitrix(BitrixDirect); !errors.Is(err, ErrNoWebhook) {
-		t.Errorf("direct без вебхука: %v", err)
-	}
-	if err := c.RequireBitrix(BitrixGateway); !errors.Is(err, ErrNoGateway) {
-		t.Errorf("gateway без адреса и токена: %v", err)
-	}
-	if err := c.RequireBitrix("both"); err == nil {
-		t.Error("неизвестный источник — ожидалась ошибка")
-	}
-	c.GatewayURL, c.GatewayToken = "http://127.0.0.1:8083", "example-token-video-0001"
-	if err := c.RequireBitrix(BitrixGateway); err != nil {
-		t.Errorf("gateway с адресом и токеном: %v", err)
-	}
-	if err := c.RequireBitrix(BitrixDirect); !errors.Is(err, ErrNoWebhook) {
-		t.Errorf("direct требует вебхук и при заданном шлюзе: %v", err)
-	}
-}
-
-func TestRequireIPEYEMode(t *testing.T) {
-	c := Config{}
-	if err := c.RequireIPEYEMode(IPEYEDirect); !errors.Is(err, ErrNoIPEYE) {
-		t.Errorf("direct без учётной записи ЛК: %v", err)
-	}
-	if err := c.RequireIPEYEMode(IPEYEGateway); !errors.Is(err, ErrNoIPEYEGateway) {
-		t.Errorf("gateway без адреса и токена: %v", err)
-	}
-	if err := c.RequireIPEYEMode("both"); err == nil {
-		t.Error("неизвестный источник — ожидалась ошибка")
-	}
-	c.IPEYEGatewayURL, c.IPEYEGatewayToken = "http://127.0.0.1:8084", "example-token-ipeye-0001"
-	if err := c.RequireIPEYEMode(IPEYEGateway); err != nil {
-		t.Errorf("gateway с адресом и токеном: %v", err)
-	}
-	if err := c.RequireIPEYEMode(IPEYEDirect); !errors.Is(err, ErrNoIPEYE) {
-		t.Errorf("direct требует учётную запись ЛК и при заданном шлюзе: %v", err)
-	}
-	d := Default()
-	if d.IPEYE.Mode != IPEYEDirect || d.IPEYE.GatewayTimeout <= 0 {
-		t.Errorf("по умолчанию ipeye.mode — direct: %q", d.IPEYE.Mode)
-	}
-	d.IPEYE.Mode = "both"
-	if err := d.validate(); err == nil {
-		t.Error("неверный ipeye.mode — ожидалась ошибка")
-	}
-}
-
-func TestRequireOCRMode(t *testing.T) {
+func TestRequireServices(t *testing.T) {
 	c := Default()
-	if c.Documents.OCRMode != OCRLegacy {
-		t.Errorf("по умолчанию documents.ocr_mode — legacy: %q", c.Documents.OCRMode)
+	c.BitrixGatewayURL, c.BitrixGatewayToken = "http://127.0.0.1:8083", "example-token-video-0001"
+	c.IPEYEGatewayURL, c.IPEYEGatewayToken = "http://127.0.0.1:8084", "example-token-ipeye-0001"
+	if c.RequireBitrix() != nil || c.RequireIPEYE() != nil {
+		t.Error("шлюзы с адресом и токеном")
 	}
-	if err := c.RequireOCRMode(OCRLegacy); err != nil {
-		t.Errorf("legacy не требует окружения: %v", err)
+	c.BitrixGatewayToken = ""
+	if err := c.RequireBitrix(); !errors.Is(err, ErrNoBitrixGateway) || strings.Contains(err.Error(), "example-token") {
+		t.Errorf("без токена bitrix-gateway: %v", err)
 	}
-	if err := c.RequireOCRMode(OCRDocuments); !errors.Is(err, ErrNoDocuments) {
+	if err := c.RequireDocuments(); !errors.Is(err, ErrNoDocuments) {
 		t.Errorf("documents без адреса и токена: %v", err)
 	}
-	if err := c.RequireOCRMode("both"); err == nil {
-		t.Error("неизвестный путь — ожидалась ошибка")
-	}
 	c.DocumentsURL, c.DocumentsToken = "http://127.0.0.1:8010", "example-token-documents-0001"
-	if err := c.RequireOCRMode(OCRDocuments); err != nil {
+	if err := c.RequireDocuments(); err != nil {
 		t.Errorf("documents с адресом и токеном: %v", err)
 	}
 	c.Documents.EGRNFallbackEngine = "paddle"
-	err := c.RequireOCRMode(OCRDocuments)
+	err := c.RequireDocuments()
 	if err == nil || !strings.Contains(err.Error(), EnvDocumentsPaddleURL) || strings.Contains(err.Error(), "example-token") {
 		t.Errorf("запасной paddle без адреса экземпляра: %v", err)
 	}
 	c.DocumentsPaddleURL = "http://127.0.0.1:8011"
-	if err := c.RequireOCRMode(OCRDocuments); err != nil {
+	if err := c.RequireDocuments(); err != nil {
 		t.Errorf("запасной paddle с адресом: %v", err)
-	}
-	c.Documents.OCRMode = "both"
-	if err := c.validate(); err == nil {
-		t.Error("неверный documents.ocr_mode — ожидалась ошибка")
 	}
 }
 
 func TestLoad_DocumentsEnv(t *testing.T) {
+	unsetEnv(t)
 	t.Setenv(EnvDocumentsURL, " http://127.0.0.1:8010 ")
 	t.Setenv(EnvDocumentsPaddleURL, "http://127.0.0.1:8011")
 	t.Setenv(EnvDocumentsToken, " example-token-documents-0001 ")
-	t.Setenv(EnvWebhookURL, "https://example.bitrix24.ru/rest/1/example/")
 	c, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), filepath.Join(t.TempDir(), "нет.env"), false)
 	if err != nil {
 		t.Fatal(err)
@@ -331,5 +296,27 @@ func TestLoad_DocumentsEnv(t *testing.T) {
 	if c.DocumentsURL != "http://127.0.0.1:8010" || c.DocumentsPaddleURL != "http://127.0.0.1:8011" ||
 		c.DocumentsToken != "example-token-documents-0001" {
 		t.Errorf("переменные documents: %q %q", c.DocumentsURL, c.DocumentsPaddleURL)
+	}
+}
+
+func TestHousesAndTemplatesFiles(t *testing.T) {
+	dir := t.TempDir()
+	if d, err := LoadHousesOrEmpty(filepath.Join(dir, "нет.yaml")); err != nil || len(d.Houses) != 0 {
+		t.Fatalf("нет файла — пустой справочник: %v %v", d, err)
+	}
+	if _, err := LoadHouses(filepath.Join(dir, "нет.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("LoadHouses без файла: %v", err)
+	}
+	path := filepath.Join(dir, "sub", "houses.yaml")
+	hs := []houses.House{{ID: "h0001", City: "Тестоград", Street: "ул. Вымышленная", House: "5"}}
+	if err := SaveHouses(path, hs, []string{"Тестоград, ул. Учебная, д. 99"}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadHouses(path)
+	if err != nil || len(d.Houses) != 1 || d.Houses[0].ID != "h0001" {
+		t.Fatalf("после записи: %v %v", d, err)
+	}
+	if _, err := LoadTemplates(filepath.Join("..", "..", "templates")); err != nil {
+		t.Fatalf("шаблоны сервиса: %v", err)
 	}
 }

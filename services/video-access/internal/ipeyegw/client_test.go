@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"ipeye-access/internal/actions"
-	"ipeye-access/internal/ipeye"
+	"bitrix-auto/services/video-access/internal/domain/actions"
+	"bitrix-auto/services/video-access/internal/domain/ipeye"
 )
 
 // Все логины, пароли и токены в тестах выдуманы.

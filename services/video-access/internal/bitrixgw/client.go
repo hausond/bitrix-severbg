@@ -19,8 +19,8 @@ import (
 
 	bgw "bitrix-auto/clients/go/bitrix-gateway"
 
-	"ipeye-access/internal/actions"
-	"ipeye-access/internal/bitrix"
+	"bitrix-auto/services/video-access/internal/domain/actions"
+	"bitrix-auto/services/video-access/internal/domain/bitrix"
 )
 
 // Caller — имя вызывающего в ключах идемпотентности (как токен BITRIX_GW_TOKEN_VIDEO_ACCESS).
@@ -48,7 +48,7 @@ type Options struct {
 }
 
 // Client — источник данных Битрикс24 через bitrix-gateway: реализует
-// service.Portal, actions.DealWriter и справочники, которые читает run.
+// workflow.Portal, actions.DealWriter и справочники, которые читает run.
 // Безопасен для горутин.
 type Client struct {
 	api  *bgw.Client

@@ -1,8 +1,8 @@
 // Package config загружает настройки сервиса: YAML-файл (необязательный)
 // и переменные окружения, в том числе из файла .env.
 //
-// Секреты (B24_WEBHOOK_URL, VIDEO_ACCESS_BITRIX_GW_TOKEN, IPEYE_LOGIN,
-// IPEYE_PASSWORD) берутся только из окружения и в YAML не хранятся.
+// Адреса и токены сервисов (bitrix-gateway, ipeye-gateway, documents) берутся
+// только из окружения и в YAML не хранятся.
 package config
 
 import (
@@ -17,63 +17,38 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// EnvWebhookURL — переменная окружения с URL входящего вебхука Битрикс24.
-const EnvWebhookURL = "B24_WEBHOOK_URL"
-
-// Шлюз bitrix-gateway (bitrix.mode: gateway): адрес и токен вызывающего video-access.
+// Шлюз bitrix-gateway: адрес и токен вызывающего video-access.
 const (
 	EnvBitrixGatewayURL   = "VIDEO_ACCESS_BITRIX_GW_URL"
 	EnvBitrixGatewayToken = "VIDEO_ACCESS_BITRIX_GW_TOKEN" // getenv
 )
 
-// Источники данных Битрикс24 (bitrix.mode).
-const (
-	BitrixDirect  = "direct"  // прямой клиент с вебхуком (internal/bitrix)
-	BitrixGateway = "gateway" // через сервис bitrix-gateway (internal/bitrixgw)
-)
-
-// Шлюз ipeye-gateway (ipeye.mode: gateway): адрес и токен вызывающего video-access.
+// Шлюз ipeye-gateway: адрес и токен вызывающего video-access.
 const (
 	EnvIPEYEGatewayURL   = "VIDEO_ACCESS_IPEYE_GW_URL"
 	EnvIPEYEGatewayToken = "VIDEO_ACCESS_IPEYE_GW_TOKEN" // getenv
 )
 
-// Источники данных ЛК IPEYE (ipeye.mode).
-const (
-	IPEYEDirect  = "direct"  // прямые клиенты API и веб-ЛК (internal/ipeye)
-	IPEYEGateway = "gateway" // через сервис ipeye-gateway (internal/ipeyegw)
-)
-
-// Сервис documents (documents.ocr_mode: documents): адреса основного экземпляра
-// (паспорт, Tesseract, PDF) и PaddleOCR, токен вызывающего video-access (один на оба).
+// Сервис documents: адреса основного экземпляра (паспорт, Tesseract, PDF) и
+// PaddleOCR, токен вызывающего video-access (один на оба).
 const (
 	EnvDocumentsURL       = "VIDEO_ACCESS_DOCUMENTS_URL"
 	EnvDocumentsPaddleURL = "VIDEO_ACCESS_DOCUMENTS_PADDLE_URL"
 	EnvDocumentsToken     = "VIDEO_ACCESS_DOCUMENTS_TOKEN" // getenv
 )
 
-// Путь распознавания рабочего цикла (documents.ocr_mode).
+// Необязательные переопределения service.db_path и service.http_addr (образ Docker:
+// база в томе /data).
 const (
-	OCRLegacy    = "legacy"    // прежний ocrsvc (internal/docs.OCRService), до шага 10.5
-	OCRDocuments = "documents" // сервис documents (internal/documentsgw)
-)
-
-// Учётная запись ЛК IPEYE (основной кабинет УК, где псевдопользователи и группы).
-const (
-	EnvIPEYELogin    = "IPEYE_LOGIN"
-	EnvIPEYEPassword = "IPEYE_PASSWORD"
+	EnvDBPath   = "VIDEO_ACCESS_DB_PATH"
+	EnvHTTPAddr = "VIDEO_ACCESS_HTTP_ADDR"
 )
 
 // Config — настройки сервиса.
 type Config struct {
-	// WebhookURL — секрет, только из окружения. Не логировать и не печатать.
-	WebhookURL string `yaml:"-"`
-	// GatewayURL, GatewayToken — шлюз bitrix-gateway, только из окружения; токен — секрет.
-	GatewayURL   string `yaml:"-"`
-	GatewayToken string `yaml:"-"`
-	// IPEYELogin, IPEYEPassword — секреты, только из окружения.
-	IPEYELogin    string `yaml:"-"`
-	IPEYEPassword string `yaml:"-"`
+	// BitrixGatewayURL, BitrixGatewayToken — шлюз bitrix-gateway, только из окружения; токен — секрет.
+	BitrixGatewayURL   string `yaml:"-"`
+	BitrixGatewayToken string `yaml:"-"`
 	// IPEYEGatewayURL, IPEYEGatewayToken — шлюз ipeye-gateway, только из окружения; токен — секрет.
 	IPEYEGatewayURL   string `yaml:"-"`
 	IPEYEGatewayToken string `yaml:"-"`
@@ -91,43 +66,22 @@ type Config struct {
 	Log       Log       `yaml:"log"`
 }
 
-// Bitrix — параметры обращения к порталу.
+// Bitrix — обращение к порталу через bitrix-gateway.
 type Bitrix struct {
-	// Mode — источник данных рабочего цикла run: direct | gateway (флаг run --bitrix
-	// важнее). Диагностические команды всегда ходят напрямую.
-	Mode string `yaml:"mode"`
 	// GatewayTimeout — срок одного запроса к шлюзу (шлюз сам ждёт очередь лимита
 	// и повторяет чтение).
 	GatewayTimeout time.Duration `yaml:"gateway_timeout"`
-	RateLimitRPS   float64       `yaml:"rate_limit_rps"`
-	RateLimitBurst int           `yaml:"rate_limit_burst"`
-	MaxAttempts    int           `yaml:"max_attempts"`
-	RetryBaseDelay time.Duration `yaml:"retry_base_delay"`
-	RetryMaxDelay  time.Duration `yaml:"retry_max_delay"`
-	RequestTimeout time.Duration `yaml:"request_timeout"`
 	// DownloadTimeout — таймаут скачивания одного файла сделки.
 	DownloadTimeout time.Duration `yaml:"download_timeout"`
-	// DownloadIdleTimeout — обрыв попытки, если байты файла не идут дольше этого.
-	DownloadIdleTimeout time.Duration `yaml:"download_idle_timeout"`
 }
 
-// IPEYE — API личного кабинета IPEYE и ожидание псевдопользователя.
+// IPEYE — ЛК IPEYE через ipeye-gateway и ожидание псевдопользователя.
 type IPEYE struct {
-	// Mode — источник ЛК рабочего цикла run: direct | gateway (флаг run --ipeye
-	// важнее). Диагностические команды всегда ходят напрямую.
-	Mode string `yaml:"mode"`
 	// GatewayTimeout — срок одного запроса к шлюзу (создание через веб-ЛК — около
 	// десяти действий по 3 с плюс очередь).
 	GatewayTimeout time.Duration `yaml:"gateway_timeout"`
-	BaseURL        string        `yaml:"base_url"`
-	RateLimitRPS   float64       `yaml:"rate_limit_rps"`
-	RateLimitBurst int           `yaml:"rate_limit_burst"`
-	MaxAttempts    int           `yaml:"max_attempts"`
-	RetryBaseDelay time.Duration `yaml:"retry_base_delay"`
-	RetryMaxDelay  time.Duration `yaml:"retry_max_delay"`
-	RequestTimeout time.Duration `yaml:"request_timeout"`
-	// TestLogins — псевдопользователи, которых можно менять (пароль, удаление)
-	// вне боевого режима. Остальных — только в live.
+	// TestLogins — тестовые псевдопользователи (testdeals: логины тестовых сделок).
+	// Изменения вне боевого режима разрешает шлюз по своему списку.
 	TestLogins []string `yaml:"test_logins"`
 	// UserCheckInterval — как часто проверять, появился ли псевдопользователь
 	// (и исправлены ли его права).
@@ -141,11 +95,6 @@ type IPEYE struct {
 	// CreateVia — как создаётся псевдопользователь и выдаются недостающие права:
 	// lk — сервисом через веб-ЛК (ручные случаи — делом), todo — всегда делом сотруднику.
 	CreateVia string `yaml:"create_via"`
-	// LKURL — веб-интерфейс ЛК (ipeye_service/index.php); учётная запись — та же, что у API.
-	LKURL string `yaml:"lk_url"`
-	// LKUserGroup — группа псевдопользователей ЛК для новых жильцов (название;
-	// пусто — «Без группы»). Метка в списке ЛК, прав не даёт.
-	LKUserGroup string `yaml:"lk_user_group"`
 }
 
 // Способы создания псевдопользователя (ipeye.create_via).
@@ -162,13 +111,6 @@ type Requests struct {
 
 // Documents — проверка документов заявки (паспорт, выписка ЕГРН).
 type Documents struct {
-	// OCRMode — путь распознавания run: legacy (ocrsvc по ocr_url/paddle_url) |
-	// documents (сервис documents по VIDEO_ACCESS_DOCUMENTS_*); флаг run --ocr важнее.
-	OCRMode string `yaml:"ocr_mode"`
-	// OCRURL — локальный сервис распознавания (ocrsvc): паспорт, текст PDF, Tesseract.
-	OCRURL string `yaml:"ocr_url"`
-	// PaddleURL — экземпляр ocrsvc с движком paddle (отдельный venv); пусто — не используется.
-	PaddleURL string `yaml:"paddle_url"`
 	// EGRNEngine — движок OCR для фото/сканов ЕГРН: tesseract | paddle.
 	EGRNEngine string `yaml:"egrn_engine"`
 	// OCRPrep — предобработка фото/сканов перед Tesseract: basic | norm | adaptive.
@@ -176,7 +118,7 @@ type Documents struct {
 	// OCRLayout — раскладка текста Tesseract: auto | rows (строки страницы по вертикали).
 	OCRLayout string `yaml:"ocr_layout"`
 	// EGRNFallbackEngine — запасной OCR для фото/сканов ЕГРН, если основной не
-	// нашёл адрес или правообладателей: "" (выключен) | paddle (нужен paddle_url).
+	// нашёл адрес или правообладателей: "" (выключен) | paddle (нужен VIDEO_ACCESS_DOCUMENTS_PADDLE_URL).
 	EGRNFallbackEngine string `yaml:"egrn_fallback_engine"`
 	// EGRNFallbackMode — какие файлы перечитывать запасным OCR: needed — по
 	// одному, пока не останется причин REVIEW, которые он мог бы снять; all — все.
@@ -251,8 +193,8 @@ type Service struct {
 	// (сотрудник вписывает логин, если сгенерированный был занят).
 	LoginField string `yaml:"login_field"`
 	// MailSender — адрес общего ящика УК, с которого сотрудники пишут жильцам из
-	// воронки (шаг 7.11, mail-sender); отправитель писем сервиса в живом режиме
-	// (шаг 8). Пусто — не задан.
+	// воронки; отправитель писем сервиса в живом режиме (шаг 8; в шлюзе его задаёт
+	// политика). Пусто — не задан.
 	MailSender string `yaml:"mail_sender"`
 	// MailSenderName — имя отправителя в письмах сервиса: «<имя> <mail_sender>».
 	MailSenderName string `yaml:"mail_sender_name"`
@@ -268,7 +210,7 @@ type Service struct {
 	TemplatesDir string `yaml:"templates_dir"`
 	// DBPath — база состояния (SQLite).
 	DBPath string `yaml:"db_path"`
-	// HTTPAddr — /healthz и /metrics; только localhost. Пусто — не поднимать.
+	// HTTPAddr — /healthz, /readyz и /metrics; только localhost. Пусто — не поднимать.
 	HTTPAddr string `yaml:"http_addr"`
 	// LogFile — файл логов (JSON), дублирует консоль. Пусто — только консоль.
 	LogFile string `yaml:"log_file"`
@@ -330,40 +272,20 @@ type Log struct {
 func Default() Config {
 	return Config{
 		Bitrix: Bitrix{
-			Mode:                BitrixDirect,
-			GatewayTimeout:      5 * time.Minute,
-			RateLimitRPS:        2,
-			RateLimitBurst:      1,
-			MaxAttempts:         6,
-			RetryBaseDelay:      time.Second,
-			RetryMaxDelay:       30 * time.Second,
-			RequestTimeout:      60 * time.Second,
-			DownloadTimeout:     15 * time.Minute,
-			DownloadIdleTimeout: 45 * time.Second,
+			GatewayTimeout:  5 * time.Minute,
+			DownloadTimeout: 15 * time.Minute,
 		},
 		IPEYE: IPEYE{
-			Mode:              IPEYEDirect,
 			GatewayTimeout:    6 * time.Minute,
-			BaseURL:           "https://ipeye.ru/api/rest",
-			RateLimitRPS:      2,
-			RateLimitBurst:    1,
-			MaxAttempts:       4,
-			RetryBaseDelay:    time.Second,
-			RetryMaxDelay:     30 * time.Second,
-			RequestTimeout:    60 * time.Second,
 			TestLogins:        []string{"test_s8_1", "test_s8_2", "test_s8_3"},
 			UserCheckInterval: 2 * time.Minute,
 			RemindAfter:       24 * time.Hour,
 			RemindEvery:       24 * time.Hour,
 			TodoDeadline:      24 * time.Hour,
 			CreateVia:         CreateViaLK,
-			LKURL:             "https://www.ipeye.ru/ipeye_service/index.php",
-			LKUserGroup:       "users",
 		},
 		Requests: Requests{CategoryName: "КЛЮЧИ, ВИДЕО, СПРАВКИ"},
 		Documents: Documents{
-			OCRMode:             OCRLegacy,
-			OCRURL:              "http://127.0.0.1:8010",
 			EGRNEngine:          "tesseract",
 			OCRPrep:             "basic",
 			OCRLayout:           "auto",
@@ -438,122 +360,71 @@ func Load(configPath, envPath string, requireConfig bool) (Config, error) {
 		}
 	}
 
-	cfg.WebhookURL = strings.TrimSpace(os.Getenv(EnvWebhookURL))
-	cfg.GatewayURL = strings.TrimSpace(os.Getenv(EnvBitrixGatewayURL))
-	cfg.GatewayToken = strings.TrimSpace(os.Getenv(EnvBitrixGatewayToken))
-	cfg.IPEYELogin = strings.TrimSpace(os.Getenv(EnvIPEYELogin))
-	cfg.IPEYEPassword = os.Getenv(EnvIPEYEPassword)
+	cfg.BitrixGatewayURL = strings.TrimSpace(os.Getenv(EnvBitrixGatewayURL))
+	cfg.BitrixGatewayToken = strings.TrimSpace(os.Getenv(EnvBitrixGatewayToken))
 	cfg.IPEYEGatewayURL = strings.TrimSpace(os.Getenv(EnvIPEYEGatewayURL))
 	cfg.IPEYEGatewayToken = strings.TrimSpace(os.Getenv(EnvIPEYEGatewayToken))
 	cfg.DocumentsURL = strings.TrimSpace(os.Getenv(EnvDocumentsURL))
 	cfg.DocumentsPaddleURL = strings.TrimSpace(os.Getenv(EnvDocumentsPaddleURL))
 	cfg.DocumentsToken = strings.TrimSpace(os.Getenv(EnvDocumentsToken))
+	if v := strings.TrimSpace(os.Getenv(EnvDBPath)); v != "" {
+		cfg.Service.DBPath = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvHTTPAddr)); v != "" {
+		cfg.Service.HTTPAddr = v
+	}
 	return cfg, cfg.Validate()
 }
 
-// ErrNoWebhook — не задан B24_WEBHOOK_URL (командам без портала, например
-// report, это не мешает).
-var ErrNoWebhook = fmt.Errorf("не задан %s: укажите его в окружении или в файле .env", EnvWebhookURL)
-
-// ErrNoIPEYE — не заданы учётные данные ЛК IPEYE (нужны run и проверкам IPEYE).
-var ErrNoIPEYE = fmt.Errorf("не заданы %s и %s: укажите их в окружении или в файле .env", EnvIPEYELogin, EnvIPEYEPassword)
-
-// ErrNoGateway — не заданы адрес или токен шлюза для bitrix.mode: gateway.
-var ErrNoGateway = fmt.Errorf("bitrix.mode gateway: не заданы %s и %s (окружение или .env)",
+// ErrNoBitrixGateway — не заданы адрес или токен bitrix-gateway.
+var ErrNoBitrixGateway = fmt.Errorf("не заданы %s и %s: укажите их в окружении или в файле .env",
 	EnvBitrixGatewayURL, EnvBitrixGatewayToken)
 
-// RequireBitrix проверяет секреты выбранного источника данных Битрикс24:
-// вебхук (direct) или адрес и токен шлюза (gateway). Значения в ошибку не попадают.
-func (c Config) RequireBitrix(mode string) error {
-	switch mode {
-	case BitrixDirect:
-		if c.WebhookURL == "" {
-			return ErrNoWebhook
-		}
-	case BitrixGateway:
-		if c.GatewayURL == "" || c.GatewayToken == "" {
-			return ErrNoGateway
-		}
-	default:
-		return fmt.Errorf("bitrix.mode: ожидается direct или gateway, получено %q", mode)
+// RequireBitrix проверяет адрес и токен bitrix-gateway. Значения в ошибку не попадают.
+func (c Config) RequireBitrix() error {
+	if c.BitrixGatewayURL == "" || c.BitrixGatewayToken == "" {
+		return ErrNoBitrixGateway
 	}
 	return nil
 }
 
-// ErrNoIPEYEGateway — не заданы адрес или токен шлюза для ipeye.mode: gateway.
-var ErrNoIPEYEGateway = fmt.Errorf("ipeye.mode gateway: не заданы %s и %s (окружение или .env)",
+// ErrNoIPEYEGateway — не заданы адрес или токен ipeye-gateway.
+var ErrNoIPEYEGateway = fmt.Errorf("не заданы %s и %s: укажите их в окружении или в файле .env",
 	EnvIPEYEGatewayURL, EnvIPEYEGatewayToken)
 
-// RequireIPEYEMode проверяет секреты выбранного источника ЛК IPEYE: учётную
-// запись ЛК (direct) или адрес и токен шлюза (gateway). Значения в ошибку не попадают.
-func (c Config) RequireIPEYEMode(mode string) error {
-	switch mode {
-	case IPEYEDirect:
-		return c.RequireIPEYE()
-	case IPEYEGateway:
-		if c.IPEYEGatewayURL == "" || c.IPEYEGatewayToken == "" {
-			return ErrNoIPEYEGateway
-		}
-		return nil
-	}
-	return fmt.Errorf("ipeye.mode: ожидается direct или gateway, получено %q", mode)
-}
-
-// ErrNoDocuments — не заданы адрес или токен сервиса documents для ocr_mode: documents.
-var ErrNoDocuments = fmt.Errorf("documents.ocr_mode documents: не заданы %s и %s (окружение или .env)",
-	EnvDocumentsURL, EnvDocumentsToken)
-
-// RequireOCRMode проверяет настройки выбранного пути распознавания: для documents —
-// адрес и токен сервиса, а при запасном PaddleOCR — ещё адрес его экземпляра.
-// Значения в ошибку не попадают.
-func (c Config) RequireOCRMode(mode string) error {
-	switch mode {
-	case OCRLegacy:
-		return nil
-	case OCRDocuments:
-		if c.DocumentsURL == "" || c.DocumentsToken == "" {
-			return ErrNoDocuments
-		}
-		if c.Documents.EGRNFallbackEngine == "paddle" && c.DocumentsPaddleURL == "" {
-			return fmt.Errorf("documents.egrn_fallback_engine: paddle при ocr_mode documents требует %s", EnvDocumentsPaddleURL)
-		}
-		return nil
-	}
-	return fmt.Errorf("documents.ocr_mode: ожидается legacy или documents, получено %q", mode)
-}
-
-// RequireIPEYE — заданы ли учётные данные IPEYE. Значения в ошибку не попадают.
+// RequireIPEYE проверяет адрес и токен ipeye-gateway. Значения в ошибку не попадают.
 func (c Config) RequireIPEYE() error {
-	if c.IPEYELogin == "" || c.IPEYEPassword == "" {
-		return ErrNoIPEYE
+	if c.IPEYEGatewayURL == "" || c.IPEYEGatewayToken == "" {
+		return ErrNoIPEYEGateway
 	}
 	return nil
 }
 
-// Validate проверяет обязательные параметры. Значение вебхука в текст ошибки не попадает.
-// Отсутствие вебхука проверяется последним, чтобы остальные ошибки не терялись.
-func (c Config) Validate() error {
-	if err := c.validate(); err != nil {
-		return err
+// ErrNoDocuments — не заданы адрес или токен сервиса documents.
+var ErrNoDocuments = fmt.Errorf("не заданы %s и %s: укажите их в окружении или в файле .env",
+	EnvDocumentsURL, EnvDocumentsToken)
+
+// RequireDocuments проверяет адрес и токен сервиса documents, а при запасном
+// PaddleOCR — ещё адрес его экземпляра. Значения в ошибку не попадают.
+func (c Config) RequireDocuments() error {
+	if c.DocumentsURL == "" || c.DocumentsToken == "" {
+		return ErrNoDocuments
 	}
-	return c.RequireBitrix(c.Bitrix.Mode)
+	if c.Documents.EGRNFallbackEngine == "paddle" && c.DocumentsPaddleURL == "" {
+		return fmt.Errorf("documents.egrn_fallback_engine: paddle требует %s", EnvDocumentsPaddleURL)
+	}
+	return nil
+}
+
+// Validate проверяет параметры конфига. Адреса и токены сервисов проверяют
+// Require… — их требует не каждая команда.
+func (c Config) Validate() error {
+	return c.validate()
 }
 
 func (c Config) validate() error {
-	if c.Bitrix.RateLimitRPS <= 0 {
-		return errors.New("bitrix.rate_limit_rps должен быть больше 0")
-	}
-	if c.Bitrix.Mode != BitrixDirect && c.Bitrix.Mode != BitrixGateway {
-		return fmt.Errorf("bitrix.mode: ожидается direct или gateway, получено %q", c.Bitrix.Mode)
-	}
-	if c.Bitrix.GatewayTimeout <= 0 {
-		return errors.New("bitrix.gateway_timeout должен быть больше 0")
-	}
-	if c.Bitrix.MaxAttempts < 1 {
-		return errors.New("bitrix.max_attempts должен быть не меньше 1")
-	}
-	if c.Documents.OCRMode != OCRLegacy && c.Documents.OCRMode != OCRDocuments {
-		return fmt.Errorf("documents.ocr_mode: ожидается legacy или documents, получено %q", c.Documents.OCRMode)
+	if c.Bitrix.GatewayTimeout <= 0 || c.Bitrix.DownloadTimeout <= 0 {
+		return errors.New("bitrix.gateway_timeout и bitrix.download_timeout должны быть больше 0")
 	}
 	switch c.Documents.EGRNEngine {
 	case "tesseract", "paddle":
@@ -576,9 +447,6 @@ func (c Config) validate() error {
 		if c.Documents.EGRNEngine == "paddle" {
 			return errors.New("documents.egrn_fallback_engine: paddle уже основной движок")
 		}
-		if c.Documents.PaddleURL == "" {
-			return errors.New("documents.egrn_fallback_engine: paddle требует documents.paddle_url")
-		}
 	default:
 		return fmt.Errorf("documents.egrn_fallback_engine: ожидается пусто или paddle, получено %q", c.Documents.EGRNFallbackEngine)
 	}
@@ -596,14 +464,8 @@ func (c Config) validate() error {
 	if c.Documents.MaxFileMB <= 0 {
 		return errors.New("documents.max_file_mb должен быть больше 0")
 	}
-	if c.IPEYE.RateLimitRPS <= 0 || c.IPEYE.MaxAttempts < 1 {
-		return errors.New("ipeye: rate_limit_rps > 0 и max_attempts >= 1")
-	}
 	if c.IPEYE.UserCheckInterval < time.Second || c.IPEYE.RemindAfter <= 0 || c.IPEYE.RemindEvery <= 0 || c.IPEYE.TodoDeadline <= 0 {
 		return errors.New("ipeye: user_check_interval >= 1s, remind_after, remind_every и todo_deadline > 0")
-	}
-	if c.IPEYE.Mode != IPEYEDirect && c.IPEYE.Mode != IPEYEGateway {
-		return fmt.Errorf("ipeye.mode: ожидается direct или gateway, получено %q", c.IPEYE.Mode)
 	}
 	if c.IPEYE.GatewayTimeout <= 0 {
 		return errors.New("ipeye.gateway_timeout должен быть больше 0")

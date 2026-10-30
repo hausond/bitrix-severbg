@@ -6,7 +6,7 @@ import (
 
 	dgw "bitrix-auto/clients/go/documents"
 
-	"ipeye-access/internal/docs"
+	"bitrix-auto/services/video-access/internal/domain/docs"
 )
 
 // meta — служебные поля ответа (время, размеры страниц) для замеров evaluate.
@@ -15,7 +15,7 @@ type meta struct {
 	images                     []dgw.ImageInfo
 }
 
-// addStat пишет замер (docs.WithStats), как docs.OCRService: без содержимого документа.
+// addStat пишет замер (docs.WithStats) без содержимого документа.
 func addStat(ctx context.Context, op string, data []byte, elapsed time.Duration, m meta) {
 	st := docs.StatsFrom(ctx)
 	if st == nil {

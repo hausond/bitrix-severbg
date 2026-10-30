@@ -17,8 +17,8 @@ import (
 
 	igw "bitrix-auto/clients/go/ipeye-gateway"
 
-	"ipeye-access/internal/actions"
-	"ipeye-access/internal/ipeye"
+	"bitrix-auto/services/video-access/internal/domain/actions"
+	"bitrix-auto/services/video-access/internal/domain/ipeye"
 )
 
 // Caller — имя вызывающего в ключах идемпотентности (как токен IPEYE_GW_TOKEN_VIDEO_ACCESS).

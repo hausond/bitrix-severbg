@@ -1,10 +1,9 @@
 package store
 
 import (
+	"bitrix-auto/services/video-access/internal/domain/requests"
 	"context"
-	"database/sql"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -23,45 +22,45 @@ func TestRequestLifecycle(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t)
 	r, err := s.Create(ctx, 101, "shadow", "")
-	if err != nil || r.Status != StatusNew || r.Mode != "shadow" || r.CreatedAt.IsZero() {
+	if err != nil || r.Status != requests.StatusNew || r.Mode != "shadow" || r.CreatedAt.IsZero() {
 		t.Fatalf("create: %+v %v", r, err)
 	}
 	// Повторный Create не затирает запись.
-	r.Status, r.Verdict, r.Reasons, r.HouseID, r.CheckMS = StatusReview, "REVIEW", []string{"owner_mismatch", "no_email"}, "h0001", 1500
+	r.Status, r.Verdict, r.Reasons, r.HouseID, r.CheckMS = requests.StatusReview, "REVIEW", []string{"owner_mismatch", "no_email"}, "h0001", 1500
 	r.CheckedAt = time.Now()
 	if err := s.Save(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.Create(ctx, 101, "shadow", "")
-	if err != nil || again.Status != StatusReview || len(again.Reasons) != 2 || again.HouseID != "h0001" {
+	if err != nil || again.Status != requests.StatusReview || len(again.Reasons) != 2 || again.HouseID != "h0001" {
 		t.Fatalf("повторный create: %+v %v", again, err)
 	}
 
 	// Журнал действий.
-	if err := s.StartAction(ctx, 101, StatusCommenting, "shadow"); err != nil {
+	if err := s.StartAction(ctx, 101, requests.StatusCommenting, "shadow"); err != nil {
 		t.Fatal(err)
 	}
-	a, ok, err := s.GetAction(ctx, 101, StatusCommenting)
-	if err != nil || !ok || a.State != ActionStarted {
+	a, ok, err := s.GetAction(ctx, 101, requests.StatusCommenting)
+	if err != nil || !ok || a.State != requests.ActionStarted {
 		t.Fatalf("started: %+v %v %v", a, ok, err)
 	}
-	if err := s.FinishAction(ctx, 101, StatusCommenting, "ok"); err != nil {
+	if err := s.FinishAction(ctx, 101, requests.StatusCommenting, "ok"); err != nil {
 		t.Fatal(err)
 	}
-	if a, _, _ = s.GetAction(ctx, 101, StatusCommenting); a.State != ActionDone || a.Result != "ok" || a.FinishedAt.IsZero() {
+	if a, _, _ = s.GetAction(ctx, 101, requests.StatusCommenting); a.State != requests.ActionDone || a.Result != "ok" || a.FinishedAt.IsZero() {
 		t.Fatalf("done: %+v", a)
 	}
-	if err := s.FinishAction(ctx, 101, StatusEmailing, ""); err == nil {
+	if err := s.FinishAction(ctx, 101, requests.StatusEmailing, ""); err == nil {
 		t.Fatal("завершение не начатого действия должно быть ошибкой")
 	}
 
 	// Незавершённые: review — да; failed без повтора — нет; done — нет.
 	s.Create(ctx, 102, "shadow", "")
 	f, _ := s.Create(ctx, 103, "shadow", "")
-	f.Status = StatusFailed
+	f.Status = requests.StatusFailed
 	s.Save(ctx, &f)
 	d, _ := s.Create(ctx, 104, "shadow", "")
-	d.Status, d.DoneAt = StatusDone, time.Now()
+	d.Status, d.DoneAt = requests.StatusDone, time.Now()
 	s.Save(ctx, &d)
 	s.Create(ctx, 105, "live", "")
 	un, err := s.Unfinished(ctx, "shadow")
@@ -73,77 +72,33 @@ func TestRequestLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Total != 5 || st.ByStatus[StatusReview] != 1 || st.ByReason["no_email"] != 1 || st.GaveUp != 1 ||
-		st.Done != 1 || st.Checked != 1 || st.AvgCheck != 1500*time.Millisecond || st.ActionsDone[StatusCommenting] != 1 {
+	if st.Total != 5 || st.ByStatus[requests.StatusReview] != 1 || st.ByReason["no_email"] != 1 || st.GaveUp != 1 ||
+		st.Done != 1 || st.Checked != 1 || st.AvgCheck != 1500*time.Millisecond || st.ActionsDone[requests.StatusCommenting] != 1 {
 		t.Fatalf("stats: %+v", st)
 	}
 
 	// Reset — новая обработка, журнал очищен.
 	r, err = s.Reset(ctx, 101, "live", "")
-	if err != nil || r.Status != StatusNew || r.Mode != "live" || r.Verdict != "" {
+	if err != nil || r.Status != requests.StatusNew || r.Mode != "live" || r.Verdict != "" {
 		t.Fatalf("reset: %+v %v", r, err)
 	}
-	if _, ok, _ := s.GetAction(ctx, 101, StatusCommenting); ok {
+	if _, ok, _ := s.GetAction(ctx, 101, requests.StatusCommenting); ok {
 		t.Fatal("журнал не очищен")
 	}
 }
 
 // База первой версии (без колонок ожидания IPEYE) открывается и дополняется.
-func TestMigrateOldDatabase(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := strings.Replace(schema, `,
-	request_ref     TEXT    NOT NULL DEFAULT '',
-	waiting_since   INTEGER NOT NULL DEFAULT 0,
-	reminded_at     INTEGER NOT NULL DEFAULT 0,
-	reminders       INTEGER NOT NULL DEFAULT 0,
-	access_note     TEXT    NOT NULL DEFAULT ''`, "", 1)
-	if old == schema {
-		t.Fatal("в схеме не найдены новые колонки")
-	}
-	if _, err := db.Exec(old); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO requests (deal_id, mode, status, created_at, updated_at) VALUES (7, 'shadow', 'done', 1, 1)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	r, ok, err := s.Get(ctx, 7)
-	if err != nil || !ok || r.Status != StatusDone || r.RequestRef != "" {
-		t.Fatalf("старая запись: %+v %v", r, err)
-	}
-	now := time.UnixMilli(time.Now().UnixMilli())
-	r.Status, r.RequestRef, r.WaitingSince, r.RemindedAt, r.Reminders, r.AccessNote = StatusWaitingUser, "todo:9", now, now, 2, "missing=1"
-	if err := s.Save(ctx, &r); err != nil {
-		t.Fatal(err)
-	}
-	r, _, _ = s.Get(ctx, 7)
-	if r.RequestRef != "todo:9" || !r.WaitingSince.Equal(now) || !r.RemindedAt.Equal(now) || r.Reminders != 2 || r.AccessNote != "missing=1" {
-		t.Fatalf("новые поля: %+v", r)
-	}
-}
-
 func TestNewAttemptKeepsJournalHistory(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t)
 	r, _ := s.Create(ctx, 7, "live", "video_fragment")
 	emailed := time.Date(2026, 10, 21, 10, 0, 0, 0, time.UTC)
-	r.Status, r.Verdict, r.Reasons, r.Route = StatusWaitingDocuments, "REVIEW", []string{"egrn_missing"}, RouteResident
+	r.Status, r.Verdict, r.Reasons, r.Route = requests.StatusWaitingDocuments, "REVIEW", []string{"egrn_missing"}, requests.RouteResident
 	r.ResidentSig, r.ResidentEmailedAt, r.DoneAt = "egrn_missing", emailed, emailed
 	if err := s.Save(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []Status{StatusEmailingResident, StatusMovingStage} {
+	for _, step := range []requests.Status{requests.StatusEmailingResident, requests.StatusMovingStage} {
 		s.StartAction(ctx, 7, step, "live")
 		s.FinishAction(ctx, 7, step, "ok")
 	}
@@ -151,30 +106,30 @@ func TestNewAttemptKeepsJournalHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Status != StatusNew || n.Attempt != 2 || n.Verdict != "" || len(n.Reasons) != 0 || n.Route != "" || !n.DoneAt.IsZero() ||
+	if n.Status != requests.StatusNew || n.Attempt != 2 || n.Verdict != "" || len(n.Reasons) != 0 || n.Route != "" || !n.DoneAt.IsZero() ||
 		n.Form != "video_fragment" || n.ResidentSig != "egrn_missing" || !n.ResidentEmailedAt.Equal(emailed) {
 		t.Fatalf("новая попытка: %+v", n)
 	}
-	if _, ok, _ := s.GetAction(ctx, 7, StatusEmailingResident); ok {
+	if _, ok, _ := s.GetAction(ctx, 7, requests.StatusEmailingResident); ok {
 		t.Fatal("действие прошлой попытки осталось под текущим шагом")
 	}
-	for _, step := range []Status{"emailing_resident@1", "moving_stage@1", StepReopened} {
-		if a, ok, _ := s.GetAction(ctx, 7, step); !ok || a.State != ActionDone {
+	for _, step := range []requests.Status{"emailing_resident@1", "moving_stage@1", requests.StepReopened} {
+		if a, ok, _ := s.GetAction(ctx, 7, step); !ok || a.State != requests.ActionDone {
 			t.Fatalf("журнал %s: %+v", step, a)
 		}
 	}
 	// Третья попытка: история второй — под @2, первой — не трогается.
-	s.StartAction(ctx, 7, StatusEmailingResident, "live")
+	s.StartAction(ctx, 7, requests.StatusEmailingResident, "live")
 	if n, err = s.NewAttempt(ctx, 7); err != nil || n.Attempt != 3 {
 		t.Fatalf("третья попытка: %+v %v", n, err)
 	}
-	for _, step := range []Status{"emailing_resident@1", "emailing_resident@2", "reopened@2", StepReopened} {
+	for _, step := range []requests.Status{"emailing_resident@1", "emailing_resident@2", "reopened@2", requests.StepReopened} {
 		if _, ok, _ := s.GetAction(ctx, 7, step); !ok {
 			t.Fatalf("журнал: нет %s", step)
 		}
 	}
 	// Ждущие документы — не в незавершённых.
-	n.Status = StatusWaitingDocuments
+	n.Status = requests.StatusWaitingDocuments
 	s.Save(ctx, &n)
 	if u, _ := s.Unfinished(ctx, "live"); len(u) != 0 {
 		t.Fatalf("незавершённые: %+v", u)

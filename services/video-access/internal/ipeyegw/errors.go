@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"ipeye-access/internal/ipeye"
+	"bitrix-auto/services/video-access/internal/domain/ipeye"
 )
 
 // problemBody — ответ шлюза об ошибке (RFC 9457): код и detail без ПДн.

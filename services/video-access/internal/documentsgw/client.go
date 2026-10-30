@@ -15,13 +15,13 @@ import (
 
 	dgw "bitrix-auto/clients/go/documents"
 
-	"ipeye-access/internal/docs"
+	"bitrix-auto/services/video-access/internal/domain/docs"
 )
 
 // MaxTimeout — предел срока одного запроса к сервису (стандарт §7: распознавание — до 300 с).
 const MaxTimeout = 5 * time.Minute
 
-// maxResponseBytes — предел читаемого ответа (тексты страниц), как у старого клиента.
+// maxResponseBytes — предел читаемого ответа (тексты страниц).
 const maxResponseBytes = 32 << 20
 
 // Options — настройки клиента сервиса documents.
@@ -36,7 +36,7 @@ type Options struct {
 }
 
 // Client — распознавание через сервис documents. Безопасен для горутин; With… —
-// копии с другими параметрами (как у docs.OCRService).
+// копии с другими параметрами.
 type Client struct {
 	api    *dgw.Client
 	host   string
@@ -119,7 +119,7 @@ func (c *Client) WithPassportMaxSide(px int) *Client {
 	return &cp
 }
 
-// Name — движок OCR текста с параметрами, как у docs.OCRService (ключ кэша распознавания).
+// Name — движок OCR текста с параметрами (ключ кэша распознавания).
 func (c *Client) Name() string {
 	name := c.engine
 	if c.engine == "tesseract" {
