@@ -6,7 +6,7 @@
 # образе нет: токены вызывающих — переменные окружения контейнера (DOCUMENTS_TOKEN_<CALLER>).
 # Файлы документов — только в памяти; /tmp в контейнере монтируется как tmpfs (compose).
 
-ARG PYTHON_IMAGE=python:3.12.14-slim-bookworm
+ARG PYTHON_IMAGE=python:3.12.14-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.6
 
 FROM ${UV_IMAGE} AS uv
@@ -25,7 +25,7 @@ COPY pyproject.toml uv.lock README.md ./
 FROM deps AS build-main
 RUN uv sync --frozen --no-dev --extra main --no-install-project
 COPY src/ src/
-RUN uv sync --frozen --no-dev --extra main && \
+RUN uv sync --frozen --no-dev --no-editable --extra main && \
     # Веса RussianDocsOCR: список и sha256 — в models.lock.json закреплённого коммита.
     /app/.venv/bin/rdocs-fetch-models
 # rus.traineddata — tessdata_best, тег 4.1.0 (тот же файл, что в установке на Windows).
@@ -35,10 +35,14 @@ ADD --checksum=sha256:b617eb6830ffabaaa795dd87ea7fd251adfe9cf0efe05eb9a2e8128b77
 
 # ---------- набор PaddleOCR ----------
 FROM deps AS build-paddle
+# Загрузка моделей ниже импортирует cv2 (opencv-contrib-python, сборка с GUI) и paddle: те же системные
+# библиотеки, что в итоговом образе paddle.
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libgl1 libglib2.0-0t64 && \
+    rm -rf /var/lib/apt/lists/*
 RUN uv sync --frozen --no-dev --extra paddle --no-install-project
 COPY src/ src/
 ENV PADDLE_PDX_CACHE_HOME=/opt/paddlex
-RUN uv sync --frozen --no-dev --extra paddle && \
+RUN uv sync --frozen --no-dev --no-editable --extra paddle && \
     # Модели PaddleOCR (те же имена, что в adapters/paddle.py) — в /opt/paddlex.
     /app/.venv/bin/python -c "from documents.adapters.paddle import PaddleModel, PaddleOptions; \
 PaddleModel(PaddleOptions(det_model='PP-OCRv5_mobile_det', mkldnn=True, cpu_threads=1)).load()"
@@ -57,7 +61,7 @@ ENTRYPOINT ["python", "-m", "documents.main"]
 
 FROM runtime AS paddle
 # opencv-contrib-python (зависимость PaddleX) — сборка с GUI: нужны libGL и glib.
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 &&     rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0t64 &&     rm -rf /var/lib/apt/lists/*
 COPY --from=build-paddle /app/.venv /app/.venv
 COPY --from=build-paddle /opt/paddlex /opt/paddlex
 ENV DOCUMENTS_ENGINES=paddle DOCUMENTS_PORT=8011 DOCUMENTS_WARMUP=true \
@@ -67,7 +71,7 @@ EXPOSE 8011
 
 # Последняя цель — сборка без --target даёт основной образ.
 FROM runtime AS main
-# Tesseract из Debian (bookworm — 5.3) с eng и osd; rus — из tessdata_best.
+# Tesseract из Debian (trixie — 5.5) с eng и osd; rus — из tessdata_best.
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=build-main /opt/tessdata/rus.traineddata /opt/tessdata/rus.traineddata
