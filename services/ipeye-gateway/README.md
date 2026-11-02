@@ -60,7 +60,7 @@ docker build -f services/ipeye-gateway/Dockerfile -t ipeye-gateway .
 | `IPEYE_GW_LK_URL` | `https://www.ipeye.ru/ipeye_service/index.php` | адрес веб-ЛК |
 | `IPEYE_GW_LK_USER_GROUP` | пусто («Без группы») | группа псевдопользователей ЛК для новых жильцов (название) |
 | `IPEYE_GW_TOKEN_<CALLER>` | — (хотя бы один) | токен вызывающего: `VIDEO_ACCESS` → `video-access` — **секрет** |
-| `IPEYE_GW_ADDR` | `0.0.0.0:8080` | адрес HTTP API |
+| `IPEYE_GW_ADDR` | `127.0.0.1:8084` | адрес HTTP API (в образе — `0.0.0.0:8080`, `ENV` в Dockerfile) |
 | `IPEYE_GW_DB_PATH` | `/data/ipeye-gateway.db` | база шлюза (каталог создаётся) |
 | `IPEYE_GW_SNAPSHOT_TTL` | `30s` | срок кэша снимка (`0` — без кэша) |
 | `IPEYE_GW_WRITE_MODE` | `off` | `off` \| `test_logins` \| `all` |
@@ -73,8 +73,14 @@ docker build -f services/ipeye-gateway/Dockerfile -t ipeye-gateway .
 | `IPEYE_GW_MAX_BODY_KB` | `64` | предел тела запроса (больше — `413 payload_too_large`) |
 | `IPEYE_GW_IDEMPOTENCY_TTL` | `24h` | срок хранения ключей идемпотентности (не меньше 24 ч) |
 | `IPEYE_GW_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `DEPLOY_ROLE_FILE` | `%ProgramData%\bitrix-auto\deploy-role` (Windows), `/etc/bitrix-auto/deploy-role` | файл роли машины (общий для всех сервисов, без префикса) |
 
 Конфиг проверяется при старте; ошибка называет параметр, но не значение.
+
+**Роль машины** — свойство машины, а не репозитория и не `.env`: файл вне репозитория (`DEPLOY_ROLE_FILE`) с
+одним словом `reference` (эталонный компьютер) или `production` (боевой сервер); в контейнере он монтируется только
+на чтение. Нет файла или в нём другое — роль `dev` (предупреждение в журнале). В роли `dev` шлюз **не стартует** с
+`IPEYE_GW_WRITE_MODE=all`; `off` и `test_logins` разрешены везде. Роль пишется в журнал при старте (`deploy_role`).
 
 ## Защиты записи
 

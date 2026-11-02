@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/ipeye-gateway/internal/domain"
 )
 
@@ -48,6 +49,10 @@ const DefaultLKURL = "https://www.ipeye.ru/ipeye_service/index.php"
 // MinLKInterval — веб-ЛК: не чаще одного действия в 3 с (стандарт §7).
 const MinLKInterval = 3 * time.Second
 
+// DefaultAddr — адрес HTTP API по умолчанию: только локальный запуск. В образе
+// Docker — IPEYE_GW_ADDR=0.0.0.0:8080 (ENV в Dockerfile).
+const DefaultAddr = "127.0.0.1:8084"
+
 // Config — настройки шлюза. Секреты — Login, Password, LKLogin, LKPassword (не
 // логировать и не печатать); токены вызывающих читает bearer.FromEnv.
 type Config struct {
@@ -77,6 +82,8 @@ type Config struct {
 	MaxBodyBytes   int64
 	IdempotencyTTL time.Duration
 	LogLevel       string
+	// DeployRole — роль машины (файл вне репозитория): в роли dev запись all запрещена.
+	DeployRole deployrole.Result
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -90,7 +97,7 @@ func Load(getenv func(string) string) (Config, error) {
 		APIURL:      strings.TrimSpace(getenv(EnvAPIURL)),
 		LKURL:       orDefault(getenv(EnvLKURL), DefaultLKURL),
 		LKUserGroup: strings.TrimSpace(getenv(EnvLKUserGroup)),
-		Addr:        orDefault(getenv(EnvAddr), "0.0.0.0:8080"),
+		Addr:        orDefault(getenv(EnvAddr), DefaultAddr),
 		DBPath:      orDefault(getenv(EnvDBPath), "/data/ipeye-gateway.db"),
 		LogLevel:    orDefault(getenv(EnvLogLevel), "info"),
 	}
@@ -110,7 +117,21 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
+	c.DeployRole = deployrole.Load(getenv)
+	if err := CheckDeployRole(c.DeployRole.Role, c.Guard.Mode()); err != nil {
+		return Config{}, err
+	}
 	return c, nil
+}
+
+// CheckDeployRole — защита «запись all только на эталоне»: на машине с ролью dev
+// режим записи all запрещён (off и test_logins — везде).
+func CheckDeployRole(role deployrole.Role, mode domain.WriteMode) error {
+	if mode == domain.WriteAll && !role.AllowsLiveAll() {
+		return fmt.Errorf("%s=all запрещён на машине с ролью %s (роль — файл %s; all — только reference и production)",
+			EnvWriteMode, role, deployrole.EnvFile)
+	}
+	return nil
 }
 
 func (c *Config) loadNumbers(getenv func(string) string) error {

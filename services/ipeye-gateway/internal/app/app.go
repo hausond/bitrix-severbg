@@ -177,7 +177,11 @@ func serve(ctx context.Context, srv *http.Server, ln net.Listener, log *slog.Log
 func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 	test := cfg.Guard.TestLogins()
 	sort.Strings(test)
+	if cfg.DeployRole.Warning != "" {
+		log.Warn(cfg.DeployRole.Warning, "deploy_role", string(cfg.DeployRole.Role), "deploy_role_file", cfg.DeployRole.Path)
+	}
 	log.Info("шлюз запущен", "addr", cfg.Addr, "callers", callers, "write_mode", string(cfg.Guard.Mode()),
+		"deploy_role", string(cfg.DeployRole.Role),
 		"test_logins", test, "snapshot_ttl_ms", cfg.SnapshotTTL.Milliseconds(), "lk_interval_ms", cfg.LKInterval.Milliseconds(),
 		"lk_max_wait_ms", cfg.LKMaxWait.Milliseconds(), "lk_user_group", cfg.LKUserGroup, "db", cfg.DBPath)
 	if cfg.Guard.Mode() != domain.WriteOff {

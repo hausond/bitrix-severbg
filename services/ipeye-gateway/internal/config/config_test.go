@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/ipeye-gateway/internal/domain"
 )
 
@@ -32,7 +33,7 @@ func TestLoad_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Addr != "0.0.0.0:8080" || c.DBPath != "/data/ipeye-gateway.db" || c.SnapshotTTL != 30*time.Second ||
+	if c.Addr != "127.0.0.1:8084" || c.DBPath != "/data/ipeye-gateway.db" || c.SnapshotTTL != 30*time.Second ||
 		c.LKInterval != 3*time.Second || c.LKMaxWait != 2*time.Minute || c.WriteTimeout != 5*time.Minute ||
 		c.IdempotencyTTL != 24*time.Hour || c.MaxBodyBytes != 64<<10 || c.LKURL != DefaultLKURL || c.APIRate != 2 {
 		t.Errorf("значения по умолчанию: %+v", c)
@@ -114,5 +115,41 @@ func TestLoadDotEnv_DoesNotOverride(t *testing.T) {
 	_ = os.WriteFile(bad, []byte("NOEQUALS\n"), 0o600)
 	if err := LoadDotEnv(bad); err == nil {
 		t.Error("строка без = — ошибка")
+	}
+}
+
+func TestLoad_DeployRoleGuard(t *testing.T) {
+	dir := t.TempDir()
+	roleFile := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	missing := filepath.Join(dir, "missing")
+	cases := []struct {
+		name, roleFile, mode string
+		wantErr              bool
+		wantRole             deployrole.Role
+	}{
+		{"no_file_all_refused", missing, "all", true, ""},
+		{"garbage_all_refused", roleFile("junk", "referenc"), "all", true, ""},
+		{"reference_all_allowed", roleFile("ref", "reference"), "all", false, deployrole.RoleReference},
+		{"production_all_allowed", roleFile("prod", "production\r\n"), "all", false, deployrole.RoleProduction},
+		{"no_file_test_logins_allowed", missing, "test_logins", false, deployrole.RoleDev},
+		{"no_file_off_allowed", missing, "off", false, deployrole.RoleDev},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := Load(env(map[string]string{EnvWriteMode: c.mode, EnvTestLogins: "test_s10_1",
+				deployrole.EnvFile: c.roleFile}))
+			if (err != nil) != c.wantErr {
+				t.Fatalf("ошибка %v, ожидалась %t", err, c.wantErr)
+			}
+			if err == nil && cfg.DeployRole.Role != c.wantRole {
+				t.Errorf("роль %s, ожидалась %s", cfg.DeployRole.Role, c.wantRole)
+			}
+		})
 	}
 }
