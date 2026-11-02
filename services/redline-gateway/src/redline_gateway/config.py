@@ -5,11 +5,11 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from redline_gateway.domain.guards import validate_test_plates
 
@@ -40,7 +40,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, extra="ignore")
 
-    host: str = "0.0.0.0"  # noqa: S104
+    host: str = "127.0.0.1"
     port: int = Field(default=8086, ge=1, le=65535)
     cameras_path: Path = Path("cameras.yaml")
     db_path: Path = Path("data/redline_gateway.db")
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     camera_password: str = ""
 
     write_mode: str = "off"
-    test_plates: list[str] = Field(default_factory=list)
+    test_plates: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     log_level: str = "INFO"
     request_timeout: float = Field(default=10.0, gt=0)
@@ -68,10 +68,15 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_test_plates(cls, v: Any) -> list[str]:
         if isinstance(v, str):
-            parts = [p.strip() for p in v.split(",") if p.strip()]
+            parts = [p.strip().strip("[]'\"") for p in v.split(",") if p.strip().strip("[]'\"")]
             return parts
         if isinstance(v, list):
-            return [str(p).strip() for p in v if str(p).strip()]
+            cleaned: list[str] = []
+            for p in v:
+                s = str(p).strip().strip("[]'\"")
+                if s:
+                    cleaned.append(s)
+            return cleaned
         return []
 
     def validate_startup(self) -> None:
@@ -84,6 +89,17 @@ class Settings(BaseSettings):
                 self.test_plates = validate_test_plates(self.test_plates)
             except ValueError as exc:
                 raise ConfigError(str(exc)) from exc
+
+        if self.write_mode == "all":
+            from redline_gateway.deployrole import load_deploy_role
+
+            role_res = load_deploy_role()
+            if not role_res.allows_live_all:
+                msg = (
+                    f"Режим записи REDLINE_GW_WRITE_MODE='all' разрешён только на машине "
+                    f"с ролью reference или production (текущая роль: {role_res.role})"
+                )
+                raise ConfigError(msg)
 
 
 def load_caller_tokens(environ: Mapping[str, str] | None = None) -> dict[str, str]:

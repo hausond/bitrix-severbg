@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from actions import apply_op
 from cameras import api_plates, api_plates_details
-from parking_backup import make_backup
+from parking_backup import make_backup, restore_backup
 from redline_gateway_adapter import is_gateway_mode
 
 
@@ -145,3 +145,39 @@ def test_make_backup_routes_via_gateway(tmp_path) -> None:
                 assert cam["ok"] is True
                 assert cam["plates"] == mock_plates
                 assert len(cam["details"]) == 1
+
+
+def test_restore_backup_routes_via_gateway(tmp_path) -> None:
+    store = MagicMock()
+    backup_file = tmp_path / "parking-backup-test.json"
+    backup_data = {
+        "meta": {"created": "2026-11-02T12:00:00", "cameras": 1},
+        "cameras": [{
+            "camera_id": "cam-mkr17-1",
+            "name": "Строение 1 (мкр. 17)",
+            "host": "192.0.2.18",
+            "ok": True,
+            "plates": ["A000AA00", "B000BB00"],
+            "details": [{"Id": "B000BB00", "Owner": "Тест", "Phone": "+7 900 000-11-22"}],
+        }],
+    }
+    with open(backup_file, "w", encoding="utf-8") as fh:
+        json.dump(backup_data, fh)
+
+    # На камере сейчас только A000AA00; B000BB00 отсутствует и должен быть добавлен через шлюз
+    with (
+        patch.dict(os.environ, {"REDLINE_TRANSPORT": "gateway"}),
+        patch("redline_gateway_adapter.gateway_api_plates", return_value=(["A000AA00"], "")),
+        patch(
+            "redline_gateway_adapter.gateway_apply_op",
+            return_value={"ok": True, "result": "ok", "message": "добавлен B000BB00"},
+        ) as mock_op,
+    ):
+        res = restore_backup(store, str(backup_file), camera_id="cam-mkr17-1", dry_run=False)
+        assert res["added"] == 1
+        assert res["errors"] == 0
+        mock_op.assert_called_once()
+        _args, kwargs = mock_op.call_args
+        assert kwargs["cam_id"] == "cam-mkr17-1"
+        assert kwargs["op"] == "add"
+        assert kwargs["plate"] == "B000BB00"

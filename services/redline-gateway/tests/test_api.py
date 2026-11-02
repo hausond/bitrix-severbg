@@ -23,7 +23,13 @@ def fake_cam() -> Iterator[FakeCameraServer]:
 
 
 @pytest.fixture
-def client(fake_cam: FakeCameraServer, tmp_path: Path) -> Iterator[TestClient]:
+def client(
+    fake_cam: FakeCameraServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    role_file = tmp_path / "deploy-role"
+    role_file.write_text("reference\n", encoding="utf-8")
+    monkeypatch.setenv("DEPLOY_ROLE_FILE", str(role_file))
+
     db_file = tmp_path / "test_api.db"
     settings = Settings(
         db_path=db_file,

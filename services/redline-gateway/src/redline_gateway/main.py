@@ -39,10 +39,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     store = getattr(app.state, "idempotency_store", None) or IdempotencyStore(settings.db_path)
     pool = getattr(app.state, "camera_pool", None) or CameraPool(settings, cameras)
 
+    from redline_gateway.deployrole import load_deploy_role
+
+    role_res = load_deploy_role()
     app.state.settings = settings
     app.state.caller_tokens = caller_tokens
     app.state.idempotency_store = store
     app.state.camera_pool = pool
+    app.state.deploy_role = role_res.role.value
 
     logger.info(
         "Сервис redline-gateway успешно запущен",
@@ -50,6 +54,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "cameras_count": len(cameras),
             "write_mode": settings.write_mode,
             "port": settings.port,
+            "deploy_role": role_res.role.value,
         },
     )
     try:

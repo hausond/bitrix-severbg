@@ -29,14 +29,14 @@ uv run pytest
 ### Проверка типов и линтеров:
 ```bash
 uv run ruff check .
-uv run mypy src tests
+uv run mypy --strict src tests
 ```
 
 ## Переменные окружения
 
 | Переменная | Описание | По умолчанию |
 |---|---|---|
-| `REDLINE_GW_HOST` | IP-адрес для прослушивания | `0.0.0.0` |
+| `REDLINE_GW_HOST` | IP-адрес для прослушивания | `127.0.0.1` (в Docker `0.0.0.0`) |
 | `REDLINE_GW_PORT` | Порт сервиса | `8086` |
 | `REDLINE_GW_CAMERAS_PATH` | Путь к файлу со списком камер YAML | `cameras.yaml` |
 | `REDLINE_GW_DB_PATH` | Путь к локальной SQLite БД идемпотентности | `data/redline_gateway.db` |
