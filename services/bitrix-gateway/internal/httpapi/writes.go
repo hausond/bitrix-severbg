@@ -87,11 +87,14 @@ func (s *Server) idempotent(ctx context.Context, op domain.Operation, key, targe
 // writeDeal читает сделку и проверяет запись в неё: воронка, режим записи,
 // реестр тестовых объектов (сделка и, для письма, получатель).
 func (s *Server) writeDeal(ctx context.Context, dealID, contactID int64) (bitrix.Deal, error) {
+	if err := policy(ctx).AllowDeal(dealID); err != nil {
+		return bitrix.Deal{}, err
+	}
 	d, err := s.dealFor(ctx, dealID)
 	if err != nil {
 		return bitrix.Deal{}, err
 	}
-	t := domain.WriteTarget{CategoryID: d.CategoryID, ContactID: contactID}
+	t := domain.WriteTarget{DealID: dealID, CategoryID: d.CategoryID, ContactID: contactID}
 	if t.IsTestDeal, err = s.o.Store.IsTestObject(ctx, store.KindDeal, dealID); err != nil {
 		return bitrix.Deal{}, err
 	}
@@ -126,6 +129,9 @@ func (s *Server) UpdateDealStage(ctx context.Context, req gen.UpdateDealStageReq
 	if err := policy(ctx).AllowTargetStage(target); err != nil {
 		return nil, err
 	}
+	if err := policy(ctx).AllowDeal(req.DealId); err != nil {
+		return nil, err // белый список — до ключа идемпотентности и без обращения к порталу
+	}
 	return s.idempotent(ctx, domain.OpUpdateDealStage, req.Params.IdempotencyKey, dealTarget(req.DealId), req.Body,
 		func(ctx context.Context) (jsonResponse, error) {
 			d, err := s.writeDeal(ctx, req.DealId, 0)
@@ -157,6 +163,9 @@ func (s *Server) CreateDealComment(ctx context.Context, req gen.CreateDealCommen
 	}
 	if err := checkText("text", req.Body.Text, 1, 20000); err != nil {
 		return nil, err
+	}
+	if err := policy(ctx).AllowDeal(req.DealId); err != nil {
+		return nil, err // белый список — до ключа идемпотентности и без обращения к порталу
 	}
 	return s.idempotent(ctx, domain.OpCreateDealComment, req.Params.IdempotencyKey, dealTarget(req.DealId), req.Body,
 		func(ctx context.Context) (jsonResponse, error) {
@@ -191,6 +200,9 @@ func (s *Server) SendDealEmail(ctx context.Context, req gen.SendDealEmailRequest
 	to := strings.TrimSpace(string(m.To))
 	if strings.Count(to, "@") != 1 || strings.ContainsAny(to, " \t,;<>") {
 		return nil, invalid("to: ожидается один адрес")
+	}
+	if err := policy(ctx).AllowDeal(req.DealId); err != nil {
+		return nil, err // белый список — до ключа идемпотентности и без обращения к порталу
 	}
 	return s.idempotent(ctx, domain.OpSendDealEmail, req.Params.IdempotencyKey, dealTarget(req.DealId), m,
 		func(ctx context.Context) (jsonResponse, error) {
@@ -260,6 +272,9 @@ func (s *Server) CreateDealTodo(ctx context.Context, req gen.CreateDealTodoReque
 		}
 		assignee = *t.AssigneeId
 	}
+	if err := policy(ctx).AllowDeal(req.DealId); err != nil {
+		return nil, err // белый список — до ключа идемпотентности и без обращения к порталу
+	}
 	return s.idempotent(ctx, domain.OpCreateDealTodo, req.Params.IdempotencyKey, dealTarget(req.DealId), t,
 		func(ctx context.Context) (jsonResponse, error) {
 			d, err := s.writeDeal(ctx, req.DealId, 0)
@@ -284,6 +299,9 @@ func (s *Server) CompleteDealTodo(ctx context.Context, req gen.CompleteDealTodoR
 		return nil, err
 	}
 	target := dealTarget(req.DealId) + ":todo:" + itoa(req.TodoId)
+	if err := policy(ctx).AllowDeal(req.DealId); err != nil {
+		return nil, err // белый список — до ключа идемпотентности и без обращения к порталу
+	}
 	return s.idempotent(ctx, domain.OpCompleteDealTodo, req.Params.IdempotencyKey, target, nil,
 		func(ctx context.Context) (jsonResponse, error) {
 			d, err := s.writeDeal(ctx, req.DealId, 0)

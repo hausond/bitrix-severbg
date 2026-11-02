@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,8 @@ func TestNewPolicy_Validation(t *testing.T) {
 		{"negative_category", "video-access", func(s *PolicySpec) { s.Categories = []int64{-1} }},
 		{"bad_stage", "video-access", func(s *PolicySpec) { s.TargetStages = []string{"C5 NEW"} }},
 		{"bad_mode", "video-access", func(s *PolicySpec) { s.WriteMode = "everything" }},
+		{"zero_deal_id", "video-access", func(s *PolicySpec) { s.DealIDs = []int64{9001, 0} }},
+		{"negative_deal_id", "video-access", func(s *PolicySpec) { s.DealIDs = []int64{-9001} }},
 		{"negative_assignee", "video-access", func(s *PolicySpec) { s.TodoAssigneeID = -5 }},
 		{"email_without_sender", "video-access", func(s *PolicySpec) { s.Email.Address = "" }},
 		{"email_two_addresses", "video-access", func(s *PolicySpec) { s.Email.Address = "a@example.com,b@example.com" }},
@@ -159,6 +162,41 @@ func TestPolicy_AllowWrite(t *testing.T) {
 				t.Errorf("ожидался отказ, получено %v", err)
 			}
 		})
+	}
+}
+
+func TestPolicy_AllowDeal(t *testing.T) {
+	open := mustPolicy(t, videoSpec())
+	if err := open.AllowDeal(9001); err != nil {
+		t.Errorf("без deal_ids — любая сделка: %v", err)
+	}
+	s := videoSpec()
+	s.DealIDs = []int64{9001, 9002}
+	p := mustPolicy(t, s)
+	if err := p.AllowDeal(9002); err != nil {
+		t.Errorf("сделка из списка: %v", err)
+	}
+	err := p.AllowDeal(9003)
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("сделка вне списка: ожидался отказ, получено %v", err)
+	} else if !strings.Contains(err.Error(), "9003") || !strings.Contains(err.Error(), "deal_ids") {
+		t.Errorf("причина отказа: %q", err.Error())
+	}
+	if err := (Policy{}).AllowDeal(9001); err != nil {
+		t.Errorf("нулевая политика: deal_ids не задан, отказ даёт режим записи: %v", err)
+	}
+}
+
+func TestPolicy_AllowWrite_DealIDs(t *testing.T) {
+	s := videoSpec()
+	s.WriteMode = "all"
+	s.DealIDs = []int64{9001}
+	p := mustPolicy(t, s)
+	if err := p.AllowWrite(WriteTarget{DealID: 9001, CategoryID: 5}); err != nil {
+		t.Errorf("сделка из списка: %v", err)
+	}
+	if err := p.AllowWrite(WriteTarget{DealID: 9002, CategoryID: 5}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("сделка вне списка в режиме all: ожидался отказ, получено %v", err)
 	}
 }
 

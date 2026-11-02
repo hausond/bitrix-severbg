@@ -51,7 +51,9 @@ type PolicySpec struct {
 	Categories   []int64
 	TargetStages []string
 	WriteMode    string // пусто — off
-	Email        EmailSender
+	// DealIDs — белый список сделок для записи; пусто — ограничений нет.
+	DealIDs []int64
+	Email   EmailSender
 	// TodoAssigneeID — ответственный дела, если в запросе не задан (0 — владелец вебхука).
 	TodoAssigneeID int64
 }
@@ -63,6 +65,7 @@ type Policy struct {
 	categories     map[int64]bool
 	stages         map[string]bool
 	mode           WriteMode
+	dealIDs        map[int64]bool // пусто — ограничений нет
 	email          EmailSender
 	todoAssigneeID int64
 }
@@ -79,7 +82,7 @@ func NewPolicy(caller string, s PolicySpec) (Policy, error) {
 		return Policy{}, fmt.Errorf("вызывающий %q: ожидается kebab-case (video-access)", caller)
 	}
 	p := Policy{Caller: caller, operations: map[Operation]bool{}, categories: map[int64]bool{},
-		stages: map[string]bool{}, email: s.Email, todoAssigneeID: s.TodoAssigneeID}
+		stages: map[string]bool{}, dealIDs: map[int64]bool{}, email: s.Email, todoAssigneeID: s.TodoAssigneeID}
 	for _, name := range s.Operations {
 		op := Operation(strings.TrimSpace(name))
 		if !op.IsKnown() {
@@ -98,6 +101,12 @@ func NewPolicy(caller string, s PolicySpec) (Policy, error) {
 			return Policy{}, fmt.Errorf("%s: стадия %q: ожидается STATUS_ID вида C5:NEW", caller, st)
 		}
 		p.stages[st] = true
+	}
+	for _, id := range s.DealIDs {
+		if id <= 0 {
+			return Policy{}, fmt.Errorf("%s: deal_ids: сделка %d: ожидается положительный id", caller, id)
+		}
+		p.dealIDs[id] = true
 	}
 	switch WriteMode(s.WriteMode) {
 	case "", WriteOff:
@@ -194,8 +203,18 @@ func (p Policy) AllowTargetStage(stage string) error {
 	return nil
 }
 
+// AllowDeal — сделка входит в белый список deal_ids вызывающего (нет списка — любая).
+// Проверяется до обращения к порталу: сделка не из списка — отказ без чтения сделки.
+func (p Policy) AllowDeal(id int64) error {
+	if len(p.dealIDs) > 0 && !p.dealIDs[id] {
+		return deny("сделка %d не входит в deal_ids политики вызывающего %s", id, p.Caller)
+	}
+	return nil
+}
+
 // WriteTarget — во что пишется запись в сделку.
 type WriteTarget struct {
+	DealID     int64
 	CategoryID int64
 	IsTestDeal bool // сделка — в реестре тестовых объектов
 	// ContactID — получатель письма (0 — запись не письмо).
@@ -204,8 +223,11 @@ type WriteTarget struct {
 }
 
 // AllowWrite — запись в сделку (стадия, комментарий, письмо, дело) разрешена
-// режимом записи и воронкой сделки.
+// режимом записи, белым списком сделок и воронкой сделки.
 func (p Policy) AllowWrite(t WriteTarget) error {
+	if err := p.AllowDeal(t.DealID); err != nil {
+		return err
+	}
 	switch p.WriteMode() {
 	case WriteOff:
 		return deny("запись выключена (режим off)")

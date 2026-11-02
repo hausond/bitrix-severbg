@@ -38,8 +38,13 @@ callers:
     todo_assignee_id: 0
 
   parking:
-    # Поток «Парковки» (10.7): воронка 1. Пока parking ходит в портал своим клиентом, токена у него нет.
-    endpoints: [listCategories, listStages, listDealFields, listDeals, getDeal, listDealProductRows, getContact]
+    # Поток «Парковки» (10.7): воронка 1, B24_TRANSPORT=gateway в парковках (токен — BITRIX_GW_TOKEN_PARKING).
+    endpoints: [listCategories, listStages, listDealFields, listDeals, getDeal, listDealProductRows, getContact,
+                updateDealStage]
     categories: [1]
-    target_stages: []
+    # Исполнено: вход в C1:WON запускает письмо жильцу (автоматизация портала).
+    target_stages: ["C1:WON"]
     write_mode: "off"
+    # Белый список сделок для записи (бывший B24_WRITE_WHITELIST парковок): нет ключа или пусто — любые сделки
+    # разрешённых воронок; задан — запись только в эти сделки, остальные — 403 без обращения к порталу.
+    # deal_ids: [999001]

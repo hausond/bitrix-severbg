@@ -63,6 +63,7 @@ type envOptions struct {
 	maxWait     time.Duration
 	testObjects bool
 	testSources map[int64]bool
+	dealIDs     []int64
 }
 
 func newEnv(t *testing.T, o envOptions) *env {
@@ -96,7 +97,8 @@ func newEnv(t *testing.T, o envOptions) *env {
 			"createDealComment", "sendDealEmail", "createDealTodo", "completeDealTodo", "listDealProductRows",
 			"createTestContact", "createTestDeal", "deleteTestDeal"},
 		Categories: []int64{5}, TargetStages: []string{"C5:UC_10SFAP", "C5:FINAL_INVOICE"}, WriteMode: o.mode,
-		Email: domain.EmailSender{Address: "sender@example.com", Name: "УК Пример", ResponsibleID: 89},
+		DealIDs: o.dealIDs,
+		Email:   domain.EmailSender{Address: "sender@example.com", Name: "УК Пример", ResponsibleID: 89},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -283,6 +285,41 @@ func TestUpdateStage_TestObjectsOnlyRegistered(t *testing.T) {
 	resp, _ = e.do("PATCH", "/v1/deals/9001/stage", videoToken, "video-access:deal:9001:moving_stage:2", stageBody("C5:WON"))
 	if resp.StatusCode != 403 {
 		t.Errorf("стадия вне политики: %d", resp.StatusCode)
+	}
+}
+
+func TestWrites_DealIDsWhitelist(t *testing.T) {
+	e := newEnv(t, envOptions{mode: "all", dealIDs: []int64{9001}})
+	e.portal.OnJSON("crm.item.update", `{"item":{"id":9001}}`)
+	e.portal.OnJSON("crm.timeline.comment.add", `701`)
+	for _, w := range []struct {
+		method, path, key string
+		body              any
+	}{
+		{"PATCH", "/v1/deals/9002/stage", "video-access:deal:9002:moving_stage:1", stageBody("C5:UC_10SFAP")},
+		{"POST", "/v1/deals/9002/comments", "video-access:deal:9002:commenting:1", map[string]string{"text": "текст example"}},
+		{"POST", "/v1/deals/9002/emails", "video-access:deal:9002:emailing:1",
+			map[string]any{"to": "resident@example.com", "contact_id": 77, "subject": "example", "html": "example"}},
+		{"POST", "/v1/deals/9002/todos", "video-access:deal:9002:todo:1",
+			map[string]any{"title": "example", "deadline": "2026-11-03T09:00:00Z"}},
+		{"POST", "/v1/deals/9002/todos/55/complete", "video-access:deal:9002:todo-done:1", nil},
+	} {
+		resp, body := e.do(w.method, w.path, videoToken, w.key, w.body)
+		if resp.StatusCode != 403 || code(t, body) != "forbidden_by_guard" {
+			t.Errorf("%s %s: %d %s", w.method, w.path, resp.StatusCode, body)
+		}
+	}
+	if n := len(e.portal.Calls("")); n != 0 {
+		t.Errorf("сделка вне deal_ids: обращений к порталу %d, ожидалось 0", n)
+	}
+	resp, body := e.do("PATCH", "/v1/deals/9001/stage", videoToken, "video-access:deal:9001:moving_stage:1", stageBody("C5:UC_10SFAP"))
+	if resp.StatusCode != 200 || len(e.portal.Calls("crm.item.update")) != 1 {
+		t.Errorf("сделка из deal_ids: %d %s", resp.StatusCode, body)
+	}
+	// Отказ не занимает ключ: после добавления сделки в список тот же ключ сработал бы.
+	resp, _ = e.do("PATCH", "/v1/deals/9002/stage", videoToken, "video-access:deal:9002:moving_stage:1", stageBody("C5:UC_10SFAP"))
+	if resp.StatusCode != 403 {
+		t.Errorf("повтор вне списка: %d", resp.StatusCode)
 	}
 }
 

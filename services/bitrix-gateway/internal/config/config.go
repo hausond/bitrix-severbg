@@ -174,6 +174,7 @@ type policyEntry struct {
 	Categories     []int64  `yaml:"categories"`
 	TargetStages   []string `yaml:"target_stages"`
 	WriteMode      string   `yaml:"write_mode"`
+	DealIDs        []int64  `yaml:"deal_ids"`
 	TodoAssigneeID int64    `yaml:"todo_assignee_id"`
 	Email          struct {
 		Sender        string `yaml:"sender"`
@@ -206,7 +207,7 @@ func LoadPolicies(path string) (Policies, error) {
 	for caller, e := range pf.Callers {
 		p, err := domain.NewPolicy(caller, domain.PolicySpec{
 			Operations: e.Endpoints, Categories: e.Categories, TargetStages: e.TargetStages,
-			WriteMode: e.WriteMode, TodoAssigneeID: e.TodoAssigneeID,
+			WriteMode: e.WriteMode, DealIDs: e.DealIDs, TodoAssigneeID: e.TodoAssigneeID,
 			Email: domain.EmailSender{Address: e.Email.Sender, Name: e.Email.SenderName, ResponsibleID: e.Email.ResponsibleID},
 		})
 		if err != nil {

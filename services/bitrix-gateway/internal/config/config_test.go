@@ -90,12 +90,25 @@ func TestLoadPolicies_Errors(t *testing.T) {
 		"no_test_category": strings.Replace(examplePolicy, "test_category_id: 5\n", "", 1),
 		"no_callers":       "test_category_id: 5\n",
 		"bad_mode":         strings.Replace(examplePolicy, `write_mode: "off"`, `write_mode: "maybe"`, 1),
+		"bad_deal_ids":     examplePolicy + "    deal_ids: [9001, 0]\n",
+		"deal_ids_strings": examplePolicy + "    deal_ids: [abc]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := LoadPolicies(writePolicy(t, body)); err == nil {
 				t.Fatal("ожидалась ошибка")
 			}
 		})
+	}
+}
+
+func TestLoadPolicies_DealIDs(t *testing.T) {
+	p, err := LoadPolicies(writePolicy(t, examplePolicy+"    deal_ids: [9001, 9002]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := p.ByCaller["video-access"]
+	if v.AllowDeal(9001) != nil || v.AllowDeal(9003) == nil {
+		t.Errorf("deal_ids не применён: 9001 → %v, 9003 → %v", v.AllowDeal(9001), v.AllowDeal(9003))
 	}
 }
 
@@ -108,6 +121,16 @@ func TestLoadPolicies_ExampleFile(t *testing.T) {
 		if p.ByCaller[caller].WriteMode() != domain.WriteOff {
 			t.Errorf("%s: в примере запись должна быть выключена", caller)
 		}
+	}
+	parking := p.ByCaller["parking"]
+	if err := parking.AllowOperation(domain.OpUpdateDealStage); err != nil {
+		t.Errorf("parking: перевод стадии: %v", err)
+	}
+	if err := parking.AllowTargetStage("C1:WON"); err != nil {
+		t.Errorf("parking: целевая стадия C1:WON: %v", err)
+	}
+	if err := parking.AllowDeal(1); err != nil {
+		t.Errorf("parking: в примере deal_ids не задан: %v", err)
 	}
 }
 
