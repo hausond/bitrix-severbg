@@ -1,0 +1,12 @@
+# Файлы, которых нет в git, но без которых часть «Видео» в Docker не запустится.
+# Переносит deploy/sync-local-files.ps1 (по scp, содержимое не выводит; права — только у пользователя).
+# Формат: путь от корня репозитория; «?» в начале — необязательный файл; после «#» — пояснение.
+
+services/bitrix-gateway/.env       # вебхук Битрикс24 и токен вызывающего video-access (BITRIX_GW_TOKEN_VIDEO_ACCESS)
+services/ipeye-gateway/.env        # учётная запись ЛК IPEYE, адрес API и токен вызывающего video-access
+services/documents/.env            # токен вызывающего video-access (DOCUMENTS_TOKEN_VIDEO_ACCESS), один на оба экземпляра
+services/video-access/.env         # токены video-access к шлюзам и documents, токен панели (VIDEO_ACCESS_TOKEN_PANEL)
+services/video-access/config.yaml  # рабочий конфиг video-access (формы, отправитель писем, тестовые логины) — /app/config.yaml
+services/video-access/houses.yaml  # справочник домов (адреса без квартир, группы IPEYE) — /app/houses.yaml
+? services/bitrix-gateway/policy.yaml  # политика шлюза с настоящим отправителем писем; нет — policy.example.yaml (запись off)
+? deploy/.env                      # переменные подстановки compose (без секретов); нет — значения по умолчанию

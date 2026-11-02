@@ -1,0 +1,49 @@
+# Черновик (bitrix-auto-stage): поверх compose.yaml.
+#   docker compose -p bitrix-auto-stage -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d --build
+#
+# - Порты — только 127.0.0.1 и смещённые (81xx; 8100 на эталонном ПК занят), чтобы не пересекаться с эталоном.
+# - Принудительно теневой режим: значения ниже заданы в environment/command/volumes и важнее services/*/.env —
+#   запись в шлюзах выключена, тестовые объекты и тестовые логины пусты, video-access запускается с --shadow.
+# - Файл роли машины не монтируется: в контейнерах роль dev.
+
+name: bitrix-auto-stage
+
+services:
+  bitrix-gateway:
+    environment:
+      BITRIX_GW_TEST_OBJECTS: "off"
+      BITRIX_GW_TEST_SOURCE_DEALS: ""
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    volumes:
+      # Политика из репозитория: write_mode off у всех вызывающих.
+      - type: bind
+        source: ../services/bitrix-gateway/policy.example.yaml
+        target: /etc/bitrix-gateway/policy.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8183:8080"
+
+  ipeye-gateway:
+    environment:
+      IPEYE_GW_WRITE_MODE: "off"
+      IPEYE_GW_TEST_LOGINS: ""
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8184:8080"
+
+  documents:
+    ports:
+      - "127.0.0.1:8110:8010"
+
+  documents-paddle:
+    ports:
+      - "127.0.0.1:8111:8011"
+
+  video-access:
+    command: ["--shadow"]
+    environment:
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8182:8082"

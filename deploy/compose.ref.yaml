@@ -1,0 +1,82 @@
+# Эталон (bitrix-auto-ref): поверх compose.yaml. Запуск — только deploy/release.ps1 <тег>.
+#
+# - Порты — только 127.0.0.1 (8080, 8050 и 8100 на эталонном ПК заняты чужими процессами).
+# - Роль машины: файл монтируется только на чтение. release.ps1 передаёт DEPLOY_ROLE_HOST_FILE =
+#   %ProgramData%\bitrix-auto\deploy-role, если такой файл есть; иначе — deploy/deploy-role.dev (слово dev),
+#   поэтому в контейнер всегда попадает файл, а не созданный Docker каталог, и без файла роли сервисы видят dev.
+# - Политика bitrix-gateway: services/bitrix-gateway/policy.yaml, если он перенесён (release.ps1 передаёт
+#   BITRIX_GW_POLICY_HOST_FILE), иначе policy.example.yaml из репозитория (запись off).
+# - Portainer — один на машину, только здесь; доступ — через ssh -L (deploy/README.md).
+
+name: bitrix-auto-ref
+
+x-role-file: &role-file
+  type: bind
+  source: ${DEPLOY_ROLE_HOST_FILE:-./deploy-role.dev}
+  target: /etc/bitrix-auto/deploy-role
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  bitrix-gateway:
+    volumes:
+      - *role-file
+      - type: bind
+        source: ${BITRIX_GW_POLICY_HOST_FILE:-../services/bitrix-gateway/policy.example.yaml}
+        target: /etc/bitrix-gateway/policy.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8083:8080"
+
+  ipeye-gateway:
+    volumes:
+      - *role-file
+    ports:
+      - "127.0.0.1:8084:8080"
+
+  documents:
+    ports:
+      - "127.0.0.1:8010:8010"
+
+  documents-paddle:
+    ports:
+      - "127.0.0.1:8011:8011"
+
+  video-access:
+    volumes:
+      - *role-file
+    ports:
+      - "127.0.0.1:8082:8082"
+
+  # Веб-управление Docker для администратора. Видит переменные окружения всех контейнеров —
+  # доступ к нему равен доступу ко всем секретам. Стеки в веб-интерфейсе не правятся.
+  portainer:
+    image: portainer/portainer-ce:2.45.2-alpine
+    command: ["--http-disabled"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer-data:/data
+    ports:
+      - "127.0.0.1:9443:9443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--no-check-certificate", "https://127.0.0.1:9443/api/system/status"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    mem_limit: 256m
+    cpus: 0.5
+
+volumes:
+  portainer-data:

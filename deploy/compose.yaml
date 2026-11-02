@@ -1,0 +1,205 @@
+# Часть «Видео»: bitrix-gateway, ipeye-gateway, documents (две цели), video-access.
+# Отдельно не запускается — только с оверлеем машины (порты, режимы, Portainer):
+#   черновик: docker compose -p bitrix-auto-stage -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d --build
+#   эталон:   deploy/release.ps1 <тег>  (compose.yaml + compose.ref.yaml, проект bitrix-auto-ref)
+#
+# Секреты — services/<сервис>/.env (в git не попадают, перенос — deploy/sync-local-files.ps1). Ключ
+# environment ниже важнее env_file: адреса, пути и порты в контейнере задаются здесь, а не в .env.
+# Между сервисами — только сеть проекта по именам сервисов (docs/architecture.md, раздел 4).
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  restart: unless-stopped
+  logging: *logging
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  bitrix-gateway:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: services/bitrix-gateway/Dockerfile
+      args:
+        VERSION: ${BITRIX_AUTO_VERSION:-dev}
+    env_file:
+      - path: ../services/bitrix-gateway/.env
+        required: true
+    environment:
+      BITRIX_GW_ADDR: 0.0.0.0:8080
+      BITRIX_GW_DB_PATH: /data/bitrix-gateway.db
+      BITRIX_GW_POLICY_FILE: /etc/bitrix-gateway/policy.yaml
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    volumes:
+      - bitrix-gateway-data:/data
+      - type: bind
+        source: ../services/bitrix-gateway/policy.example.yaml
+        target: /etc/bitrix-gateway/policy.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/bitrix-gateway", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Замер 10.8a: пик 67 МиБ за прогон по архиву.
+    mem_limit: 256m
+    cpus: 0.5
+
+  ipeye-gateway:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: services/ipeye-gateway/Dockerfile
+      args:
+        VERSION: ${BITRIX_AUTO_VERSION:-dev}
+    env_file:
+      - path: ../services/ipeye-gateway/.env
+        required: true
+    environment:
+      IPEYE_GW_ADDR: 0.0.0.0:8080
+      IPEYE_GW_DB_PATH: /data/ipeye-gateway.db
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    volumes:
+      - ipeye-gateway-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/ipeye-gateway", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    # Замер 10.8a: пик 21 МиБ за прогон по архиву.
+    mem_limit: 128m
+    cpus: 0.5
+
+  # Паспорт (RussianDocsOCR), Tesseract, текстовый слой PDF. Документы — только в памяти, /tmp — tmpfs.
+  documents:
+    <<: *hardening
+    build:
+      context: ../services/documents
+      target: main
+    env_file:
+      - path: ../services/documents/.env
+        required: true
+    environment:
+      DOCUMENTS_HOST: 0.0.0.0
+      DOCUMENTS_PORT: "8010"
+      DOCUMENTS_ENGINES: passport,tesseract,pdf
+      DOCUMENTS_TESSERACT_CMD: tesseract
+      DOCUMENTS_TESSDATA_DIR: /opt/tessdata
+      DOCUMENTS_WARMUP: "true"
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    # Замер 10.8a: в простое 1,3–2,8 ГиБ, пик 3,0 ГиБ при пределе 3 ГБ и 2 CPU за прогон по архиву.
+    mem_limit: 4g
+    cpus: 2
+
+  # Запасной PaddleOCR для сканов ЕГРН (отдельная цель сборки: наборы зависимостей конфликтуют).
+  documents-paddle:
+    <<: *hardening
+    build:
+      context: ../services/documents
+      target: paddle
+    env_file:
+      - path: ../services/documents/.env
+        required: true
+    environment:
+      DOCUMENTS_HOST: 0.0.0.0
+      DOCUMENTS_PORT: "8011"
+      DOCUMENTS_ENGINES: paddle
+      DOCUMENTS_TESSERACT_CMD: tesseract
+      DOCUMENTS_TESSDATA_DIR: ""
+      DOCUMENTS_WARMUP: "true"
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8011/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    # Замер 10.8a: в простое 0,25 ГиБ, пик 1,3 ГиБ и 2 CPU за прогон по архиву.
+    mem_limit: 3g
+    cpus: 2
+
+  video-access:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: services/video-access/Dockerfile
+      args:
+        VERSION: ${BITRIX_AUTO_VERSION:-dev}
+    # Теневой режим: боевой режим по всем сделкам не реализован и в этой сборке не включается.
+    command: ["--shadow"]
+    env_file:
+      - path: ../services/video-access/.env
+        required: true
+    environment:
+      VIDEO_ACCESS_HTTP_ADDR: 0.0.0.0:8082
+      VIDEO_ACCESS_DB_PATH: /data/ipeye-access.db
+      VIDEO_ACCESS_BITRIX_GW_URL: http://bitrix-gateway:8080
+      VIDEO_ACCESS_IPEYE_GW_URL: http://ipeye-gateway:8080
+      VIDEO_ACCESS_DOCUMENTS_URL: http://documents:8010
+      VIDEO_ACCESS_DOCUMENTS_PADDLE_URL: http://documents-paddle:8011
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+      # Прежние переменные прямых клиентов (до 10.5a): video-access их не читает, а секреты шлюзов ему не
+      # положены — если они остались в его .env, здесь они затираются пустыми значениями.
+      B24_WEBHOOK_URL: ""
+      IPEYE_LOGIN: ""
+      IPEYE_PASSWORD: ""
+    volumes:
+      - video-access-data:/data
+      - type: bind
+        source: ../services/video-access/config.yaml
+        target: /app/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../services/video-access/houses.yaml
+        target: /app/houses.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    # service.log_file дублирует журнал в файл (logs/ipeye-access.log); в контейнере журнал — stdout
+    # (json-file с ротацией), файл — во временной памяти с пределом.
+    tmpfs:
+      - /app/logs:size=64m,uid=10001,gid=10001,mode=0700
+    depends_on:
+      bitrix-gateway:
+        condition: service_healthy
+      ipeye-gateway:
+        condition: service_healthy
+      documents:
+        condition: service_healthy
+      documents-paddle:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/video-access", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    # Замер 10.8a: пик 59 МиБ за прогон по архиву (120 заявок), процессор — меньше 1 %.
+    mem_limit: 256m
+    cpus: 0.5
+
+volumes:
+  bitrix-gateway-data:
+  ipeye-gateway-data:
+  video-access-data:
