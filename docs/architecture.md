@@ -105,7 +105,7 @@
 | `POST /v1/deals/{id}/emails` | `crm.activity.add` (`TYPE_ID=4`, `DIRECTION=2`, `COMPLETED=Y`) | отправитель и ответственный — из политики вызывающего; копия себе выключена |
 | `POST /v1/deals/{id}/todos` | `crm.activity.todo.add` | |
 | `POST /v1/deals/{id}/todos/{todo_id}/complete` | `crm.activity.update` (`COMPLETED=Y`) | |
-| `/v1/test/*` | `crm.contact.add/update/delete`, `crm.item.add/delete` | только при `BITRIX_GW_TEST_OBJECTS=on` и только для объектов из реестра тестовых объектов шлюза |
+| `/v1/test/*` | `crm.contact.add/update/delete`, `crm.item.add/delete` | только при `BITRIX_GW_TEST_OBJECTS=on` и только для объектов из реестра тестовых объектов шлюза; документы в тестовые сделки шлюз копирует сам (`copy_files`) и только из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (с 10.5b) |
 
 Защиты в шлюзе: whitelist методов (как `allowedMethods` сейчас), политика вызывающего, общий лимит **2 запроса/с на портал** с очередью и таймаутом ожидания (`429 upstream_rate_limited` + `Retry-After`), маскирование вебхука, **тела запросов и ответов не логируются** (в письме с доступом — пароль жильца).
 
@@ -154,6 +154,21 @@
 
 Ручные действия (повторить письмо, повторить попытку) — в шаге 11.
 
+Сделано в 10.5b (`services/video-access`, README сервиса): сервер — oapi-codegen strict-server из
+`api/video-access.v1.yaml`, Bearer `VIDEO_ACCESS_TOKEN_PANEL`, `X-Request-ID` и `problem+json` — `libs/go`; порт 8082
+(в образе `0.0.0.0:8082`). `/healthz` — всегда `200`, `/readyz` — база и `/readyz` шлюзов и `documents` плюс итог
+последнего цикла, `503` с перечнем. `POST /v1/cycles` — `202`, цикл идёт или поставлен — `409 conflict`; ключи
+идемпотентности — в базе сервиса (миграция `0002_idempotency_keys`). Уточнение контракта (совместимое): поле
+`deploy_role` в `GET /v1/status`. Поля заявки со свободным текстом в API не отдаются.
+
+**Защита «боевой режим только на эталоне» (уточнение, 10.5b).** Роль машины — файл вне репозитория
+(`DEPLOY_ROLE_FILE`; по умолчанию `%ProgramData%\bitrix-auto\deploy-role` на Windows и `/etc/bitrix-auto/deploy-role`
+на Linux, в контейнер — только на чтение) со словом `reference` или `production`; нет файла или другое — `dev`. В
+роли `dev` `bitrix-gateway` не стартует, если у вызывающего `write_mode: all` (режим записи — в файле политик, общей
+переменной нет), `ipeye-gateway` — с `IPEYE_GW_WRITE_MODE=all`, `video-access` — с `service.mode: live`; режимы
+`off`, `test_objects`, `test_logins` и живая проверка тестовых сделок разрешены везде. Роль — в журнале при старте и в
+`GET /v1/status`. Чтение роли — общий пакет `libs/go/deployrole` (раздел 4).
+
 ### 3.5. `parking`, `redline-gateway`, `panel`
 
 Контракты ведёт поток «Парковки»: `api/parking.v1.yaml`, `api/redline-gateway.v1.yaml`, `api/panel.v1.yaml` (сюда переезжает `docs/openapi/panel-v1.yaml`).
@@ -178,7 +193,7 @@
 - **Таймауты клиентов:** по умолчанию 10 с; `documents` — до 300 с (конфиг).
 - **`504 outcome_unknown`** — вызывающий не повторяет, а сверяет состояние (журнал автомата `video-access` уже так работает).
 - **ПДн:** шлюзы не логируют тела; `documents` не логирует тексты; пароль жильца живёт только в памяти `video-access` и в теле запроса к шлюзу.
-- **Общие Go-пакеты HTTP-инфраструктуры** — модуль `libs/go`: `problem` (RFC 9457), `reqid` (`X-Request-ID`), `bearer` (проверка токена за постоянное время), `accesslog`. Бизнес-логики там нет. Это дополнение к §1 стандарта — внести в `engineering-standards.md` в подшаге 10.1.
+- **Общие Go-пакеты HTTP-инфраструктуры** — модуль `libs/go`: `problem` (RFC 9457), `reqid` (`X-Request-ID`), `bearer` (проверка токена за постоянное время), `accesslog`, а также `deployrole` — проверка роли машины при старте (с 10.5b, раздел 3.4). Бизнес-логики там нет. Это дополнение к §1 стандарта — внести в `engineering-standards.md` в подшаге 10.1.
 - **Переходный лимит Битрикс24:** пока `parking` ходит в портал своим клиентом, лимит `bitrix-gateway` — 1 запрос/с и лимит `parking` — 1 запрос/с (вместе ≤ 2).
 
 ---
@@ -194,7 +209,7 @@ Bitrix-auto/                     # git: GitHub hausond/bitrix-auto (приват
 ├── api/                         # OpenAPI — источник истины
 ├── clients/go/<service>/        # генерирует владелец контракта
 ├── clients/python/<service>/    # генерирует владелец контракта
-├── libs/go/                     # problem, reqid, bearer, accesslog
+├── libs/go/                     # problem, reqid, bearer, accesslog, deployrole
 ├── services/
 │   ├── bitrix-gateway/          # поток «Видео»
 │   ├── ipeye-gateway/           # поток «Видео»
@@ -284,6 +299,7 @@ Bitrix-auto/                     # git: GitHub hausond/bitrix-auto (приват
 | Логи | драйвер `json-file` с `max-size` и `max-file` |
 | Оповещения | о падении сервиса и о непрошедших проверках (например, Uptime Kuma или письмо); Prometheus и Grafana — по желанию позже |
 | Секреты | один `.env` на сервере с правами только для владельца; в git — `deploy/.env.example` |
+| Роль машины | файл `/etc/bitrix-auto/deploy-role` (`production` на боевом сервере, `reference` на эталоне; на компьютере разработчика файла нет — `dev`), монтируется в контейнеры только на чтение; без него запись `all` в шлюзах и боевой режим `video-access` не включаются (раздел 3.4) |
 | Обновление | `git pull` + `docker compose up -d --build` по команде администратора; автоматическое обновление образов не используется |
 | Управление через веб | **Portainer** (закреплённая версия образа, не `latest`) — только для администратора: отдельный пароль, доступ только с его компьютера (в разработке — порт только на `127.0.0.1`, на боевом сервере — ограничение по IP в nginx), не для операторов. Он видит переменные окружения всех контейнеров, поэтому доступ к нему = доступ ко всем секретам. Источник истины — `deploy/compose.yaml` в git, правки стеков в веб-интерфейсе не делаются |
 | Сборка для разработки (10.8a–10.8b) | `compose.dev.yaml` поверх общего файла: порты сервисов — только на `127.0.0.1`, самоподписанный сертификат nginx, **весь стек в теневом режиме** (запись в шлюзах выключена, парковки — dry-run): боевые парковки в это время работают с сетевой шары и опрашивают ту же воронку 1 — двойной боевой обработки быть не должно |
