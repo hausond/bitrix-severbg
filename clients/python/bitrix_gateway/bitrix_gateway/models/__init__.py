@@ -40,6 +40,7 @@ from .test_contact_update import TestContactUpdate
 from .test_deal_write import TestDealWrite
 from .test_deal_write_fields import TestDealWriteFields
 from .test_deal_write_files import TestDealWriteFiles
+from .test_file_copy import TestFileCopy
 from .test_object import TestObject
 from .test_object_kind import TestObjectKind
 from .timeline_comment import TimelineComment
@@ -90,6 +91,7 @@ __all__ = (
     "TestDealWrite",
     "TestDealWriteFields",
     "TestDealWriteFiles",
+    "TestFileCopy",
     "TestObject",
     "TestObjectKind",
     "TimelineComment",

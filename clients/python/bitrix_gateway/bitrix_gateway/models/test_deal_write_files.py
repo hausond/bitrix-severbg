@@ -15,11 +15,12 @@ T = TypeVar("T", bound="TestDealWriteFiles")
 
 @_attrs_define
 class TestDealWriteFiles:
-    """Код файлового UF-поля → файлы."""
+    """Код файлового UF-поля → выдуманные файлы."""
 
     additional_properties: dict[str, list[UploadFile]] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+
         field_dict: dict[str, Any] = {}
         for prop_name, prop in self.additional_properties.items():
             field_dict[prop_name] = []

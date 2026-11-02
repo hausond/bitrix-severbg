@@ -60,6 +60,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 404:
+        response_404 = ProblemDetails.from_dict(response.json())
+
+        return response_404
+
     if response.status_code == 409:
         response_409 = ProblemDetails.from_dict(response.json())
 
@@ -117,12 +122,24 @@ def sync_detailed(
     forbidden_by_guard`.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело не логируется. Данные — только выдуманные.
+    Тело не логируется.
+
+    ФИО, email и комментарий в запросе — только выдуманные. ФИО настоящего человека — только через
+    `copy_name_from_deal_id`: шлюз сам берёт ФИО первого контакта сделки из списка
+    `BITRIX_GW_TEST_SOURCE_DEALS`
+    (другая сделка — `403 forbidden_by_guard`, сделки нет — `404 deal_not_found`, у сделки нет контакта
+    —
+    `400 validation_failed`); ФИО не логируется и в ответ не попадает. После проверки тестовые контакты
+    удаляются (`DELETE /v1/test/contacts/{contact_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestContactCreate): Тестовый контакт (только выдуманные данные).
+        body (TestContactCreate): Тестовый контакт. ФИО — либо выдуманное (`name` и `last_name`
+            обязательны), либо копия ФИО первого контакта
+            сделки из `BITRIX_GW_TEST_SOURCE_DEALS` (`copy_name_from_deal_id`, тогда `name`,
+            `second_name`, `last_name`
+            не передаются). Email и комментарий — только выдуманные.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -160,12 +177,24 @@ def sync(
     forbidden_by_guard`.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело не логируется. Данные — только выдуманные.
+    Тело не логируется.
+
+    ФИО, email и комментарий в запросе — только выдуманные. ФИО настоящего человека — только через
+    `copy_name_from_deal_id`: шлюз сам берёт ФИО первого контакта сделки из списка
+    `BITRIX_GW_TEST_SOURCE_DEALS`
+    (другая сделка — `403 forbidden_by_guard`, сделки нет — `404 deal_not_found`, у сделки нет контакта
+    —
+    `400 validation_failed`); ФИО не логируется и в ответ не попадает. После проверки тестовые контакты
+    удаляются (`DELETE /v1/test/contacts/{contact_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestContactCreate): Тестовый контакт (только выдуманные данные).
+        body (TestContactCreate): Тестовый контакт. ФИО — либо выдуманное (`name` и `last_name`
+            обязательны), либо копия ФИО первого контакта
+            сделки из `BITRIX_GW_TEST_SOURCE_DEALS` (`copy_name_from_deal_id`, тогда `name`,
+            `second_name`, `last_name`
+            не передаются). Email и комментарий — только выдуманные.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,12 +227,24 @@ async def asyncio_detailed(
     forbidden_by_guard`.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело не логируется. Данные — только выдуманные.
+    Тело не логируется.
+
+    ФИО, email и комментарий в запросе — только выдуманные. ФИО настоящего человека — только через
+    `copy_name_from_deal_id`: шлюз сам берёт ФИО первого контакта сделки из списка
+    `BITRIX_GW_TEST_SOURCE_DEALS`
+    (другая сделка — `403 forbidden_by_guard`, сделки нет — `404 deal_not_found`, у сделки нет контакта
+    —
+    `400 validation_failed`); ФИО не логируется и в ответ не попадает. После проверки тестовые контакты
+    удаляются (`DELETE /v1/test/contacts/{contact_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestContactCreate): Тестовый контакт (только выдуманные данные).
+        body (TestContactCreate): Тестовый контакт. ФИО — либо выдуманное (`name` и `last_name`
+            обязательны), либо копия ФИО первого контакта
+            сделки из `BITRIX_GW_TEST_SOURCE_DEALS` (`copy_name_from_deal_id`, тогда `name`,
+            `second_name`, `last_name`
+            не передаются). Email и комментарий — только выдуманные.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -239,12 +280,24 @@ async def asyncio(
     forbidden_by_guard`.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело не логируется. Данные — только выдуманные.
+    Тело не логируется.
+
+    ФИО, email и комментарий в запросе — только выдуманные. ФИО настоящего человека — только через
+    `copy_name_from_deal_id`: шлюз сам берёт ФИО первого контакта сделки из списка
+    `BITRIX_GW_TEST_SOURCE_DEALS`
+    (другая сделка — `403 forbidden_by_guard`, сделки нет — `404 deal_not_found`, у сделки нет контакта
+    —
+    `400 validation_failed`); ФИО не логируется и в ответ не попадает. После проверки тестовые контакты
+    удаляются (`DELETE /v1/test/contacts/{contact_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestContactCreate): Тестовый контакт (только выдуманные данные).
+        body (TestContactCreate): Тестовый контакт. ФИО — либо выдуманное (`name` и `last_name`
+            обязательны), либо копия ФИО первого контакта
+            сделки из `BITRIX_GW_TEST_SOURCE_DEALS` (`copy_name_from_deal_id`, тогда `name`,
+            `second_name`, `last_name`
+            не передаются). Email и комментарий — только выдуманные.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

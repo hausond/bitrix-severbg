@@ -60,6 +60,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 404:
+        response_404 = ProblemDetails.from_dict(response.json())
+
+        return response_404
+
     if response.status_code == 409:
         response_409 = ProblemDetails.from_dict(response.json())
 
@@ -117,13 +122,24 @@ def sync_detailed(
     Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего; контакты — только из реестра.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело (поля и файлы) не логируется. Данные и файлы — только выдуманные.
+    Тело (поля и файлы) не логируется.
+
+    Данные в `fields` и файлы в `files` — только выдуманные. Документы для проверки сценариев — только
+    через
+    `copy_files`: шлюз сам копирует файлы из сделок списка `BITRIX_GW_TEST_SOURCE_DEALS` (конфиг шлюза),
+    любая
+    другая сделка-источник — `403 forbidden_by_guard`, источника нет — `404 deal_not_found`. Файлы
+    получают
+    нейтральные имена, их имена и содержимое не логируются и в ответ не попадают; после проверки
+    тестовые
+    сделки удаляются вместе с файлами (`DELETE /v1/test/deals/{deal_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,13 +177,24 @@ def sync(
     Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего; контакты — только из реестра.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело (поля и файлы) не логируется. Данные и файлы — только выдуманные.
+    Тело (поля и файлы) не логируется.
+
+    Данные в `fields` и файлы в `files` — только выдуманные. Документы для проверки сценариев — только
+    через
+    `copy_files`: шлюз сам копирует файлы из сделок списка `BITRIX_GW_TEST_SOURCE_DEALS` (конфиг шлюза),
+    любая
+    другая сделка-источник — `403 forbidden_by_guard`, источника нет — `404 deal_not_found`. Файлы
+    получают
+    нейтральные имена, их имена и содержимое не логируются и в ответ не попадают; после проверки
+    тестовые
+    сделки удаляются вместе с файлами (`DELETE /v1/test/deals/{deal_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -200,13 +227,24 @@ async def asyncio_detailed(
     Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего; контакты — только из реестра.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело (поля и файлы) не логируется. Данные и файлы — только выдуманные.
+    Тело (поля и файлы) не логируется.
+
+    Данные в `fields` и файлы в `files` — только выдуманные. Документы для проверки сценариев — только
+    через
+    `copy_files`: шлюз сам копирует файлы из сделок списка `BITRIX_GW_TEST_SOURCE_DEALS` (конфиг шлюза),
+    любая
+    другая сделка-источник — `403 forbidden_by_guard`, источника нет — `404 deal_not_found`. Файлы
+    получают
+    нейтральные имена, их имена и содержимое не логируются и в ответ не попадают; после проверки
+    тестовые
+    сделки удаляются вместе с файлами (`DELETE /v1/test/deals/{deal_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -242,13 +280,24 @@ async def asyncio(
     Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего; контакты — только из реестра.
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
-    Тело (поля и файлы) не логируется. Данные и файлы — только выдуманные.
+    Тело (поля и файлы) не логируется.
+
+    Данные в `fields` и файлы в `files` — только выдуманные. Документы для проверки сценариев — только
+    через
+    `copy_files`: шлюз сам копирует файлы из сделок списка `BITRIX_GW_TEST_SOURCE_DEALS` (конфиг шлюза),
+    любая
+    другая сделка-источник — `403 forbidden_by_guard`, источника нет — `404 deal_not_found`. Файлы
+    получают
+    нейтральные имена, их имена и содержимое не логируются и в ответ не попадают; после проверки
+    тестовые
+    сделки удаляются вместе с файлами (`DELETE /v1/test/deals/{deal_id}`).
 
     Args:
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

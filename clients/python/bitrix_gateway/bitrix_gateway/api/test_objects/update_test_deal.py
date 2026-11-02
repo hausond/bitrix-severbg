@@ -123,7 +123,8 @@ def sync_detailed(
 
      `crm.item.update` (`entityTypeId=2`, `useOriginalUfNames=Y`).
 
-    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов;
+    `copy_files` — только из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (как у `createTestDeal`).
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
     Тело не логируется.
@@ -132,8 +133,9 @@ def sync_detailed(
         deal_id (int):
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -169,7 +171,8 @@ def sync(
 
      `crm.item.update` (`entityTypeId=2`, `useOriginalUfNames=Y`).
 
-    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов;
+    `copy_files` — только из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (как у `createTestDeal`).
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
     Тело не логируется.
@@ -178,8 +181,9 @@ def sync(
         deal_id (int):
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -210,7 +214,8 @@ async def asyncio_detailed(
 
      `crm.item.update` (`entityTypeId=2`, `useOriginalUfNames=Y`).
 
-    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов;
+    `copy_files` — только из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (как у `createTestDeal`).
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
     Тело не логируется.
@@ -219,8 +224,9 @@ async def asyncio_detailed(
         deal_id (int):
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -254,7 +260,8 @@ async def asyncio(
 
      `crm.item.update` (`entityTypeId=2`, `useOriginalUfNames=Y`).
 
-    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+    Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов;
+    `copy_files` — только из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (как у `createTestDeal`).
     Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше
     24 ч.
     Тело не логируется.
@@ -263,8 +270,9 @@ async def asyncio(
         deal_id (int):
         idempotency_key (str):
         x_request_id (UUID | Unset):
-        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы
-            файловых полей.
+        body (TestDealWrite): Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase),
+            выдуманные файлы файловых полей и копии
+            документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
