@@ -93,6 +93,10 @@ def mask(url: str) -> str:
     return "***"
 
 
+class B24Error(Exception):
+    """Чтение из Битрикс24 не удалось (портал, сеть или шлюз). Текст — без ПДн и секретов."""
+
+
 class TokenBucketRateLimiter:
     """Потокобезопасный ограничитель частоты запросов (Token Bucket Rate Limiter).
 
@@ -139,13 +143,43 @@ class TokenBucketRateLimiter:
             return min(self.capacity, self.tokens + elapsed * self.rate)
 
 
-# Процессный синглтон ограничителя: все экземпляры B24Client в одном процессе
-# делят единую квоту 2 rps, предотвращая блокировку портала.
-_DEFAULT_LIMITER = TokenBucketRateLimiter(rate=2.0, capacity=2.0)
+# Лимит прямого клиента, запросов/с. Портал — 2 запроса/с на все сервисы вместе;
+# пока bitrix-gateway (video-access) работает с лимитом 1, парковкам остаётся 1
+# (docs/architecture.md §4, «Переходный лимит Битрикс24»).
+DEFAULT_RATE = 1.0
+ENV_RATE = "PARKING_B24_RATE"
+
+# Страница crm.item.list портала. list_deal_items читает одну страницу — и напрямую,
+# и через шлюз, чтобы оба транспорта видели одни и те же заявки.
+PORTAL_PAGE = 50
+
+_DEFAULT_LIMITER: TokenBucketRateLimiter | None = None
+_DEFAULT_LIMITER_LOCK = threading.Lock()
+
+
+def direct_rate() -> float:
+    """Лимит прямого клиента из PARKING_B24_RATE (0 < x <= 2), по умолчанию 1."""
+    raw = os.environ.get(ENV_RATE, "").strip()
+    if not raw:
+        return DEFAULT_RATE
+    try:
+        rate = float(raw)
+    except ValueError:
+        raise ValueError(f"{ENV_RATE}: ожидается число запросов в секунду") from None
+    if not 0 < rate <= 2:
+        raise ValueError(f"{ENV_RATE}: допустимо больше 0 и не больше 2")
+    return rate
 
 
 def get_default_b24_limiter() -> TokenBucketRateLimiter:
-    return _DEFAULT_LIMITER
+    """Процессный синглтон ограничителя: все экземпляры B24Client в одном процессе
+    делят одну квоту. Создаётся при первом обращении — к этому времени .env уже прочитан."""
+    global _DEFAULT_LIMITER
+    with _DEFAULT_LIMITER_LOCK:
+        if _DEFAULT_LIMITER is None:
+            rate = direct_rate()
+            _DEFAULT_LIMITER = TokenBucketRateLimiter(rate=rate, capacity=max(1.0, rate))
+        return _DEFAULT_LIMITER
 
 
 class B24Client:
@@ -155,7 +189,7 @@ class B24Client:
             webhook += "/"
         self.webhook = webhook
         self.timeout = timeout
-        self.limiter = rate_limiter if rate_limiter is not None else _DEFAULT_LIMITER
+        self.limiter = rate_limiter if rate_limiter is not None else get_default_b24_limiter()
         ctx = ssl.create_default_context()
         self.opener = build_opener(HTTPSHandler(context=ctx))
 
@@ -206,6 +240,24 @@ class B24Client:
             "order": {"id": "DESC"}, "useOriginalUfNames": "Y",
         })
 
+    def list_deal_items(self, category: int, stages: list[str] | None, limit: int) -> list[dict]:
+        """Сделки воронки (сырые, с кодами UF_CRM_*), новые сначала.
+
+        Читается одна страница портала (до PORTAL_PAGE сделок), затем — первые limit.
+        Ошибка портала или сети — B24Error.
+        """
+        filter_: dict = {"categoryId": category}
+        if stages:
+            filter_["@stageId"] = stages
+        res = self.call("crm.item.list", {
+            "entityTypeId": 2, "select": ["*"], "filter": filter_,
+            "order": {"id": "DESC"}, "useOriginalUfNames": "Y",
+        })
+        if res.get("error") or res.get("_conn_error") or res.get("_http"):
+            raise B24Error(str(res.get("error") or res.get("_conn_error") or f"HTTP {res.get('_http')}"))
+        items = (res.get("result", {}) or {}).get("items", []) or []
+        return items[:limit] if limit else items
+
     def get_deal(self, deal_id: int) -> dict:
         return self.call("crm.item.get", {
             "entityTypeId": 2, "id": deal_id, "useOriginalUfNames": "Y",
@@ -241,8 +293,12 @@ class B24Client:
         return self.contact_info(cid)
 
     # ---------- запись (нужны расширенные права вебхука) ----------
-    def update_deal_stage(self, deal_id: int, stage: str, verify_idempotent: bool = True) -> dict:
+    def update_deal_stage(self, deal_id: int, stage: str, verify_idempotent: bool = True,
+                          attempt: int = 1) -> dict:
         """Переводит стадию сделки в CRM (crm.item.update).
+
+        attempt — номер попытки для ключа идемпотентности шлюза (общий интерфейс
+        с B24GatewayClient); прямой клиент его не использует.
 
         Идемпотентность и защита от дублирования писем жильцам:
           При сетевом таймауте (HTTP 504 / connection timeout / socket drop)
@@ -295,6 +351,55 @@ class B24Client:
         return self.call("crm.timeline.comment.add", {
             "fields": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal", "COMMENT": text},
         })
+
+
+# ---------- выбор транспорта: напрямую или через bitrix-gateway ----------
+ENV_TRANSPORT = "B24_TRANSPORT"
+TRANSPORTS = ("direct", "gateway")
+
+
+def transport() -> str:
+    """B24_TRANSPORT: direct (по умолчанию) или gateway."""
+    value = os.environ.get(ENV_TRANSPORT, "").strip().lower() or "direct"
+    if value not in TRANSPORTS:
+        raise ValueError(f"{ENV_TRANSPORT}: ожидается direct или gateway")
+    return value
+
+
+def make_client(env_path: str | None = None) -> Any:
+    """Клиент воронки 1 для текущего транспорта.
+
+    direct — B24Client с вебхуком; gateway — B24GatewayClient (clients/python/bitrix_gateway).
+    Интерфейс у обоих один: list_deal_items, get_deal, contact_info, update_deal_stage.
+    """
+    if transport() == "gateway":
+        import b24_gateway  # нужен только в режиме gateway (httpx, attrs)
+        return b24_gateway.shared_client()
+    return B24Client(load_webhook(env_path))
+
+
+def check_transport(probe: bool = True) -> tuple[list[str], list[str]]:
+    """(ошибки, предупреждения) настройки транспорта — для проверки при старте.
+
+    Ошибка — сервис не стартует. В режиме gateway проверяются адрес, токен и
+    зависимости клиента, а при probe=True — что шлюз принимает токен парковок
+    (одно чтение справочника воронок); недоступный шлюз — предупреждение.
+    """
+    try:
+        mode = transport()
+    except ValueError as exc:
+        return [str(exc)], []
+    # Лимит прямого клиента нужен и в режиме gateway: статистика продаж, диагностика и
+    # домофония пока ходят в портал напрямую.
+    try:
+        direct_rate()
+    except ValueError as exc:
+        return [str(exc)], []
+    if mode == "direct":
+        # Без вебхука панель работает (камеры, бэкапы) — как и раньше, это не ошибка старта.
+        return [], []
+    import b24_gateway
+    return b24_gateway.check_config(probe=probe)
 
 
 def main() -> None:

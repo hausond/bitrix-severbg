@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS deals (
     status      TEXT,               -- new | processing | done | error | review
     queued      INTEGER DEFAULT 0,  -- 1 = стоит в очереди C1:NEW (будет прогнана)
     moved_won   INTEGER DEFAULT 0,  -- 1 = мы уже перевели в C1:WON (защита от повторного письма)
+    won_attempt INTEGER DEFAULT 1,  -- попытка перевода в C1:WON для ключа идемпотентности шлюза
     fio         TEXT,               -- ФИО контакта (из Битрикса)
     phone       TEXT                -- телефон контакта (из Битрикса)
 );
@@ -202,6 +203,7 @@ class Store:
             "request_log": {"source": "TEXT"},
             "deals": {"note": "TEXT", "queued": "INTEGER DEFAULT 0",
                       "moved_won": "INTEGER DEFAULT 0",
+                      "won_attempt": "INTEGER DEFAULT 1",
                       "fio": "TEXT", "phone": "TEXT"},
         }
         for table, add in needed.items():
@@ -356,10 +358,24 @@ class Store:
         self.db.commit()
 
     def deal_flags(self, deal_id: int) -> dict:
-        """Служебные флаги заявки: moved_won (уже переводили в WON?)."""
+        """Служебные флаги заявки: moved_won (уже переводили в WON?) и won_attempt
+        (номер попытки перевода для ключа идемпотентности шлюза)."""
         row = self.db.execute(
-            "SELECT moved_won FROM deals WHERE deal_id=?", (deal_id,)).fetchone()
-        return {"moved_won": int(row["moved_won"] or 0) if row else 0}
+            "SELECT moved_won, won_attempt FROM deals WHERE deal_id=?", (deal_id,)).fetchone()
+        return {"moved_won": int(row["moved_won"] or 0) if row else 0,
+                "won_attempt": int(row["won_attempt"] or 1) if row else 1}
+
+    def bump_won_attempt(self, deal_id: int) -> int:
+        """Следующая попытка перевода в WON — после неизвестного исхода прежней:
+        шлюз хранит ответ 504 под старым ключом, повтор с ним снова вернул бы 504."""
+        cur = self.db.execute(
+            "UPDATE deals SET won_attempt=COALESCE(won_attempt,1)+1 WHERE deal_id=?", (deal_id,))
+        if cur.rowcount == 0:
+            self.db.execute(
+                "INSERT INTO deals(deal_id,ts,category_id,won_attempt) VALUES(?,?,?,2)",
+                (deal_id, int(time.time()), 0))
+        self.db.commit()
+        return self.deal_flags(deal_id)["won_attempt"]
 
     def set_deal_status(self, deal_id: int, status: str) -> None:
         cur = self.db.execute("UPDATE deals SET status=? WHERE deal_id=?",

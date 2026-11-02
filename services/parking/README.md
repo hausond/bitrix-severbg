@@ -36,10 +36,12 @@
 - [`docs/11_parking_bitrix_fields.md`](docs/11_parking_bitrix_fields.md) — **воронка «ПАРКИНГ-автооткрытие», поля и определение услуги** (живые данные портала).
 - [`docs/12_verification.md`](docs/12_verification.md) — **отчёт проверки**: доступность 3 камер, API, Битрикс, артефакты.
 - [`docs/13_plate_format_rules.md`](docs/13_plate_format_rules.md) — **формат госномера**: нормализация, требования к форме Битрикс24.
-- [`scripts/b24_client.py`](scripts/b24_client.py) — **клиент API Битрикс24**:
-  - Token Bucket Rate Limiter (строго <= 2 rps) для исключения HTTP 503 и блокировок облака Битрикс24.
-  - Защита белым списком (`B24_WRITE_WHITELIST`) перед любыми мутирующими операциями.
+- [`scripts/b24_client.py`](scripts/b24_client.py) — **клиент API Битрикс24** и выбор транспорта (`B24_TRANSPORT`, раздел «Битрикс24 и данные видео: переключатели»):
+  - Token Bucket Rate Limiter: 1 запрос/с по умолчанию (`PARKING_B24_RATE`, не больше 2) — переходный лимит, пока `bitrix-gateway` тоже работает с 1 запросом/с.
+  - Защита белым списком (`B24_WRITE_WHITELIST`) перед любыми мутирующими операциями — только в режиме `direct`.
   - Идемпотентность (`verify_idempotent`): автоматическая верификация через `get_deal` при сетевых таймаутах и ошибках HTTP 504.
+- [`scripts/b24_gateway.py`](scripts/b24_gateway.py) — тот же интерфейс воронки 1 через `bitrix-gateway` (клиент `clients/python/bitrix_gateway`).
+- [`dashboard/video_source.py`](dashboard/video_source.py) — данные видео для панели: база `video-access` или его API (`VIDEO_DATA_SOURCE`).
 - [`dashboard/`](dashboard/README.md) — **панель управления и воркер парковок**:
   - `domain.py`: чистая доменная бизнес-логика (нормализация номеров, правила стадий, вычисление дельт add/remove/change, маскирование ПДн), 100% покрыта тестами `test_domain.py`.
   - `redline_manager.py`: централизованный менеджер сессий и подключений к камерам Redline (in-memory сессии, мьютекс сериализации на камеру, защита от бана IP на 180 с), покрыт тестами `test_redline_manager.py`.
@@ -91,6 +93,61 @@ py -3 dashboard\app.py --port 8080
 ```
 Открыть http://127.0.0.1:8080 — карточки камер, номера, журнал заявок.
 Чтение номеров: добавьте `--with-plates` (учётные данные из окружения или сохранённая сессия).
+
+## Битрикс24 и данные видео: переключатели (шаг 10.7a)
+
+Два переключателя, оба по умолчанию в прежнем поведении. Проверяются при старте панели (`dashboard/app.py`) и
+`dashboard/sync.py`: ошибка настройки — процесс не стартует (код 2) и пишет, какой параметр неверен (без значения
+секрета); недоступный сервис — только предупреждение, панель работает.
+
+| Переменная | Значения | Что делает |
+|---|---|---|
+| `B24_TRANSPORT` | `direct` (по умолчанию), `gateway` | воронка 1 (`sync.py`, обновление заявок в панели): напрямую по вебхуку или через `bitrix-gateway` |
+| `PARKING_BITRIX_GW_URL` | `http://127.0.0.1:8083` | адрес `bitrix-gateway` (режим `gateway`) |
+| `PARKING_BITRIX_GW_TOKEN` | — | токен парковок; у шлюза тот же — `BITRIX_GW_TOKEN_PARKING` (**секрет**) |
+| `PARKING_BITRIX_GW_TIMEOUT` | `30` | таймаут запроса к шлюзу, с (шлюз сам ждёт слот лимита и сверяет стадию после сбоя записи) |
+| `PARKING_B24_RATE` | `1` | лимит прямого клиента, запросов/с (больше 0, не больше 2) |
+| `VIDEO_DATA_SOURCE` | `db` (по умолчанию), `api` | раздел «Видеонаблюдение» панели: база `video-access` или его API |
+| `VIDEO_ACCESS_URL` | `http://127.0.0.1:8082` | адрес `video-access` |
+| `PANEL_VIDEO_ACCESS_TOKEN` | — | токен панели; у `video-access` тот же — `VIDEO_ACCESS_TOKEN_PANEL` (**секрет**) |
+| `PANEL_VIDEO_ACCESS_TIMEOUT` | `10` | таймаут запроса к `video-access`, с |
+
+Режимы `gateway` и `api` используют сгенерированные клиенты `clients/python/bitrix_gateway` и
+`clients/python/video_access` (берутся из монорепозитория, если пакеты не установлены). Им нужны `httpx` (BSD-3) и
+`attrs` (MIT) — единственные сторонние зависимости парковок, только для этих режимов; в `direct`/`db` по-прежнему
+хватает стандартной библиотеки:
+
+```bash
+py -3.12 -m pip install "httpx>=0.23.1,<0.29.0" "attrs>=22.2.0"
+```
+
+**`B24_TRANSPORT=gateway`.** Чтение воронки 1 — `listDeals` (одна страница до 50 сделок, как у прямого клиента),
+`getDeal`, `getContact`; перевод в `C1:WON` — `PATCH /v1/deals/{id}/stage` с ключом
+`parking:deal:<id>:move-stage-C1-WON:<попытка>`. Белый список сделок (`deal_ids`) и режим записи — в политике
+шлюза для вызывающего `parking` (`services/bitrix-gateway/policy.example.yaml`: перевод в `C1:WON` разрешён, запись
+`off`); `B24_WRITE_WHITELIST` в этом режиме не применяется — при старте подсказка перенести список в `deal_ids`. Отказ защиты шлюза (`403 forbidden_by_guard`) — аварийная остановка, как
+отказ белого списка раньше. `504 outcome_unknown` и обрыв после отправки не повторяются: стадия сверяется чтением
+сделки; совпала — успех, нет — аварийная остановка, а номер попытки (`deals.won_attempt`) увеличивается: шлюз хранит
+ответ `504` под старым ключом 24 ч, и следующий запуск после разбора пойдёт с новым ключом. Лимит портала держит
+шлюз.
+
+Пока в портал напрямую ходят статистика продаж (`dashboard/sales.py`), диагностика (`dashboard/diagnostics.py`) и
+домофония (`intercom/autoadd.py`) — им нужен `B24_WEBHOOK_URL` и в режиме `gateway`; они делят лимит
+`PARKING_B24_RATE` (вместе со шлюзом ≤ 2 запросов/с).
+
+**`VIDEO_DATA_SOURCE=api`.** `GET /v1/status` (счётчики, режим, зависимости), `GET /v1/requests` (все страницы,
+сортировка по сделке — как в режиме `db`), `GET /v1/journal`, `POST /v1/cycles` (кнопка «запустить цикл»; ключ
+`panel:cycle:<X-Request-ID запроса панели>:start`; цикл уже идёт — `409` с сообщением). Формат ответов панели тот же,
+что в режиме `db` (`ui.html` не менялся). Отличия от `db`: коды причин — в порядке API (по алфавиту), в статусе есть
+`deploy_role`, а подсистемы — по зависимостям из `/v1/status`. Режим `db` читает базу `video-access` только на
+чтение и остаётся на время A/B.
+
+Перегенерация клиента `video_access` (openapi-python-client 0.29.1 и `ruff` во временном venv; README клиента
+привести к `example-token`, как у `bitrix_gateway`):
+
+```bash
+openapi-python-client generate --path api/video-access.v1.yaml --config services/parking/openapi-python-client.video-access.yaml --output-path clients/python/video_access --meta uv --overwrite
+```
 
 ## Работа с номерами (проверено на живой камере)
 

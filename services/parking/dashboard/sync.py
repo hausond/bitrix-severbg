@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 from actions import apply_op  # noqa: E402
 from cameras import CAMERAS  # noqa: E402
 from store import Store  # noqa: E402
-from structured_logger import generate_uuidv7, set_current_request_id, get_current_request_id  # noqa: E402
+from structured_logger import generate_uuidv7, set_current_request_id, get_current_request_id, log_event  # noqa: E402
 from domain import (  # noqa: E402
     CATEGORY,
     DONE_STAGES,
@@ -77,22 +77,19 @@ class SyncEngine:
 
     # ---------- чтение заявок ----------
     def _client(self):
-        from b24_client import B24Client, load_webhook  # noqa: E402
-        return B24Client(load_webhook())
+        """Клиент воронки 1: напрямую или через bitrix-gateway (B24_TRANSPORT)."""
+        from b24_client import make_client  # noqa: E402
+        return make_client()
 
     def read_deals(self, stages: list[str] | None, limit: int) -> list[dict]:
         """Читает заявки из Битрикса и сохраняет в БД (история)."""
+        from b24_client import B24Error  # noqa: E402
         cli = self._client()
-        filter_: dict = {"categoryId": CATEGORY}
-        if stages:
-            filter_["@stageId"] = stages
-        res = cli.call("crm.item.list", {
-            "entityTypeId": 2, "select": ["*"], "filter": filter_,
-            "order": {"id": "DESC"}, "useOriginalUfNames": "Y",
-        })
-        items = (res.get("result", {}) or {}).get("items", []) or []
-        if limit:
-            items = items[:limit]
+        try:
+            items = cli.list_deal_items(CATEGORY, stages, limit)
+        except B24Error as exc:
+            self.store.log("error", "b24", f"заявки не прочитаны: {exc}")
+            items = []
 
         out = []
         for it in items:
@@ -233,7 +230,12 @@ class SyncEngine:
             return
 
         # 3. Перевод и фиксация факта отправки письма (с идемпотентным восстановлением при таймауте).
-        r = cli.update_deal_stage(deal_id, WON_STAGE)
+        attempt = int(self.store.deal_flags(deal_id).get("won_attempt") or 1)
+        r = cli.update_deal_stage(deal_id, WON_STAGE, attempt=attempt)
+        if r.get("error") == "outcome_unknown":
+            # Исход неизвестен и стадия не подтвердилась: не повторяем (AGENTS.md §8).
+            # Следующий запуск после разбора пойдёт со следующим ключом идемпотентности.
+            self.store.bump_won_attempt(deal_id)
         if r.get("error") or r.get("_conn_error") or (r.get("_http") and r.get("_http") >= 400):
             err = (
                 r.get("error_description")
@@ -342,6 +344,15 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--stage", default=NEW_STAGE, help="стадия или all (старые заявки)")
     args = ap.parse_args()
+
+    from b24_client import check_transport  # noqa: E402
+    errors, warnings = check_transport()
+    for w in warnings:
+        log_event("WARN", w, subsystem="config")
+    if errors:
+        for e in errors:
+            log_event("ERROR", f"синхронизация не запущена: {e}", subsystem="config")
+        sys.exit(2)
 
     store = Store(args.db)
     eng = SyncEngine(store, dry_run=not args.live)

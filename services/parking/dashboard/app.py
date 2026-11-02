@@ -131,6 +131,7 @@ class App:
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.engine = None  # SyncEngine, создаётся лениво
+        self._video_source = None  # video_source.VideoDbSource | VideoApiSource, лениво
         self.diag_result: dict | None = None
         self.last_deals_refresh = 0.0   # когда последний раз читали заявки
         self.scheduler = Scheduler(self.store)
@@ -798,152 +799,29 @@ class App:
         self.store.log("warn", "ui", f"неизвестное действие автодобавления: {action}")
         return {"ok": False, "error": f"неизвестное действие: {action}"}
 
-    # ---------- видео (Go-сервис video-access / ipeye-access) ----------
-    def _get_video_db(self) -> str | None:
-        video_db = os.path.abspath(os.path.join(HERE, "..", "..", "services", "video-access", "data", "ipeye-access.db"))
-        shadow_db = os.path.abspath(os.path.join(HERE, "..", "..", "services", "video-access", "out", "shadow-step6.db"))
-        if os.path.isfile(video_db):
-            try:
-                import sqlite3 as _sql
-                with _sql.connect(video_db) as conn:
-                    if conn.execute("SELECT COUNT(*) FROM requests").fetchone()[0] > 0:
-                        return video_db
-            except Exception:
-                pass
-        if os.path.isfile(shadow_db):
-            return shadow_db
-        return video_db if os.path.isfile(video_db) else None
+    # ---------- видео (сервис video-access) ----------
+    def video_source(self):
+        """Источник данных видео: база video-access или его API (VIDEO_DATA_SOURCE)."""
+        if self._video_source is None:
+            from video_source import make_source  # noqa: E402
+            self._video_source = make_source()
+        return self._video_source
 
     def video_status(self) -> dict:
-        """Статус сервиса видеонаблюдения (Go ipeye-access + OCR + SQLite)."""
-        video_url = os.environ.get("VIDEO_ACCESS_URL", "http://127.0.0.1:8082").rstrip("/")
-        daemon_online = False
-        daemon_info = {}
-        try:
-            req = urllib.request.Request(f"{video_url}/healthz", headers={"User-Agent": "OneDashboard/1.0"})
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
-                if resp.status == 200:
-                    daemon_online = True
-                    daemon_info = json.loads(resp.read().decode("utf-8"))
-        except Exception:
-            daemon_online = False
-
-        # Чтение локальной БД video-access
-        active_db = self._get_video_db()
-
-        stats = {"total": 0, "pass": 0, "review": 0, "fail": 0}
-        if active_db and os.path.isfile(active_db):
-            try:
-                import sqlite3 as _sql
-                with _sql.connect(active_db) as conn:
-                    cur = conn.cursor()
-                    cur.execute("SELECT COUNT(*) FROM requests")
-                    stats["total"] = cur.fetchone()[0]
-                    cur.execute("SELECT COUNT(*) FROM requests WHERE verdict='PASS'")
-                    stats["pass"] = cur.fetchone()[0]
-                    cur.execute("SELECT COUNT(*) FROM requests WHERE verdict='REVIEW'")
-                    stats["review"] = cur.fetchone()[0]
-                    stats["fail"] = max(0, stats["total"] - stats["pass"] - stats["review"])
-            except Exception:
-                pass
-
-        return {
-            "ok": True,
-            "service": "video-access",
-            "online": daemon_online,
-            "daemon_url": video_url,
-            "mode": daemon_info.get("mode", "shadow"),
-            "db_path": active_db or "не найдена",
-            "stats": stats,
-            "subsystems": {
-                "daemon": {
-                    "name": "Go Служба (video-access)",
-                    "ok": daemon_online,
-                    "info": "порт 8082 активен" if daemon_online else "служба не запущена (данные из локального хранилища)",
-                },
-                "bitrix": {
-                    "name": "Битрикс24 CRM (видео-воронка)",
-                    "ok": True,
-                    "info": daemon_info.get("bitrix", {}).get("info", "вебхук сконфигурирован"),
-                },
-                "ocr": {
-                    "name": "OCR Движок (ЕГРН / Паспорт)",
-                    "ok": True,
-                    "info": daemon_info.get("ocr", {}).get("info", "RussianDocs / PaddleOCR (порт 8011)"),
-                },
-                "ipeye": {
-                    "name": "Облако IPEYE (шлюз ЛК)",
-                    "ok": True,
-                    "info": daemon_info.get("ipeye", {}).get("info", "создание псевдопользователей"),
-                },
-                "database": {
-                    "name": "SQLite Хранилище (Go)",
-                    "ok": active_db is not None,
-                    "info": f"заявок в БД: {stats['total']}",
-                },
-            },
-        }
+        """Статус сервиса видеонаблюдения: режим, счётчики заявок, зависимости."""
+        return self.video_source().status()
 
     def video_deals(self, limit: int = 200, verdict_filter: str | None = None) -> list[dict]:
-        """Список заявок на доступ к видео из SQLite Go-сервиса."""
-        active_db = self._get_video_db()
-        if not active_db or not os.path.isfile(active_db):
-            return []
-
-        out = []
-        try:
-            import sqlite3 as _sql
-            with _sql.connect(active_db) as conn:
-                conn.row_factory = _sql.Row
-                cur = conn.cursor()
-                query = "SELECT deal_id, mode, status, verdict, reasons, house_id, created_at FROM requests"
-                params = []
-                if verdict_filter:
-                    query += " WHERE verdict=?"
-                    params.append(verdict_filter)
-                query += " ORDER BY deal_id DESC LIMIT ?"
-                params.append(limit)
-                cur.execute(query, params)
-                for r in cur.fetchall():
-                    ts = r["created_at"]
-                    created_sec = ts // 1000 if ts and ts > 10000000000 else ts
-                    out.append({
-                        "deal_id": r["deal_id"],
-                        "mode": r["mode"],
-                        "status": r["status"],
-                        "verdict": r["verdict"] or "REVIEW",
-                        "reasons": r["reasons"] or "—",
-                        "house_id": r["house_id"] or "—",
-                        "created_at": created_sec,
-                    })
-        except Exception as exc:
-            print(f"чтение video deals: {exc}")
-        return out
+        """Список заявок на доступ к видео (без ПДн)."""
+        return self.video_source().deals(limit, verdict_filter)
 
     def video_journal(self, limit: int = 100) -> list[dict]:
         """Журнал действий автомата video-access."""
-        active_db = self._get_video_db()
-        if not active_db or not os.path.isfile(active_db):
-            return []
-        out = []
-        try:
-            import sqlite3 as _sql
-            with _sql.connect(active_db) as conn:
-                conn.row_factory = _sql.Row
-                cur = conn.cursor()
-                cur.execute("SELECT deal_id, step, state, result, mode, started_at FROM actions ORDER BY rowid DESC LIMIT ?", (limit,))
-                for r in cur.fetchall():
-                    out.append({
-                        "deal_id": r["deal_id"],
-                        "step": r["step"],
-                        "state": r["state"],
-                        "result": r["result"],
-                        "mode": r["mode"],
-                        "started_at": r["started_at"],
-                    })
-        except Exception:
-            pass
-        return out
+        return self.video_source().journal(limit)
+
+    def video_trigger_cycle(self, request_id: str) -> dict:
+        """Внеочередной цикл video-access (в режиме db — только запись в аудит)."""
+        return self.video_source().trigger_cycle(request_id)
 
     # ---------- системный мониторинг и сводный аудит ----------
     def system_status(self) -> dict:
@@ -1098,8 +976,11 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return session
 
-    def _send_problem(self, status: int, code: str, title: str, detail: str = "") -> None:
-        """Стандартный ответ об ошибке RFC 9457 Problem Details (docs/engineering-standards.md §6.4)."""
+    def _send_problem(self, status: int, code: str, title: str, detail: str = "",
+                      extra: dict | None = None) -> None:
+        """Стандартный ответ об ошибке RFC 9457 Problem Details (docs/engineering-standards.md §6.4).
+
+        extra — дополнительные поля (RFC 9457 §3.2), например message для ui.html."""
         req_id = getattr(self, "_req_id", None) or self._get_request_id()
         body = {
             "type": "about:blank",
@@ -1109,6 +990,8 @@ class Handler(BaseHTTPRequestHandler):
             "detail": detail or title,
             "request_id": req_id,
         }
+        if extra:
+            body.update({k: v for k, v in extra.items() if k not in body})
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self._send(status, data, ctype="application/problem+json; charset=utf-8")
 
@@ -1558,7 +1441,14 @@ class Handler(BaseHTTPRequestHandler):
                     session.user_login, session.role, client_ip, "video_sync_trigger",
                     request_id=req_id
                 )
-                return self._json({"ok": True, "message": "Цикл видеосинхронизации инициирован"})
+                res = self.app.video_trigger_cycle(req_id)
+                if not res.get("ok"):
+                    # RFC 9457 с полем message — его показывает ui.html
+                    return self._send_problem(int(res.get("status") or 502),
+                                              str(res.get("code") or "upstream_unavailable"),
+                                              "Цикл video-access не запущен", res.get("message", ""),
+                                              extra={"message": res.get("message", "")})
+                return self._json({"ok": True, "message": res.get("message", "")})
 
             # Последующие операции требуют исключительно роль admin!
             if norm == "/sync/trigger":
@@ -1709,6 +1599,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_problem(500, "internal_error", "Внутренняя ошибка сервера", str(exc))
 
 
+def check_startup_config() -> list[str]:
+    """Проверка переключателей B24_TRANSPORT и VIDEO_DATA_SOURCE при старте.
+
+    Предупреждения пишутся в журнал; возвращаются ошибки — с ними панель не стартует
+    (например, режим gateway без токена PARKING_BITRIX_GW_TOKEN или токен, который шлюз
+    не принимает), чтобы не падать на первом запросе.
+    """
+    from b24_client import check_transport  # noqa: E402
+    from video_source import check_config as check_video  # noqa: E402
+
+    errors: list[str] = []
+    for check in (check_transport, check_video):
+        errs, warns = check()
+        for w in warns:
+            log_event("WARN", w, subsystem="config")
+        errors.extend(errs)
+    return errors
+
+
 def main() -> None:
     setup_console()
     ap = argparse.ArgumentParser(description="Центр управления парковками.")
@@ -1722,6 +1631,11 @@ def main() -> None:
     ap.add_argument("--with-plates", action="store_true")
     ap.add_argument("--once", action="store_true")
     args = ap.parse_args()
+
+    if errors := check_startup_config():
+        for e in errors:
+            log_event("ERROR", f"панель не запущена: {e}", subsystem="config")
+        sys.exit(2)
 
     app = App(args.db, args.interval, args.with_plates)
     app.store.db_path = args.db  # для диагностики

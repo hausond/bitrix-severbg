@@ -162,7 +162,7 @@ class TestSyncEngineIdempotentIntegration(unittest.TestCase):
             def get_deal(self, did):
                 return {"result": {"item": {"id": did, "stageId": S.WON_STAGE}}}
 
-            def update_deal_stage(self, did, stage):
+            def update_deal_stage(self, did, stage, attempt=1):
                 return {"result": True, "idempotent_recovered": True, "stage": stage}
 
         self.eng._client = lambda: FakeCli()
