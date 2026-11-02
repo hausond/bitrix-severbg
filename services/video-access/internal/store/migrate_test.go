@@ -39,6 +39,9 @@ func legacyDB(t *testing.T, ddl string) string {
 	return path
 }
 
+// allMigrations — все миграции по порядку.
+const allMigrations = "0001_init,0002_idempotency_keys"
+
 func versions(t *testing.T, s *Store) []string {
 	t.Helper()
 	v, err := queryStrings(context.Background(), s.db, "SELECT name FROM schema_migrations ORDER BY version")
@@ -54,7 +57,7 @@ func TestMigrate_EmptyDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := versions(t, s); len(got) != 1 || got[0] != "0001_init" {
+	if got := versions(t, s); strings.Join(got, ",") != allMigrations {
 		t.Fatalf("применённые миграции: %v", got)
 	}
 	s.Close()
@@ -64,7 +67,7 @@ func TestMigrate_EmptyDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := versions(t, s); len(got) != 1 {
+	if got := versions(t, s); strings.Join(got, ",") != allMigrations {
 		t.Fatalf("после повторного открытия: %v", got)
 	}
 }
@@ -76,7 +79,8 @@ func TestMigrate_LegacyDatabaseAdopted(t *testing.T) {
 		t.Fatalf("база в прежней схеме должна признаваться: %v", err)
 	}
 	defer s.Close()
-	if got := versions(t, s); len(got) != 1 || got[0] != "0001_init" {
+	// 0001 отмечена применённой (схема совпала), следующие применены поверх.
+	if got := versions(t, s); strings.Join(got, ",") != allMigrations {
 		t.Fatalf("0001 не отмечена применённой: %v", got)
 	}
 	r, ok, err := s.Get(context.Background(), 7)

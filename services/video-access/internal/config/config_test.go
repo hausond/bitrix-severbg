@@ -63,7 +63,7 @@ func TestLoadWithoutConfigFileUsesDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Requests.CategoryName != "КЛЮЧИ, ВИДЕО, СПРАВКИ" || cfg.Service.DBPath != "data/ipeye-access.db" ||
-		cfg.Service.HTTPAddr != "127.0.0.1:8085" {
+		cfg.Service.HTTPAddr != "127.0.0.1:8082" {
 		t.Fatalf("ожидались значения по умолчанию: %+v", cfg)
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "нет.yaml"), "", true); err == nil {

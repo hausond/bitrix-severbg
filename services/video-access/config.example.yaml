@@ -197,8 +197,9 @@ service:
   templates_dir: templates
   # Путь к базе не менять: до шага 10.7 панель читает её напрямую. В образе — VIDEO_ACCESS_DB_PATH.
   db_path: data/ipeye-access.db
-  # /healthz и /metrics — только localhost.
-  http_addr: 127.0.0.1:8085
+  # HTTP API: /healthz, /readyz, /metrics и API панели /v1/* (Bearer VIDEO_ACCESS_TOKEN_<CALLER>).
+  # В образе — VIDEO_ACCESS_HTTP_ADDR=0.0.0.0:8082.
+  http_addr: 127.0.0.1:8082
   # Логи JSON: в консоль и в файл (ротации нет — настройте средствами ОС).
   log_file: logs/ipeye-access.log
   # Повторы шага при ошибках: экспоненциальная задержка. Недоступность OCR и

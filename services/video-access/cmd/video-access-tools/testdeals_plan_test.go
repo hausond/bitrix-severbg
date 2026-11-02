@@ -57,17 +57,6 @@ func TestTestDealPlans_Composition(t *testing.T) {
 	}
 }
 
-func TestFileExt(t *testing.T) {
-	cases := map[[2]string]string{
-		{"Иванов.PDF", ""}: ".pdf", {"", "application/pdf"}: ".pdf", {"x", "image/png; q=1"}: ".png", {"", ""}: ".jpg",
-	}
-	for in, want := range cases {
-		if got := fileExt(in[0], in[1]); got != want {
-			t.Errorf("fileExt(%q,%q) = %q, want %q", in[0], in[1], got, want)
-		}
-	}
-}
-
 func TestTestEmail(t *testing.T) {
 	if got := testEmail("user@example.test", "A"); got != "user+s8a@example.test" {
 		t.Errorf("got %q", got)

@@ -21,7 +21,9 @@ cmd/video-access/          рабочий цикл (флаги — раздел 
 cmd/video-access-tools/    диагностика и decisions export/diff
 internal/app/              сборка зависимостей, Run, общие флаги и логгеры
 internal/config/           config.yaml + окружение; чтение houses.yaml и шаблонов
-internal/httpapi/          /healthz, /metrics
+internal/httpapi/          HTTP API по api/video-access.v1.yaml (gen/ — strict-server): /healthz, /readyz,
+                           /metrics, API панели /v1/*
+(роль машины — общий пакет libs/go/deployrole: DEPLOY_ROLE_FILE, dev | reference | production)
 internal/domain/           без ввода-вывода: workflow (автомат, решения, причины), requests (заявка и её
                            состояние), docs (разбор паспорта и ЕГРН), houses, actions, messages, password,
                            bitrix и ipeye (типы внешних систем)
@@ -71,7 +73,7 @@ internal/decisions/        выгрузка решений без ПДн
 - 🛡️ **Строжайшее соблюдение 152-ФЗ:** Обработка файлов исключительно в оперативной памяти (с затиранием буферов), полный запрет внешних сетевых вызовов для распознавания (только `127.0.0.1`), глубокое маскирование персональных данных во всех логах, консоли, комментариях и БД.
 - 🏠 **Умный справочник МКД:** Поддержка синонимов адресов (улица vs микрорайон), приоритизация микрорайонов для специфических городов (Нефтеюганск, Пойковский), учет специфических групп камер (общие уличные, дворовые, паркинги, отдельные подъезды/этажи с `manual_extra`).
 - 👥 **Два сценария выдачи:** Полный автомат для повторных заявок по квартирам (ротация пароля через REST API IPEYE + отправка письма жильцу) и полуавтоматический процесс с постановкой CRM-задач ответственным менеджерам (`crm.activity.todo.add`), периодическим контролем и автозакрытием задач.
-- 📊 **Прозрачная наблюдаемость:** Встроенный HTTP-сервер с эндпоинтом проверки жизнеспособности `/healthz` и метриками Prometheus `/metrics` для Grafana.
+- 📊 **Прозрачная наблюдаемость:** HTTP API по контракту: `/healthz`, `/readyz` (готовность шлюзов и `documents`), метрики Prometheus `/metrics` и API панели `/v1/*` (заявки, журнал, запуск цикла — без ПДн).
 - 🔬 **Исследовательский инструментарий:** Богатый CLI-комбайн для анализа воронок Битрикс24, бенчмаркинга качества OCR на архивных базах, выявления аномалий и генерации конфигураций.
 
 ---
@@ -507,8 +509,8 @@ go build -o bin/video-access-tools.exe ./cmd/video-access-tools
 # Разовый тестовый прогон по архивным закрытым сделкам:
 ./bin/video-access.exe --shadow --once --stage C5:WON --limit 10 --db out/shadow-test.db
 
-# Запуск с кастомным портом метрик:
-./bin/video-access.exe --shadow --http 127.0.0.1:8085
+# Запуск с другим адресом HTTP API (по умолчанию 127.0.0.1:8082):
+./bin/video-access.exe --shadow --http 127.0.0.1:8092
 ```
 
 **Флаги `video-access`:**
@@ -519,11 +521,23 @@ go build -o bin/video-access-tools.exe ./cmd/video-access-tools
 - `--stage <STATUS_ID>` — фильтровать сделки по указанной стадии (можно указывать несколько раз, например `--stage C5:NEW --stage C5:PREPARATION`).
 - `--limit N` — ограничить число обрабатываемых заявок за один цикл (0 — без ограничений).
 - `--db <путь>` — путь к SQLite-базе состояний (по умолчанию из конфига `data/ipeye-access.db`).
-- `--http <хост:порт>|off` — адрес HTTP-сервера метрик `/healthz` и `/metrics` (`off` — отключить сервер).
+- `--http <хост:порт>|off` — адрес HTTP API (служебные эндпоинты и API панели; `off` — не поднимать; с `--once` по
+  умолчанию не поднимается).
 - `--log-file <путь>` — файл лога этого прогона (по умолчанию `service.log_file`): у каждого прогона свой лог.
 - `--ocr-cache [--cache-dir out/cache]` — только с `--shadow`: файлы, контакты и распознавание из кэша `evaluate`.
 
-`video-access healthcheck` — `GET /healthz` по адресу `VIDEO_ACCESS_HTTP_ADDR` (для `HEALTHCHECK` образа).
+`video-access healthcheck` — `GET /healthz` по адресу `VIDEO_ACCESS_HTTP_ADDR` (для `HEALTHCHECK` образа;
+`0.0.0.0` заменяется на `127.0.0.1`).
+
+**Роль машины и боевой режим.** Роль — свойство машины, а не репозитория и не `.env`: файл вне репозитория
+(`DEPLOY_ROLE_FILE`, по умолчанию `%ProgramData%\bitrix-auto\deploy-role` на Windows и
+`/etc/bitrix-auto/deploy-role` на Linux; в контейнер монтируется только на чтение) с одним словом `reference` или
+`production`. Нет файла или в нём другое — роль `dev` (предупреждение в лог). В роли `dev` `service.mode: live`
+(боевой режим по всем сделкам) — отказ при старте. Живая проверка тестовых сделок (`--live-test --once --deal N`,
+только сделки из `test_objects`, остальные в том же запуске — в тени) разрешена везде. Сам боевой режим по всем
+сделкам ещё не реализован: и на `reference`/`production` старт с `service.mode: live` пока отказывает. Роль — в
+логе при старте (`deploy_role`) и в `GET /v1/status`. Шлюзы проверяют ту же роль: в `dev` не стартуют с записью
+`all`.
 Флагов `--bitrix`, `--ipeye`, `--ocr` больше нет: путь один — шлюзы и `documents`.
 
 ---
@@ -695,6 +709,9 @@ go build -o bin/video-access-tools.exe ./cmd/video-access-tools
 Единственная команда, пишущая в Битрикс24: создаёт тестовые контакты и сделки и удаляет только
 те объекты, что записаны в таблицу `test_objects` базы состояния. Запись идёт через тестовые методы
 `bitrix-gateway` (`/v1/test/*`: включаются `BITRIX_GW_TEST_OBJECTS=on`, у шлюза свой реестр тестовых объектов).
+Документы (паспорт, выписка) в тестовые сделки копирует сам шлюз (`copy_files`) и только из сделок своего списка
+`BITRIX_GW_TEST_SOURCE_DEALS` (локальный `.env` шлюза); через `video-access-tools` файлы не проходят. S1, S2 и
+источник `set-egrn --from` должны быть в этом списке, иначе шлюз отвечает `403 forbidden_by_guard`.
 
 ```bash
 ./bin/video-access-tools.exe testdeals sources --shadow-db out/shadow-run.db
@@ -723,20 +740,39 @@ go build -o bin/video-access-tools.exe ./cmd/video-access-tools
 
 ## Мониторинг, метрики и логирование
 
-Сервис включает встроенный HTTP-сервер для мониторинга (по умолчанию `127.0.0.1:8085`). Сервер слушает **только** локальный адрес:
+HTTP API — по контракту `api/video-access.v1.yaml` (сервер — oapi-codegen strict-server в
+`internal/httpapi/gen`), адрес по умолчанию `127.0.0.1:8082` (`service.http_addr`, `VIDEO_ACCESS_HTTP_ADDR`; в
+образе — `0.0.0.0:8082`). Сквозной `X-Request-ID` принимается или создаётся (UUIDv7), ошибки — `problem+json`
+(общие пакеты `libs/go`), журнал запросов — без тел и query.
 
-### Healthcheck (`GET /healthz`)
-Возвращает статус компонентов системы в формате JSON (HTTP 200 если всё в порядке, HTTP 503 при деградации):
-```json
-{
-  "ok": true,
-  "mode": "shadow",
-  "bitrix": { "ok": true, "info": "последний успешный опрос 2026-10-26T12:00:00Z" },
-  "ocr": { "ok": true, "info": "движки: passport, pdf, tesseract" },
-  "ipeye": { "ok": true, "info": "последнее чтение ЛК 2026-10-26T12:00:15Z" },
-  "db": { "ok": true },
-  "checked": "2026-10-26T12:00:30Z"
-}
+### Служебные эндпоинты (без авторизации, только внутренняя сеть)
+
+- `GET /healthz` — процесс жив: всегда `200 {"status":"ok"}`, зависимости не проверяются (на него — `HEALTHCHECK`).
+- `GET /readyz` — база и зависимости: `/readyz` у `bitrix-gateway`, `ipeye-gateway`, `documents` (параллельно,
+  по 3 с) плюс итог последнего цикла (опрос воронки, чтение ЛК, распознавание). Неготово хоть что-то — `503` и
+  `checks[]` с `ok: false` и пояснением без секретов и ПДн. Внешние системы на каждый запрос не опрашиваются.
+- `GET /metrics` — Prometheus (ниже).
+
+### API панели (`/v1/*`, Bearer `VIDEO_ACCESS_TOKEN_<CALLER>`, панель — `VIDEO_ACCESS_TOKEN_PANEL`)
+
+Нет ни одной переменной `VIDEO_ACCESS_TOKEN_*` — `/v1/*` отвечает `401` (предупреждение при старте). Ответы — только
+ID сделок, коды и статусы: поля заявки со свободным текстом (`last_error`, `request_ref`, `access_note`) не
+отдаются, коды причин и результаты шагов дополнительно сверяются с шаблоном.
+
+| Эндпоинт | Что отдаёт |
+|---|---|
+| `GET /v1/status` | режим, роль машины (`deploy_role`), последний цикл, стоит ли внеочередной, счётчики по статусам и вердиктам, готовность зависимостей |
+| `GET /v1/requests?status=&status=&verdict=&route=&cursor=&limit=` | заявки, новые (по `updated_at`) сначала; `route`: `auto` (PASS), `resident`, `staff`; `limit` 1–500, по умолчанию 50 |
+| `GET /v1/requests/{deal_id}` | заявка и её журнал; нет заявки — `404 request_not_found` |
+| `GET /v1/journal?deal_id=&cursor=&limit=` | журнал действий, новые (по `started_at`) сначала |
+| `POST /v1/cycles` | поставить внеочередной цикл, `202 {"queued_at":…}`; цикл идёт или уже поставлен — `409 conflict`; `Idempotency-Key` обязателен, повтор с тем же ключом 24 ч — тот же ответ, второго цикла нет |
+
+Курсор — непрозрачная строка из `next_cursor`. Ключи идемпотентности `POST /v1/cycles` хранятся в базе (миграция
+`0002_idempotency_keys`) — переживают перезапуск. Цикл выполняется в текущем режиме сервиса; защиты записи — в
+шлюзах. Пример:
+
+```bash
+curl -s -H "Authorization: Bearer $VIDEO_ACCESS_TOKEN_PANEL" "http://127.0.0.1:8082/v1/requests?route=resident&limit=10"
 ```
 
 ### Prometheus Metrics (`GET /metrics`)
@@ -775,9 +811,13 @@ VIDEO_ACCESS_IPEYE_GW_TOKEN=<случайный токен>
 VIDEO_ACCESS_DOCUMENTS_URL=http://127.0.0.1:8010
 VIDEO_ACCESS_DOCUMENTS_PADDLE_URL=http://127.0.0.1:8011
 VIDEO_ACCESS_DOCUMENTS_TOKEN=<случайный токен>
+# токены вызывающих API /v1/* (панель)
+VIDEO_ACCESS_TOKEN_PANEL=<случайный токен>
 # необязательно: переопределить service.db_path и service.http_addr (в образе Docker заданы)
 VIDEO_ACCESS_DB_PATH=data/ipeye-access.db
-VIDEO_ACCESS_HTTP_ADDR=127.0.0.1:8085
+VIDEO_ACCESS_HTTP_ADDR=127.0.0.1:8082
+# необязательно: файл роли машины (вне репозитория)
+DEPLOY_ROLE_FILE=C:\ProgramData\bitrix-auto\deploy-role
 ```
 
 Записи в сделки (стадия, письмо, комментарий, дело) идут с ключом идемпотентности
@@ -794,6 +834,18 @@ VIDEO_ACCESS_HTTP_ADDR=127.0.0.1:8085
 совпала — `0001` отмечается применённой, не совпала — сервис не стартует и пишет, какие таблицы и колонки
 отличаются. Перед первым запуском новой версии на рабочей базе — копия `data/backup-<дата>.db`.
 
+### Перегенерация кода из контракта
+
+oapi-codegen v2.5.0 (предупреждение «OpenAPI 3.1 is not yet supported» ожидаемо); сгенерированный код требует
+`github.com/oapi-codegen/runtime` v1.2.0:
+
+```bash
+cd services/video-access && go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.5.0 -config oapi-codegen.yaml ../../api/video-access.v1.yaml
+```
+
+Тесты `internal/httpapi` сверяют каждый ответ со схемой контракта (`contract_test.go`) и проверяют, что в ответах
+нет ПДн из полей со свободным текстом.
+
 ### Docker
 
 ```bash
@@ -803,10 +855,11 @@ docker build -f services/video-access/Dockerfile -t video-access .     # из к
 Образ: многоэтапная сборка (`golang:1.22.12-alpine3.21` → `alpine:3.21.3`), пользователь без root, база — том
 `/data` (`VIDEO_ACCESS_DB_PATH=/data/ipeye-access.db`), рабочий каталог `/app`: конфиг — смонтированные
 `/app/config.yaml` и `/app/houses.yaml` (в смонтированном конфиге — `log_file: ""`, логи — в консоль контейнера),
-шаблоны — в образе (`/app/templates`). Служебный HTTP — `127.0.0.1:8082` внутри контейнера
-(`VIDEO_ACCESS_HTTP_ADDR`; наружу не публикуется до API для панели), `HEALTHCHECK` — `video-access healthcheck`
-(`/healthz` проверяет и зависимости: без опроса Битрикс24 или `documents` контейнер — unhealthy). Секретов в
-образе нет: адреса и токены сервисов — переменные окружения контейнера. В образе есть и `video-access-tools`.
+шаблоны — в образе (`/app/templates`). HTTP API — `0.0.0.0:8082` (`VIDEO_ACCESS_HTTP_ADDR`, `EXPOSE 8082`;
+порт наружу не публикуется — панель ходит по сети compose), `HEALTHCHECK` — `video-access healthcheck` (`GET
+/healthz`, зависимости не проверяет — их готовность в `/readyz`). Роль машины — файл, смонтированный только на
+чтение (`/etc/bitrix-auto/deploy-role`). Секретов в образе нет: адреса и токены сервисов — переменные окружения
+контейнера. В образе есть и `video-access-tools`.
 
 ### Конфигурационный файл (`config.yaml`)
 
@@ -867,7 +920,7 @@ service:
   houses_file: houses.yaml
   templates_dir: templates
   db_path: data/ipeye-access.db
-  http_addr: 127.0.0.1:8085
+  http_addr: 127.0.0.1:8082
   log_file: logs/ipeye-access.log
   max_attempts: 8
 ```

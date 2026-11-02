@@ -327,21 +327,14 @@ func (td *testDeals) setEGRN(ctx context.Context, stderr io.Writer, dealID, from
 		return err
 	}
 	field := td.cfg.Documents.EGRNField
-	files, err := td.download(ctx, a.client, src, field)
-	defer func() {
-		for _, f := range files {
-			clear(f.Data)
-		}
-	}()
-	if err != nil {
-		return err
-	}
-	if len(files) == 0 {
+	want := len(bitrix.DealFiles(src, field))
+	if want == 0 {
 		return fmt.Errorf("у сделки %d нет файлов выписки", from)
 	}
+	// Файлы копирует шлюз (только из BITRIX_GW_TEST_SOURCE_DEALS).
 	stage := td.cfg.Service.SourceStage
 	if err := a.client.UpdateTestDeal(ctx, dealID, map[string]any{"stageId": stage},
-		map[string][]bitrixgw.TestFile{field: testFiles(files, "egrn")}); err != nil {
+		[]bitrixgw.TestFileCopy{{Field: field, SourceDealID: from, NamePrefix: "egrn"}}, nil); err != nil {
 		return fmt.Errorf("сделка %d: %w", dealID, err)
 	}
 	d, err := readDeal(ctx, a.client, dealID)
@@ -350,7 +343,7 @@ func (td *testDeals) setEGRN(ctx context.Context, stderr io.Writer, dealID, from
 	}
 	got := len(bitrix.DealFiles(d, field))
 	fmt.Fprintf(td.out, "сделка %d: загружено файлов выписки %d (из сделки %d), стадия %s\n", dealID, got, from, d.StageID)
-	if got != len(files) || d.StageID != stage {
+	if got != want || d.StageID != stage {
 		return errors.New("расхождение после записи — проверьте сделку в портале")
 	}
 	return nil

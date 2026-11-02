@@ -68,26 +68,48 @@ func direction(d *bgw.ActivityDirection) int64 {
 	return map[bgw.ActivityDirection]int64{bgw.Incoming: 1, bgw.Outgoing: bitrix.ActivityDirectionOut}[*d]
 }
 
-// TestContact — тестовый контакт (только выдуманные данные).
+// TestContact — тестовый контакт. ФИО — выдуманное или (CopyNameFromDealID) копия
+// ФИО контакта сделки из BITRIX_GW_TEST_SOURCE_DEALS: её берёт сам шлюз, через
+// video-access ФИО не проходит. Email и комментарий — выдуманные.
 type TestContact struct {
 	Name, SecondName, LastName string
+	CopyNameFromDealID         int64
 	Email                      string
 	Comment                    string
 	AssigneeID                 int64
 }
 
-// TestFile — файл файлового UF-поля тестовой сделки. Data не копируется;
-// вызывающий затирает его сам.
+// TestFile — выдуманный файл файлового UF-поля тестовой сделки (синтетика с
+// пометкой «ТЕСТ»). Data не копируется.
 type TestFile struct {
 	Name string
 	Data []byte
 }
 
+// TestFileCopy — копия файлов поля сделки-источника в поле тестовой сделки. Файлы
+// копирует сам шлюз и только из сделок своего списка BITRIX_GW_TEST_SOURCE_DEALS
+// (другая — 403): документы через video-access не проходят.
+type TestFileCopy struct {
+	Field        string // файловое поле тестовой сделки
+	SourceDealID int64
+	SourceField  string // пусто — то же, что Field
+	NamePrefix   string // начало нейтрального имени файла; пусто — file
+}
+
 // CreateTestContact создаёт тестовый контакт (шлюз заносит его в свой реестр).
 func (c *Client) CreateTestContact(ctx context.Context, s TestContact) (int64, error) {
-	body := bgw.TestContactCreate{Name: s.Name, LastName: s.LastName, Email: bgwEmail(s.Email)}
-	if s.SecondName != "" {
-		body.SecondName = &s.SecondName
+	body := bgw.TestContactCreate{Email: bgwEmail(s.Email)}
+	if s.CopyNameFromDealID > 0 {
+		body.CopyNameFromDealId = &s.CopyNameFromDealID
+	}
+	for _, f := range []struct {
+		dst **string
+		v   string
+	}{{&body.Name, s.Name}, {&body.SecondName, s.SecondName}, {&body.LastName, s.LastName}} {
+		if f.v != "" {
+			v := f.v
+			*f.dst = &v
+		}
 	}
 	if s.Comment != "" {
 		body.Comment = &s.Comment
@@ -122,8 +144,8 @@ func (c *Client) DeleteTestContact(ctx context.Context, id int64) error {
 }
 
 // CreateTestDeal создаёт тестовую сделку в тестовой воронке шлюза.
-func (c *Client) CreateTestDeal(ctx context.Context, fields map[string]any, files map[string][]TestFile) (int64, error) {
-	body := dealWrite(fields, files)
+func (c *Client) CreateTestDeal(ctx context.Context, fields map[string]any, copies []TestFileCopy, files map[string][]TestFile) (int64, error) {
+	body := dealWrite(fields, copies, files)
 	key := testKey("test-deal", 0, "create", body)
 	var out bgw.TestObject
 	err := c.write(ctx, "createTestDeal", func(ctx context.Context) (*http.Response, error) {
@@ -133,8 +155,8 @@ func (c *Client) CreateTestDeal(ctx context.Context, fields map[string]any, file
 }
 
 // UpdateTestDeal меняет поля и файлы тестовой сделки из реестра шлюза.
-func (c *Client) UpdateTestDeal(ctx context.Context, id int64, fields map[string]any, files map[string][]TestFile) error {
-	body := dealWrite(fields, files)
+func (c *Client) UpdateTestDeal(ctx context.Context, id int64, fields map[string]any, copies []TestFileCopy, files map[string][]TestFile) error {
+	body := dealWrite(fields, copies, files)
 	key := testKey("test-deal", id, "update", body)
 	return c.write(ctx, "updateTestDeal", func(ctx context.Context) (*http.Response, error) {
 		return c.api.UpdateTestDeal(ctx, id, &bgw.UpdateTestDealParams{IdempotencyKey: key}, body)
@@ -149,7 +171,7 @@ func (c *Client) DeleteTestDeal(ctx context.Context, id int64) error {
 	}, nil)
 }
 
-func dealWrite(fields map[string]any, files map[string][]TestFile) bgw.TestDealWrite {
+func dealWrite(fields map[string]any, copies []TestFileCopy, files map[string][]TestFile) bgw.TestDealWrite {
 	body := bgw.TestDealWrite{Fields: fields}
 	if body.Fields == nil {
 		body.Fields = map[string]any{}
@@ -162,6 +184,20 @@ func dealWrite(fields map[string]any, files map[string][]TestFile) bgw.TestDealW
 			}
 		}
 		body.Files = &up
+	}
+	if len(copies) > 0 {
+		out := make([]bgw.TestFileCopy, 0, len(copies))
+		for _, cp := range copies {
+			item := bgw.TestFileCopy{Field: cp.Field, SourceDealId: cp.SourceDealID}
+			if cp.SourceField != "" {
+				item.SourceField = &cp.SourceField
+			}
+			if cp.NamePrefix != "" {
+				item.NamePrefix = &cp.NamePrefix
+			}
+			out = append(out, item)
+		}
+		body.CopyFiles = &out
 	}
 	return body
 }

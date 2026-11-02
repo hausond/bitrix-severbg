@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -33,11 +32,16 @@ import (
 // ПДн: ФИО, адреса с квартирами, документы и email в консоль не выводятся —
 // только ID, метки A–D, числа файлов и адреса домов без квартир.
 
-const testdealsUsage = `video-access-tools testdeals sources|create|show|check|set-egrn|set-email|send-letter|cleanup|verify-deleted
+const testdealsUsage = `video-access-tools testdeals sources|create|source|case|show|check|set-egrn|set-email|send-letter|cleanup|verify-deleted
 
   sources --shadow-db <файл>      кандидаты в источники S1/S2 из теневого прогона (ID и дом без квартиры)
   create  --s1 N --s2 N --shadow-db <файл> --email <адрес> [--logins a,b,c] [--dry-run]
-                                  создать тестовые контакты и сделки A–D (запись в CRM)
+                                  создать тестовые контакты и сделки A–D (запись в CRM; S1 и S2 — в
+                                  BITRIX_GW_TEST_SOURCE_DEALS шлюза, ФИО и документы копирует шлюз)
+  source  --name N --last-name L [--second-name S] --email A --passport-file F... --egrn-file F...
+                                  выдуманный контакт и сделка-источник с синтетическими файлами (пометка «ТЕСТ»)
+  case    --source N --label X --form ID --login L --email A [--with-passport] [--with-egrn] [--set UF_CRM_…=V]...
+                                  тестовая сделка формы из источника (он — в BITRIX_GW_TEST_SOURCE_DEALS шлюза)
   show                            объекты из test_objects
   check [--deal N]...             шаг 8: стадия, письма (признаки текста), журнал и права IPEYE тестовых сделок (чтение)
   set-egrn --deal N --from S      шаг 8: выписка сделки S → поле «Выписка ЕГРН» тестовой сделки N, стадия — исходная
@@ -57,7 +61,7 @@ func runTestDeals(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
-	case "sources", "create", "show", "check", "set-egrn", "set-email", "send-letter", "cleanup", "verify-deleted":
+	case "sources", "create", "source", "case", "show", "check", "set-egrn", "set-email", "send-letter", "cleanup", "verify-deleted":
 	default:
 		fmt.Fprint(stderr, testdealsUsage)
 		return app.ErrUsage
@@ -74,6 +78,7 @@ func runTestDeals(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		dryRun   bool
 		deals    app.DealsFlag
 		from     int64
+		syn      syntheticFlags
 	)
 	common.register(fs)
 	fs.StringVar(&dbPath, "db", "", "база состояния (по умолчанию service.db_path)")
@@ -85,6 +90,7 @@ func runTestDeals(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	fs.BoolVar(&dryRun, "dry-run", false, "только показать план, ничего не писать и не скачивать")
 	fs.Var(&deals, "deal", "check, set-egrn: тестовая сделка (check — можно несколько раз)")
 	fs.Int64Var(&from, "from", 0, "set-egrn: сделка-источник выписки (только чтение)")
+	syn.register(fs)
 	if err := app.ParseFlags(fs, rest); err != nil {
 		return err
 	}
@@ -101,6 +107,8 @@ func runTestDeals(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		return td.sources(shadowDB)
 	case "show":
 		return td.show(ctx)
+	case "source", "case":
+		return td.runSynthetic(ctx, stderr, sub, syn, strings.TrimSpace(email))
 	case "check":
 		return td.check(ctx, stderr, deals)
 	case "verify-deleted":
@@ -265,18 +273,11 @@ func (td *testDeals) show(ctx context.Context) error {
 
 // ---------- create ----------
 
-// testSource — сделка-источник: поля читаются, документы держатся только в памяти.
+// testSource — сделка-источник: читаются её поля. Документы и ФИО контакта в
+// тестовые сделки копирует bitrix-gateway (copy_files, copy_name_from_deal_id;
+// только из BITRIX_GW_TEST_SOURCE_DEALS): через video-access-tools они не проходят.
 type testSource struct {
-	deal     bitrix.Deal
-	contact  bitrix.Contact
-	passport []bitrix.File
-	egrn     []bitrix.File
-}
-
-func (s *testSource) wipe() {
-	for _, f := range append(append([]bitrix.File{}, s.passport...), s.egrn...) {
-		clear(f.Data)
-	}
+	deal bitrix.Deal
 }
 
 func readDeal(ctx context.Context, c *bitrixgw.Client, id int64) (bitrix.Deal, error) {
@@ -292,18 +293,6 @@ func readDeal(ctx context.Context, c *bitrixgw.Client, id int64) (bitrix.Deal, e
 		return bitrix.Deal{}, fmt.Errorf("сделка %d не найдена", id)
 	}
 	return *found, nil
-}
-
-func (td *testDeals) download(ctx context.Context, c *bitrixgw.Client, d bitrix.Deal, field string) ([]bitrix.File, error) {
-	var out []bitrix.File
-	for _, ref := range bitrix.DealFiles(d, field) {
-		f, err := c.DownloadFile(ctx, ref, int64(td.cfg.Documents.MaxFileMB)<<20)
-		if err != nil {
-			return nil, fmt.Errorf("сделка %d: %s: %w", d.ID, ref, err)
-		}
-		out = append(out, f)
-	}
-	return out, nil
 }
 
 func (td *testDeals) create(ctx context.Context, stderr io.Writer, p createParams) error {
@@ -437,20 +426,6 @@ func (td *testDeals) createAll(ctx context.Context, a *cli, st *store.Store, pla
 		return err
 	}
 	s1, s2 := &testSource{deal: d1}, &testSource{deal: d2}
-	defer s1.wipe()
-	defer s2.wipe()
-	if s1.contact, err = a.client.GetContact(ctx, d1.ContactIDs[0]); err != nil {
-		return err
-	}
-	if s1.passport, err = td.download(ctx, a.client, d1, dc.PassportField); err != nil {
-		return err
-	}
-	if s1.egrn, err = td.download(ctx, a.client, d1, dc.EGRNField); err != nil {
-		return err
-	}
-	if s2.egrn, err = td.download(ctx, a.client, d2, dc.EGRNField); err != nil {
-		return err
-	}
 	src := map[string]*testSource{"s1": s1, "s2": s2}
 	built := map[string]int64{}
 	for _, pl := range plans {
@@ -481,7 +456,7 @@ func (td *testDeals) fixAssignee(ctx context.Context, c *bitrixgw.Client, built 
 		if d.AssignedByID == owner {
 			continue
 		}
-		if err := c.UpdateTestDeal(ctx, id, map[string]any{"assignedById": owner}, nil); err != nil {
+		if err := c.UpdateTestDeal(ctx, id, map[string]any{"assignedById": owner}, nil, nil); err != nil {
 			return fmt.Errorf("сделка %d: возврат ответственного: %w", id, err)
 		}
 	}
@@ -516,9 +491,10 @@ type createInput struct {
 // bitrix-gateway; каждый созданный объект сразу записывается в test_objects.
 func (td *testDeals) createOne(ctx context.Context, c *bitrixgw.Client, st *store.Store, in createInput) (int64, error) {
 	cfg, dc := td.cfg, td.cfg.Documents
+	// ФИО контакта S1 копирует шлюз (только из BITRIX_GW_TEST_SOURCE_DEALS).
 	cid, err := c.CreateTestContact(ctx, bitrixgw.TestContact{
-		Name: in.s1.contact.Name, SecondName: in.s1.contact.SecondName, LastName: in.s1.contact.LastName,
-		Email: testEmail(in.email, in.plan.Label), Comment: testContactComment, AssigneeID: in.owner,
+		CopyNameFromDealID: in.s1.deal.ID,
+		Email:              testEmail(in.email, in.plan.Label), Comment: testContactComment, AssigneeID: in.owner,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("контакт: %w", err)
@@ -538,14 +514,14 @@ func (td *testDeals) createOne(ctx context.Context, c *bitrixgw.Client, st *stor
 			}
 		}
 	}
-	files := map[string][]bitrixgw.TestFile{}
+	var copies []bitrixgw.TestFileCopy
 	if in.plan.Passport {
-		files[dc.PassportField] = testFiles(in.s1.passport, "passport")
+		copies = append(copies, bitrixgw.TestFileCopy{Field: dc.PassportField, SourceDealID: in.s1.deal.ID, NamePrefix: "passport"})
 	}
 	if in.egrn != nil {
-		files[dc.EGRNField] = testFiles(in.egrn.egrn, "egrn")
+		copies = append(copies, bitrixgw.TestFileCopy{Field: dc.EGRNField, SourceDealID: in.egrn.deal.ID, NamePrefix: "egrn"})
 	}
-	did, err := c.CreateTestDeal(ctx, f, files)
+	did, err := c.CreateTestDeal(ctx, f, copies, nil)
 	if err != nil {
 		return 0, fmt.Errorf("сделка: %w", err)
 	}
@@ -554,16 +530,6 @@ func (td *testDeals) createOne(ctx context.Context, c *bitrixgw.Client, st *stor
 	}
 	fmt.Fprintf(td.out, "создано: %s — сделка %d, контакт %d\n", in.plan.Label, did, cid)
 	return did, nil
-}
-
-// testFiles — файлы под нейтральными именами (настоящие могут содержать ФИО);
-// одиночное или множественное поле — решает шлюз по описанию поля.
-func testFiles(files []bitrix.File, prefix string) []bitrixgw.TestFile {
-	up := make([]bitrixgw.TestFile, 0, len(files))
-	for i, f := range files {
-		up = append(up, bitrixgw.TestFile{Name: prefix + "-" + strconv.Itoa(i+1) + fileExt(f.Name, f.ContentType), Data: f.Data})
-	}
-	return up
 }
 
 // verify перечитывает созданные сделки и сверяет стадию, ответственного, контакт и число файлов.

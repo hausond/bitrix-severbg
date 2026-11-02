@@ -1,6 +1,7 @@
 # Исключения для сборки из корня репозитория (BuildKit берёт <Dockerfile>.dockerignore рядом с Dockerfile).
-# В контекст попадают только клиенты шлюзов и documents и сам сервис, без секретов, ПДн и данных.
+# В контекст попадают только libs/go, клиенты шлюзов и documents и сам сервис, без секретов, ПДн и данных.
 *
+!libs/go/
 !clients/go/bitrix-gateway/
 !clients/go/documents/
 !clients/go/ipeye-gateway/

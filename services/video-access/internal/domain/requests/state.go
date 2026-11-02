@@ -55,6 +55,25 @@ const (
 	RouteStaff    = "staff"    // сотрудник: комментарий и дело
 )
 
+// RouteAuto — заявка PASS, выдача без участия людей. В базе не хранится: у PASS
+// поле Route пустое; маршрут для API панели — PanelRoute.
+const RouteAuto = "auto"
+
+// VerdictPass — вердикт PASS в State.Verdict (как docs.VerdictPass).
+const VerdictPass = "PASS"
+
+// PanelRoute — кто разбирает заявку (API панели): resident, staff или auto (PASS);
+// "" — ещё не решено.
+func (r State) PanelRoute() string {
+	if r.Route != "" {
+		return r.Route
+	}
+	if r.Verdict == VerdictPass {
+		return RouteAuto
+	}
+	return ""
+}
+
 // Пути выдачи доступа (State.UserResult).
 const (
 	UserExisting  = "existing"   // псевдопользователь уже был (повторная заявка) — всё автоматически

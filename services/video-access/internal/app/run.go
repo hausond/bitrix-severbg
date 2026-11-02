@@ -8,11 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 
+	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/video-access/internal/config"
 	"bitrix-auto/services/video-access/internal/doccache"
 	"bitrix-auto/services/video-access/internal/domain/actions"
@@ -22,6 +22,7 @@ import (
 	"bitrix-auto/services/video-access/internal/domain/requests"
 	"bitrix-auto/services/video-access/internal/domain/workflow"
 	"bitrix-auto/services/video-access/internal/httpapi"
+	"bitrix-auto/services/video-access/internal/httpapi/gen"
 	"bitrix-auto/services/video-access/internal/store"
 )
 
@@ -85,6 +86,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		cfg.Service.LogFile = logFile
 	}
 	sc := cfg.Service
+	// Роль машины — файл вне репозитория: на dev боевой режим по всем сделкам запрещён.
+	role := deployrole.Load(os.Getenv)
 	mode := sc.Mode
 	if shadow {
 		mode = config.ModeShadow
@@ -98,10 +101,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "--ocr-cache: только для теневого режима (--shadow)")
 		return ErrUsage
 	case liveTest:
+		// Боевой режим только для тестовых сделок — разрешён на любой машине.
 		mode = config.ModeLive
 	case mode == config.ModeLive:
-		return errors.New("режим live для всех сделок не включён: на шаге 8 живой режим — только " +
-			"run --live-test --once --deal N для тестовых сделок. Запустите с --shadow или service.mode: shadow")
+		if err := checkLiveAll(role.Role); err != nil {
+			return err
+		}
+		return errors.New("режим live для всех сделок ещё не реализован: живой режим — только " +
+			"--live-test --once --deal N для тестовых сделок. Запустите с --shadow или service.mode: shadow")
 	}
 	if dbPath == "" {
 		dbPath = sc.DBPath
@@ -113,8 +120,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		httpAddr = ""
 	}
 	if httpAddr != "" {
-		if err := checkLocalAddr(httpAddr); err != nil {
-			return err
+		if _, _, err := net.SplitHostPort(httpAddr); err != nil {
+			return fmt.Errorf("адрес HTTP %q: ожидается хост:порт", httpAddr)
 		}
 	}
 	if len(stages) == 0 {
@@ -136,6 +143,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	log := logger.With("mode", mode)
+	if role.Warning != "" {
+		log.Warn(role.Warning, "deploy_role", string(role.Role), "deploy_role_file", role.Path)
+	}
 
 	// Справочники портала.
 	var catalog bitrixCatalog = src
@@ -269,24 +279,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	sched := newScheduler()
 	if httpAddr != "" {
-		handler := httpapi.Handler(httpapi.Deps{Engine: eng, OCR: ocrs.health, DB: st, Mode: mode, PollInterval: sc.PollInterval})
-		srv := &http.Server{Addr: httpAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-		ln, err := net.Listen("tcp", httpAddr)
+		stop, err := startHTTP(ctx, httpParams{addr: httpAddr, engine: eng, st: st, sched: sched, mode: mode,
+			role: role.Role, log: log, deps: []httpapi.Dependency{
+				{Name: gen.BitrixGateway, Ready: src.Ready},
+				{Name: gen.IpeyeGateway, Ready: ips.Ready},
+				{Name: gen.Documents, Ready: func(ctx context.Context) error { _, err := ocrs.health.Health(ctx); return err }},
+			}})
 		if err != nil {
-			return fmt.Errorf("HTTP %s: %w", httpAddr, err)
+			return err
 		}
-		go func() {
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Error("HTTP-сервер остановлен", "err", err.Error())
-			}
-		}()
-		defer func() {
-			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			srv.Shutdown(sctx)
-		}()
-		log.Info("HTTP: /healthz и /metrics", "addr", httpAddr)
+		defer stop()
 	}
 
 	formIDs := make([]string, 0, len(forms))
@@ -295,11 +299,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	log.Info("сервис запущен", "category", sc.CategoryID, "stages", []string(stages), "forms", formIDs,
 		"review_stage", sc.ReviewStage, "documents_stage", sc.DocumentsStage, "resident_reasons", sc.ReasonGroups.Resident,
-		"interval", sc.PollInterval.String(), "once", once, "limit", limit, "db", dbPath, "houses", sc.HousesFile)
+		"interval", sc.PollInterval.String(), "once", once, "limit", limit, "db", dbPath, "houses", sc.HousesFile,
+		"deploy_role", string(role.Role))
 
 	for {
 		started := time.Now()
+		sched.begin(started)
 		sum, err := eng.Cycle(ctx)
+		sched.finish(time.Now(), sum.Processed, err)
 		if ctx.Err() != nil {
 			log.Info("остановка по сигналу")
 			return nil
@@ -333,19 +340,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			log.Info("остановка по сигналу")
 			return nil
 		case <-time.After(sc.PollInterval):
+		case <-sched.Wake():
+			log.Info("внеочередной цикл по запросу API")
 		}
 	}
-}
-
-// checkLocalAddr — HTTP только на localhost: метрики не должны торчать наружу.
-func checkLocalAddr(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("адрес HTTP %q: %w", addr, err)
-	}
-	switch host {
-	case "127.0.0.1", "localhost", "::1":
-		return nil
-	}
-	return fmt.Errorf("адрес HTTP %q: разрешён только localhost (127.0.0.1)", addr)
 }

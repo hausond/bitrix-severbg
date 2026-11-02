@@ -1,4 +1,5 @@
-// Package httpapi — служебные эндпоинты video-access: /healthz (состояние
-// зависимостей: опрос Битрикс24, распознавание, база, ЛК IPEYE) и /metrics
-// (Prometheus). Без ПДн: только статусы и счётчики.
+// Package httpapi — HTTP API video-access по контракту api/video-access.v1.yaml
+// (сервер — oapi-codegen strict-server в gen/): служебные /healthz, /readyz,
+// /metrics и API панели /v1/* (Bearer VIDEO_ACCESS_TOKEN_<CALLER>). Ответы — только
+// ID сделок, коды и статусы, без ПДн.
 package httpapi

@@ -95,7 +95,9 @@ paths:
       tags: [status]
       operationId: getStatus
       summary: Состояние сервиса
-      description: Режим, последний цикл, счётчики заявок по статусам и вердиктам, готовность зависимостей.
+      description: |
+        Режим, роль машины, последний цикл, счётчики заявок по статусам и вердиктам, готовность зависимостей
+        (как у `/readyz`).
       responses:
         "200":
           description: Состояние.
@@ -466,7 +468,17 @@ components:
     Mode:
       type: string
       enum: [shadow, live]
-      description: Теневой режим (изменения только в журнале) или боевой.
+      description: |
+        Теневой режим (изменения только в журнале) или боевой. `live` на машине с ролью `dev` — только для тестовых
+        сделок (живая проверка), остальные сделки того же запуска обрабатываются в тени.
+    DeployRole:
+      type: string
+      enum: [dev, reference, production]
+      description: |
+        Роль машины — файл вне репозитория (путь — `DEPLOY_ROLE_FILE`, по умолчанию
+        `%ProgramData%\bitrix-auto\deploy-role` на Windows и `/etc/bitrix-auto/deploy-role` на Linux) с одним словом
+        `reference` или `production`. Нет файла или в нём другое — `dev`: боевой режим по всем сделкам и запись
+        шлюзов `all` запрещены (режимы записи `off`, `test_objects`, `test_logins` разрешены везде).
     RequestStatus:
       type: string
       description: Состояние заявки в конечном автомате.
@@ -530,6 +542,8 @@ components:
       properties:
         mode:
           $ref: "#/components/schemas/Mode"
+        deploy_role:
+          $ref: "#/components/schemas/DeployRole"
         last_cycle:
           $ref: "#/components/schemas/CycleInfo"
         cycle_queued:

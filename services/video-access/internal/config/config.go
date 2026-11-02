@@ -210,7 +210,8 @@ type Service struct {
 	TemplatesDir string `yaml:"templates_dir"`
 	// DBPath — база состояния (SQLite).
 	DBPath string `yaml:"db_path"`
-	// HTTPAddr — /healthz, /readyz и /metrics; только localhost. Пусто — не поднимать.
+	// HTTPAddr — служебные эндпоинты и API панели (/v1/* — с Bearer). Локально —
+	// 127.0.0.1:8082, в образе Docker — 0.0.0.0:8082. Пусто — не поднимать.
 	HTTPAddr string `yaml:"http_addr"`
 	// LogFile — файл логов (JSON), дублирует консоль. Пусто — только консоль.
 	LogFile string `yaml:"log_file"`
@@ -322,7 +323,7 @@ func Default() Config {
 			HousesFile:              "houses.yaml",
 			TemplatesDir:            "templates",
 			DBPath:                  "data/ipeye-access.db",
-			HTTPAddr:                "127.0.0.1:8085",
+			HTTPAddr:                "127.0.0.1:8082",
 			LogFile:                 "logs/ipeye-access.log",
 			MaxAttempts:             8,
 			RetryBaseDelay:          time.Minute,

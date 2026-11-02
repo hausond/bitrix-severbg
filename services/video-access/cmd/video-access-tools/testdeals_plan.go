@@ -85,23 +85,6 @@ func checkTestLogins(plans []testDealPlan, testLogins []string) error {
 	return nil
 }
 
-// fileExt — расширение для нейтрального имени файла: из исходного имени,
-// иначе по типу содержимого. Само имя не используется: оно может содержать ФИО.
-func fileExt(name, contentType string) string {
-	if i := strings.LastIndex(name, "."); i >= 0 && len(name)-i <= 6 {
-		return strings.ToLower(name[i:])
-	}
-	switch strings.ToLower(strings.SplitN(contentType, ";", 2)[0]) {
-	case "application/pdf":
-		return ".pdf"
-	case "image/png":
-		return ".png"
-	case "image/heic":
-		return ".heic"
-	}
-	return ".jpg"
-}
-
 // testEmail — адрес тестового контакта метки label: к локальной части базового
 // адреса добавляется «+s8<метка>» (письма идут в один ящик, но различимы).
 func testEmail(base, label string) string {
