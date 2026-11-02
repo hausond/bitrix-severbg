@@ -69,9 +69,11 @@ type Options struct {
 	// TestCategoryID — воронка тестовых сделок; TestObjects — включены ли /v1/test/*.
 	TestCategoryID int64
 	TestObjects    bool
-	MaxFileBytes   int64
-	MaxBodyBytes   int64
-	IdempotencyTTL time.Duration
+	// TestSourceDeals — сделки, из которых /v1/test/deals копирует файлы (copy_files).
+	TestSourceDeals map[int64]bool
+	MaxFileBytes    int64
+	MaxBodyBytes    int64
+	IdempotencyTTL  time.Duration
 	// WriteTimeout — срок записи в портал вместе с проверками; запись доводится до
 	// конца, даже если вызывающий отключился (иначе исход стал бы неизвестным).
 	WriteTimeout time.Duration

@@ -81,7 +81,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Portal: client, Store: st, Auth: auth, Policies: cfg.Policies.ByCaller,
-		TestCategoryID: cfg.Policies.TestCategoryID, TestObjects: cfg.TestObjects,
+		TestCategoryID: cfg.Policies.TestCategoryID, TestObjects: cfg.TestObjects, TestSourceDeals: cfg.TestSourceDeals,
 		MaxFileBytes: cfg.MaxFileBytes, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
 		PortalHealth: health.status, Metrics: reg, Logger: log,
 	})
@@ -132,9 +132,13 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 		modes[name] = string(p.WriteMode())
 	}
 	sort.Strings(names)
+	if cfg.DeployRole.Warning != "" {
+		log.Warn(cfg.DeployRole.Warning, "deploy_role", string(cfg.DeployRole.Role), "deploy_role_file", cfg.DeployRole.Path)
+	}
 	log.Info("шлюз запущен", "addr", cfg.Addr, "webhook", bitrix.MaskWebhookURL(cfg.WebhookURL),
 		"rate", cfg.Rate, "rate_max_wait_ms", cfg.RateMaxWait.Milliseconds(), "callers", callers,
-		"policies", names, "write_modes", modes, "test_objects", cfg.TestObjects, "db", cfg.DBPath)
+		"policies", names, "write_modes", modes, "test_objects", cfg.TestObjects,
+		"test_source_deals", len(cfg.TestSourceDeals), "deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath)
 	for _, name := range names {
 		if cfg.Policies.ByCaller[name].WriteMode() != domain.WriteOff {
 			log.Warn("запись в портал включена политикой", "caller", name, "write_mode", modes[name])

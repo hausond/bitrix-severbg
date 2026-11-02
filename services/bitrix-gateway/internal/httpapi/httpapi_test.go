@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -61,6 +62,7 @@ type envOptions struct {
 	rps         float64
 	maxWait     time.Duration
 	testObjects bool
+	testSources map[int64]bool
 }
 
 func newEnv(t *testing.T, o envOptions) *env {
@@ -101,7 +103,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 	}
 	h, err := httpapi.NewHandler(httpapi.Options{
 		Portal: client, Store: st, Auth: auth, Policies: map[string]domain.Policy{"video-access": video},
-		TestCategoryID: 5, TestObjects: o.testObjects, MaxFileBytes: 1 << 20, MaxBodyBytes: 1 << 20,
+		TestCategoryID: 5, TestObjects: o.testObjects, TestSourceDeals: o.testSources, MaxFileBytes: 1 << 20, MaxBodyBytes: 1 << 20,
 		IdempotencyTTL: 24 * time.Hour, Metrics: metrics.New(), Logger: log,
 	})
 	if err != nil {
@@ -453,5 +455,101 @@ func TestValidation(t *testing.T) {
 		if resp.StatusCode != 400 || code(t, body) != "validation_failed" {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
 		}
+	}
+}
+
+func TestTestDeals_CopyFilesOnlyFromSourceDeals(t *testing.T) {
+	e := newEnv(t, envOptions{mode: "test_objects", testObjects: true, testSources: map[int64]bool{9001: true}})
+	e.portal.File("examplesig1", []byte("example-scan-bytes"))
+	e.portal.OnJSON("crm.item.fields", `{"fields":{"UF_CRM_PASSPORT":{"type":"file","isMultiple":true},`+
+		`"UF_CRM_EGRN":{"type":"file","isMultiple":false}}}`)
+	e.portal.OnJSON("crm.item.add", `{"item":{"id":9100}}`)
+	copyFrom := func(deal int64) map[string]any {
+		return map[string]any{"fields": map[string]any{"title": "Тест example"},
+			"copy_files": []map[string]any{{"field": "UF_CRM_PASSPORT", "source_deal_id": deal, "name_prefix": "passport"}}}
+	}
+	resp, body := e.do("POST", "/v1/test/deals", videoToken, "video-access:test:deal:copy-other", copyFrom(9002))
+	if resp.StatusCode != 403 || code(t, body) != "forbidden_by_guard" {
+		t.Fatalf("источник не из списка: %d %s", resp.StatusCode, body)
+	}
+	if n := len(e.portal.Calls("crm.item.get")) + len(e.portal.Calls("crm.controller.item.getFile")); n != 0 {
+		t.Errorf("до отказа защиты было %d обращений к порталу", n)
+	}
+	resp, body = e.do("POST", "/v1/test/deals", videoToken, "video-access:test:deal:copy-ok", copyFrom(9001))
+	if resp.StatusCode != 201 {
+		t.Fatalf("копия из сделки-источника: %d %s", resp.StatusCode, body)
+	}
+	calls := e.portal.Calls("crm.item.add")
+	if len(calls) != 1 {
+		t.Fatalf("crm.item.add: %d вызовов", len(calls))
+	}
+	files, _ := calls[0].Params["fields"].(map[string]any)["UF_CRM_PASSPORT"].([]any)
+	if len(files) != 1 {
+		t.Fatalf("файлы поля: %#v", calls[0].Params["fields"])
+	}
+	pair, _ := files[0].([]any)
+	want := base64.StdEncoding.EncodeToString([]byte("example-scan-bytes"))
+	if len(pair) != 2 || pair[0] != "passport-1.jpg" || pair[1] != want {
+		t.Errorf("файл: %#v", pair)
+	}
+	logs := e.logs.String()
+	if strings.Contains(logs, "example-scan") || strings.Contains(logs, want) {
+		t.Error("имя или содержимое файла в журнале")
+	}
+}
+
+func TestFileExt(t *testing.T) {
+	cases := map[[2]string]string{
+		{"Иванов.PDF", ""}: ".pdf", {"", "application/pdf"}: ".pdf", {"x", "image/png; q=1"}: ".png", {"", ""}: ".jpg",
+		{"scan.jpeg", "image/jpeg"}: ".jpeg", {"a.tar.gz.exe!", "image/jpeg"}: ".jpg",
+	}
+	for in, want := range cases {
+		if got := httpapi.FileExt(in[0], in[1]); got != want {
+			t.Errorf("fileExt(%q,%q) = %q, ожидалось %q", in[0], in[1], got, want)
+		}
+	}
+}
+
+func TestTestContacts_CopyNameOnlyFromSourceDeals(t *testing.T) {
+	e := newEnv(t, envOptions{mode: "test_objects", testObjects: true, testSources: map[int64]bool{9001: true}})
+	e.portal.OnJSON("crm.contact.add", `78`)
+	copyFrom := func(deal int64) map[string]any {
+		return map[string]any{"copy_name_from_deal_id": deal, "email": "user@example.com"}
+	}
+	resp, body := e.do("POST", "/v1/test/contacts", videoToken, "video-access:test:contact:other", copyFrom(9002))
+	if resp.StatusCode != 403 || code(t, body) != "forbidden_by_guard" {
+		t.Fatalf("источник не из списка: %d %s", resp.StatusCode, body)
+	}
+	if n := len(e.portal.Calls("crm.item.get")) + len(e.portal.Calls("crm.contact.get")); n != 0 {
+		t.Errorf("до отказа защиты было %d обращений к порталу", n)
+	}
+	withName := copyFrom(9001)
+	withName["name"] = "Тест"
+	resp, _ = e.do("POST", "/v1/test/contacts", videoToken, "video-access:test:contact:both", withName)
+	if resp.StatusCode != 400 {
+		t.Errorf("ФИО и копия одновременно: %d", resp.StatusCode)
+	}
+	resp, _ = e.do("POST", "/v1/test/contacts", videoToken, "video-access:test:contact:noname",
+		map[string]any{"email": "user@example.com"})
+	if resp.StatusCode != 400 {
+		t.Errorf("без ФИО и без копии: %d", resp.StatusCode)
+	}
+	resp, body = e.do("POST", "/v1/test/contacts", videoToken, "video-access:test:contact:copy", copyFrom(9001))
+	if resp.StatusCode != 201 {
+		t.Fatalf("копия ФИО: %d %s", resp.StatusCode, body)
+	}
+	calls := e.portal.Calls("crm.contact.add")
+	if len(calls) != 1 {
+		t.Fatalf("crm.contact.add: %d вызовов", len(calls))
+	}
+	f, _ := calls[0].Params["fields"].(map[string]any)
+	if f["NAME"] != "Иван" || f["LAST_NAME"] != "Пример" {
+		t.Errorf("ФИО не с контакта сделки-источника: %#v", f)
+	}
+	if logs := e.logs.String(); strings.Contains(logs, "Иван") || strings.Contains(logs, "Пример") {
+		t.Error("ФИО в журнале")
+	}
+	if strings.Contains(string(body), "Иван") {
+		t.Error("ФИО в ответе")
 	}
 }

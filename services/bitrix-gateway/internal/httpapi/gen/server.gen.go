@@ -375,14 +375,19 @@ type StageUpdateResult struct {
 	VerifiedAfterError bool `json:"verified_after_error"`
 }
 
-// TestContactCreate Тестовый контакт (только выдуманные данные).
+// TestContactCreate Тестовый контакт. ФИО — либо выдуманное (`name` и `last_name` обязательны), либо копия ФИО первого контакта
+// сделки из `BITRIX_GW_TEST_SOURCE_DEALS` (`copy_name_from_deal_id`, тогда `name`, `second_name`, `last_name`
+// не передаются). Email и комментарий — только выдуманные.
 type TestContactCreate struct {
-	AssigneeId *int64              `json:"assignee_id,omitempty"`
-	Comment    *string             `json:"comment,omitempty"`
-	Email      openapi_types.Email `json:"email"`
-	LastName   string              `json:"last_name"`
-	Name       string              `json:"name"`
-	SecondName *string             `json:"second_name,omitempty"`
+	AssigneeId *int64  `json:"assignee_id,omitempty"`
+	Comment    *string `json:"comment,omitempty"`
+
+	// CopyNameFromDealId Сделка-источник из `BITRIX_GW_TEST_SOURCE_DEALS`, с первого контакта которой шлюз копирует ФИО.
+	CopyNameFromDealId *int64              `json:"copy_name_from_deal_id,omitempty"`
+	Email              openapi_types.Email `json:"email"`
+	LastName           *string             `json:"last_name,omitempty"`
+	Name               *string             `json:"name,omitempty"`
+	SecondName         *string             `json:"second_name,omitempty"`
 }
 
 // TestContactUpdate defines model for TestContactUpdate.
@@ -390,12 +395,32 @@ type TestContactUpdate struct {
 	Email openapi_types.Email `json:"email"`
 }
 
-// TestDealWrite Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы файловых полей.
+// TestDealWrite Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase), выдуманные файлы файловых полей и копии
+// документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
 type TestDealWrite struct {
-	Fields map[string]interface{} `json:"fields"`
+	// CopyFiles Копии файлов из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (копирует шлюз).
+	CopyFiles *[]TestFileCopy        `json:"copy_files,omitempty"`
+	Fields    map[string]interface{} `json:"fields"`
 
-	// Files Код файлового UF-поля → файлы.
+	// Files Код файлового UF-поля → выдуманные файлы.
 	Files *map[string][]UploadFile `json:"files,omitempty"`
+}
+
+// TestFileCopy Копия файлов из файлового поля сделки-источника в файловое поле тестовой сделки. Источник — только сделка
+// из списка `BITRIX_GW_TEST_SOURCE_DEALS` (иначе `403 forbidden_by_guard`). Файлы получают имена
+// `<name_prefix>-<N>.<расширение>`; исходные имена (в них бывают ФИО) не используются и не логируются.
+type TestFileCopy struct {
+	// Field Файловое UF-поле тестовой сделки.
+	Field string `json:"field"`
+
+	// NamePrefix Начало имени файла; нет — `file`.
+	NamePrefix *string `json:"name_prefix,omitempty"`
+
+	// SourceDealId Сделка-источник из `BITRIX_GW_TEST_SOURCE_DEALS`.
+	SourceDealId int64 `json:"source_deal_id"`
+
+	// SourceField Файловое поле сделки-источника; нет — то же, что `field`.
+	SourceField *string `json:"source_field,omitempty"`
 }
 
 // TestObject Объект реестра тестовых объектов шлюза.
@@ -4636,6 +4661,18 @@ func (response CreateTestContact403ApplicationProblemPlusJSONResponse) VisitCrea
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type CreateTestContact404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CreateTestContact404ApplicationProblemPlusJSONResponse) VisitCreateTestContactResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type CreateTestContact409ApplicationProblemPlusJSONResponse struct {
 	ConflictApplicationProblemPlusJSONResponse
 }
@@ -5023,6 +5060,18 @@ func (response CreateTestDeal403ApplicationProblemPlusJSONResponse) VisitCreateT
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CreateTestDeal404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CreateTestDeal404ApplicationProblemPlusJSONResponse) VisitCreateTestDealResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }

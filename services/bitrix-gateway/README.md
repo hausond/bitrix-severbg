@@ -55,18 +55,26 @@ docker build -f services/bitrix-gateway/Dockerfile -t bitrix-gateway .
 |---|---|---|
 | `BITRIX_GW_WEBHOOK_URL` | — (обязательна) | входящий вебхук (права `crm`, `user_basic`) — **секрет** |
 | `BITRIX_GW_TOKEN_<CALLER>` | — (хотя бы один) | токен вызывающего: `VIDEO_ACCESS` → `video-access`, `PARKING` → `parking` — **секрет** |
-| `BITRIX_GW_ADDR` | `0.0.0.0:8080` | адрес HTTP API |
+| `BITRIX_GW_ADDR` | `127.0.0.1:8083` | адрес HTTP API (в образе — `0.0.0.0:8080`, `ENV` в Dockerfile) |
 | `BITRIX_GW_DB_PATH` | `/data/bitrix-gateway.db` | база шлюза (каталог создаётся) |
 | `BITRIX_GW_POLICY_FILE` | `/etc/bitrix-gateway/policy.yaml` | файл политик |
 | `BITRIX_GW_RATE` | `1` | общий лимит, запросов/с (не больше 2; переходный период — 1, `docs/architecture.md` §4) |
 | `BITRIX_GW_RATE_MAX_WAIT` | `30s` | сколько запрос ждёт слота; дольше — `429 upstream_rate_limited` + `Retry-After` |
 | `BITRIX_GW_TEST_OBJECTS` | `off` | `on` — включить `/v1/test/*` |
+| `BITRIX_GW_TEST_SOURCE_DEALS` | пусто | id сделок через запятую, из которых `/v1/test/deals` копирует файлы (`copy_files`); пусто — копирование запрещено |
+| `DEPLOY_ROLE_FILE` | `%ProgramData%\bitrix-auto\deploy-role` (Windows), `/etc/bitrix-auto/deploy-role` | файл роли машины (общий для всех сервисов, без префикса) |
 | `BITRIX_GW_MAX_FILE_MB` | `40` | предел скачиваемого файла (больше — `403 forbidden_by_guard`) |
 | `BITRIX_GW_MAX_BODY_MB` | `30` | предел тела запроса (больше — `413 payload_too_large`) |
 | `BITRIX_GW_IDEMPOTENCY_TTL` | `24h` | срок хранения ключей идемпотентности (не меньше 24 ч) |
 | `BITRIX_GW_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 
 Конфиг проверяется при старте; ошибка называет параметр, но не значение. Токен без политики — ошибка старта.
+
+**Роль машины** — свойство машины, а не репозитория и не `.env`: файл вне репозитория (`DEPLOY_ROLE_FILE`) с
+одним словом `reference` (эталонный компьютер) или `production` (боевой сервер); в контейнере он монтируется только
+на чтение. Нет файла или в нём другое — роль `dev` (предупреждение в журнале). В роли `dev` шлюз **не стартует**,
+если у какого-либо вызывающего `write_mode: all`; `off` и `test_objects` разрешены везде. Роль пишется в журнал
+при старте (`deploy_role`).
 
 ## Политики вызывающих
 
@@ -81,6 +89,11 @@ docker build -f services/bitrix-gateway/Dockerfile -t bitrix-gateway .
   получатель — контакт сделки, адрес — один из email этого контакта.
 - `/v1/test/*` — только при `BITRIX_GW_TEST_OBJECTS=on` и режиме записи не `off`; менять и удалять — только
   объекты, созданные через эти же эндпоинты; новая сделка — в воронке `test_category_id`.
+- Документы в тестовые сделки — только `copy_files`: шлюз сам скачивает файлы поля сделки-источника и загружает их
+  под нейтральными именами `<name_prefix>-<N>.<расширение>`. Источник — только из `BITRIX_GW_TEST_SOURCE_DEALS`
+  (другая сделка — `403 forbidden_by_guard` до обращения к порталу). Имена и содержимое файлов не логируются,
+  скачанное затирается в памяти; после проверки тестовые сделки удаляются (`DELETE /v1/test/deals/{id}`).
+  Поля `fields` и файлы `files` — только выдуманные.
 
 Для `video-access` (`policy.example.yaml`): воронка 5, стадии `C5:UC_10SFAP` и `C5:FINAL_INVOICE`,
 пример отправителя `УК Северный берег <sender@example.com>` (настоящий адрес задаётся в локальном `policy.yaml`),

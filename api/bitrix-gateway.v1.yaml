@@ -900,7 +900,13 @@ paths:
 
         Защиты: только при `BITRIX_GW_TEST_OBJECTS=on` и по политике вызывающего, иначе `403 forbidden_by_guard`.
         Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
-        Тело не логируется. Данные — только выдуманные.
+        Тело не логируется.
+
+        ФИО, email и комментарий в запросе — только выдуманные. ФИО настоящего человека — только через
+        `copy_name_from_deal_id`: шлюз сам берёт ФИО первого контакта сделки из списка `BITRIX_GW_TEST_SOURCE_DEALS`
+        (другая сделка — `403 forbidden_by_guard`, сделки нет — `404 deal_not_found`, у сделки нет контакта —
+        `400 validation_failed`); ФИО не логируется и в ответ не попадает. После проверки тестовые контакты
+        удаляются (`DELETE /v1/test/contacts/{contact_id}`).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -925,6 +931,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
         "429":
@@ -1035,7 +1043,13 @@ paths:
 
         Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего; контакты — только из реестра.
         Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
-        Тело (поля и файлы) не логируется. Данные и файлы — только выдуманные.
+        Тело (поля и файлы) не логируется.
+
+        Данные в `fields` и файлы в `files` — только выдуманные. Документы для проверки сценариев — только через
+        `copy_files`: шлюз сам копирует файлы из сделок списка `BITRIX_GW_TEST_SOURCE_DEALS` (конфиг шлюза), любая
+        другая сделка-источник — `403 forbidden_by_guard`, источника нет — `404 deal_not_found`. Файлы получают
+        нейтральные имена, их имена и содержимое не логируются и в ответ не попадают; после проверки тестовые
+        сделки удаляются вместе с файлами (`DELETE /v1/test/deals/{deal_id}`).
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -1060,6 +1074,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
         "429":
@@ -1082,7 +1098,8 @@ paths:
       description: |
         `crm.item.update` (`entityTypeId=2`, `useOriginalUfNames=Y`).
 
-        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов.
+        Защиты: `BITRIX_GW_TEST_OBJECTS=on`, политика вызывающего, сделка — из реестра тестовых объектов;
+        `copy_files` — только из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (как у `createTestDeal`).
         Повторов нет; неоднозначный исход — `504 outcome_unknown`. Ключ идемпотентности хранится не меньше 24 ч.
         Тело не логируется.
       parameters:
@@ -1921,10 +1938,18 @@ components:
 
     TestContactCreate:
       type: object
-      description: Тестовый контакт (только выдуманные данные).
-      required: [name, last_name, email]
+      description: |
+        Тестовый контакт. ФИО — либо выдуманное (`name` и `last_name` обязательны), либо копия ФИО первого контакта
+        сделки из `BITRIX_GW_TEST_SOURCE_DEALS` (`copy_name_from_deal_id`, тогда `name`, `second_name`, `last_name`
+        не передаются). Email и комментарий — только выдуманные.
+      required: [email]
       additionalProperties: false
       properties:
+        copy_name_from_deal_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Сделка-источник из `BITRIX_GW_TEST_SOURCE_DEALS`, с первого контакта которой шлюз копирует ФИО.
         name:
           type: string
           minLength: 1
@@ -1967,9 +1992,37 @@ components:
         content_base64:
           type: string
           contentEncoding: base64
+    TestFileCopy:
+      type: object
+      description: |
+        Копия файлов из файлового поля сделки-источника в файловое поле тестовой сделки. Источник — только сделка
+        из списка `BITRIX_GW_TEST_SOURCE_DEALS` (иначе `403 forbidden_by_guard`). Файлы получают имена
+        `<name_prefix>-<N>.<расширение>`; исходные имена (в них бывают ФИО) не используются и не логируются.
+      required: [field, source_deal_id]
+      additionalProperties: false
+      properties:
+        field:
+          type: string
+          pattern: "^[A-Za-z0-9_]{1,100}$"
+          description: Файловое UF-поле тестовой сделки.
+        source_deal_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Сделка-источник из `BITRIX_GW_TEST_SOURCE_DEALS`.
+        source_field:
+          type: string
+          pattern: "^[A-Za-z0-9_]{1,100}$"
+          description: Файловое поле сделки-источника; нет — то же, что `field`.
+        name_prefix:
+          type: string
+          pattern: "^[a-z0-9-]{1,30}$"
+          description: Начало имени файла; нет — `file`.
     TestDealWrite:
       type: object
-      description: Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase) и файлы файловых полей.
+      description: |
+        Поля тестовой сделки (`UF_CRM_*` и стандартные в camelCase), выдуманные файлы файловых полей и копии
+        документов из сделок-источников. Файлы `files` и `copy_files` одного поля складываются.
       required: [fields]
       additionalProperties: false
       properties:
@@ -1978,12 +2031,18 @@ components:
           additionalProperties: true
         files:
           type: object
-          description: "Код файлового UF-поля → файлы."
+          description: "Код файлового UF-поля → выдуманные файлы."
           additionalProperties:
             type: array
             minItems: 1
             items:
               $ref: "#/components/schemas/UploadFile"
+        copy_files:
+          type: array
+          maxItems: 20
+          description: Копии файлов из сделок `BITRIX_GW_TEST_SOURCE_DEALS` (копирует шлюз).
+          items:
+            $ref: "#/components/schemas/TestFileCopy"
     TestObject:
       type: object
       description: Объект реестра тестовых объектов шлюза.

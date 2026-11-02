@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/bitrix-gateway/internal/domain"
 )
 
@@ -39,7 +40,7 @@ func TestLoad_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Rate != 1 || c.Addr != "0.0.0.0:8080" || c.IdempotencyTTL != 24*time.Hour || c.TestObjects {
+	if c.Rate != 1 || c.Addr != "127.0.0.1:8083" || c.IdempotencyTTL != 24*time.Hour || c.TestObjects {
 		t.Errorf("значения по умолчанию: %+v", c)
 	}
 	p := c.Policies.ByCaller["video-access"]
@@ -132,5 +133,67 @@ func TestLoadDotEnv(t *testing.T) {
 	}
 	if err := LoadDotEnv(path); err == nil {
 		t.Error("строка без = — ожидалась ошибка")
+	}
+}
+
+func TestLoad_DeployRoleGuard(t *testing.T) {
+	dir := t.TempDir()
+	roleFile := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	allPolicy := writePolicy(t, strings.Replace(examplePolicy, `write_mode: "off"`, `write_mode: "all"`, 1))
+	testPolicy := writePolicy(t, strings.Replace(examplePolicy, `write_mode: "off"`, `write_mode: "test_objects"`, 1))
+	cases := []struct {
+		name     string
+		roleFile string
+		policy   string
+		wantErr  bool
+		wantRole deployrole.Role
+	}{
+		{"no_file_all_refused", filepath.Join(dir, "missing"), allPolicy, true, ""},
+		{"garbage_all_refused", roleFile("junk", "prod"), allPolicy, true, ""},
+		{"reference_all_allowed", roleFile("ref", "reference\n"), allPolicy, false, deployrole.RoleReference},
+		{"production_all_allowed", roleFile("prod", "production"), allPolicy, false, deployrole.RoleProduction},
+		{"no_file_test_objects_allowed", filepath.Join(dir, "missing"), testPolicy, false, deployrole.RoleDev},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := Load(envOf(map[string]string{
+				EnvWebhookURL:      "https://example.bitrix24.ru/rest/1/exampletoken0001/",
+				EnvPolicyFile:      c.policy,
+				deployrole.EnvFile: c.roleFile,
+			}))
+			if (err != nil) != c.wantErr {
+				t.Fatalf("ошибка %v, ожидалась %t", err, c.wantErr)
+			}
+			if err == nil && cfg.DeployRole.Role != c.wantRole {
+				t.Errorf("роль %s, ожидалась %s", cfg.DeployRole.Role, c.wantRole)
+			}
+		})
+	}
+}
+
+func TestLoad_TestSourceDeals(t *testing.T) {
+	base := map[string]string{
+		EnvWebhookURL: "https://example.bitrix24.ru/rest/1/exampletoken0001/",
+		EnvPolicyFile: writePolicy(t, examplePolicy), deployrole.EnvFile: filepath.Join(t.TempDir(), "missing"),
+	}
+	base[EnvTestSources] = " 9001, 9003 ,"
+	c, err := Load(envOf(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.TestSourceDeals) != 2 || !c.TestSourceDeals[9001] || !c.TestSourceDeals[9003] {
+		t.Errorf("сделки-источники: %v", c.TestSourceDeals)
+	}
+	for _, bad := range []string{"9001;9003", "-5", "abc"} {
+		base[EnvTestSources] = bad
+		if _, err := Load(envOf(base)); err == nil {
+			t.Errorf("%q: ожидалась ошибка", bad)
+		}
 	}
 }

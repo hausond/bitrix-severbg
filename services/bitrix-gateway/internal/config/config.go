@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/bitrix-gateway/internal/domain"
 )
 
@@ -28,11 +29,16 @@ const (
 	EnvRateMaxWait    = Prefix + "_RATE_MAX_WAIT"
 	EnvPolicyFile     = Prefix + "_POLICY_FILE"
 	EnvTestObjects    = Prefix + "_TEST_OBJECTS"
+	EnvTestSources    = Prefix + "_TEST_SOURCE_DEALS"
 	EnvMaxFileMB      = Prefix + "_MAX_FILE_MB"
 	EnvMaxBodyMB      = Prefix + "_MAX_BODY_MB"
 	EnvIdempotencyTTL = Prefix + "_IDEMPOTENCY_TTL"
 	EnvLogLevel       = Prefix + "_LOG_LEVEL"
 )
+
+// DefaultAddr — адрес HTTP API по умолчанию: только локальный запуск. В образе
+// Docker — BITRIX_GW_ADDR=0.0.0.0:8080 (ENV в Dockerfile).
+const DefaultAddr = "127.0.0.1:8083"
 
 // Config — настройки шлюза. Секрет — только WebhookURL (не логировать и не печатать);
 // токены вызывающих читает bearer.FromEnv.
@@ -43,9 +49,13 @@ type Config struct {
 	// Rate — общий лимит запросов к порталу, запросов в секунду (переходный период — 1).
 	Rate float64
 	// RateMaxWait — сколько запрос ждёт слота в очереди; дольше — 429 + Retry-After.
-	RateMaxWait    time.Duration
-	PolicyFile     string
-	TestObjects    bool
+	RateMaxWait time.Duration
+	PolicyFile  string
+	TestObjects bool
+	// TestSourceDeals — сделки, из которых /v1/test/deals копирует файлы (copy_files).
+	TestSourceDeals map[int64]bool
+	// DeployRole — роль машины (файл вне репозитория): в роли dev запись all запрещена.
+	DeployRole     deployrole.Result
 	MaxFileBytes   int64
 	MaxBodyBytes   int64
 	IdempotencyTTL time.Duration
@@ -60,12 +70,12 @@ type Policies struct {
 	ByCaller       map[string]domain.Policy
 }
 
-// Load читает окружение (getenv — os.Getenv или подмена в тестах) и файл политик.
-// Ошибка называет параметр, но не его значение.
+// Load читает окружение (getenv — os.Getenv или подмена в тестах), файл политик и
+// роль машины. Ошибка называет параметр, но не его значение.
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{
 		WebhookURL: strings.TrimSpace(getenv(EnvWebhookURL)),
-		Addr:       orDefault(getenv(EnvAddr), "0.0.0.0:8080"),
+		Addr:       orDefault(getenv(EnvAddr), DefaultAddr),
 		DBPath:     orDefault(getenv(EnvDBPath), "/data/bitrix-gateway.db"),
 		PolicyFile: orDefault(getenv(EnvPolicyFile), "/etc/bitrix-gateway/policy.yaml"),
 		LogLevel:   orDefault(getenv(EnvLogLevel), "info"),
@@ -96,13 +106,35 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("%s: ожидается on или off", EnvTestObjects)
 	}
+	if c.TestSourceDeals, err = idsEnv(getenv, EnvTestSources); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
 	if c.Policies, err = LoadPolicies(c.PolicyFile); err != nil {
 		return Config{}, err
 	}
+	c.DeployRole = deployrole.Load(getenv)
+	if err := CheckDeployRole(c.DeployRole.Role, c.Policies); err != nil {
+		return Config{}, err
+	}
 	return c, nil
+}
+
+// CheckDeployRole — защита «запись all только на эталоне»: на машине с ролью dev
+// ни у одного вызывающего нет режима записи all (off и test_objects — везде).
+func CheckDeployRole(role deployrole.Role, p Policies) error {
+	if role.AllowsLiveAll() {
+		return nil
+	}
+	for caller, pol := range p.ByCaller {
+		if pol.WriteMode() == domain.WriteAll {
+			return fmt.Errorf("вызывающий %s: write_mode all запрещён на машине с ролью %s "+
+				"(роль — файл %s; all — только reference и production)", caller, role, deployrole.EnvFile)
+		}
+	}
+	return nil
 }
 
 func (c Config) validate() error {
@@ -247,6 +279,23 @@ func intEnv(getenv func(string) string, name string, def int) (int, error) {
 		return 0, fmt.Errorf("%s: ожидается целое число", name)
 	}
 	return n, nil
+}
+
+// idsEnv разбирает список id сделок через запятую; пусто — пустой список.
+func idsEnv(getenv func(string) string, name string) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	for _, part := range strings.Split(getenv(name), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id < 1 {
+			return nil, fmt.Errorf("%s: ожидаются id сделок через запятую", name)
+		}
+		out[id] = true
+	}
+	return out, nil
 }
 
 func durationEnv(getenv func(string) string, name string, def time.Duration) (time.Duration, error) {

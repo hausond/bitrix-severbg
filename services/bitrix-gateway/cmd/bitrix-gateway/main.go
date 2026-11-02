@@ -77,7 +77,7 @@ func serve(stderr io.Writer) int {
 func healthcheck(stderr io.Writer) int {
 	addr := strings.TrimSpace(os.Getenv(config.EnvAddr))
 	if addr == "" {
-		addr = "0.0.0.0:8080"
+		addr = config.DefaultAddr
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
