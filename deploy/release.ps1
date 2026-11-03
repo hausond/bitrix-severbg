@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Выкат стека на эталон (bitrix-auto-ref) по git-тегу; откат — тот же скрипт с предыдущим тегом или без -Prod.
 .DESCRIPTION
@@ -51,7 +51,7 @@ if (`$fresh) {
     Remove-Item -Recurse -Force `$tmp
 }
 Set-Location `$base
-& `$git fetch --tags --prune --quiet origin; if (`$LASTEXITCODE) { throw 'git fetch' }
+& `$git fetch --tags --force --prune --quiet origin; if (`$LASTEXITCODE) { throw 'git fetch' }
 `$from = ''
 if (-not `$fresh) {
     `$dirty = & `$git status --porcelain
