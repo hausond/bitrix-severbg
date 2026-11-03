@@ -36,6 +36,6 @@ services:
           create_host_path: false
 
   nginx:
-    ports:
+    ports: !override
       - "0.0.0.0:8443:8443"
       - "0.0.0.0:8080:8080"
