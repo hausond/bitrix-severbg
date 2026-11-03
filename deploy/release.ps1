@@ -91,12 +91,12 @@ if (Test-Path -LiteralPath `$role -PathType Leaf) {
     'роль машины: файла нет — dev'
 }
 
-`$files = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
+`$composeFiles = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
 if ($isProdParam) {
     if (`$roleContent -ne 'reference') {
         throw "боевой оверлей compose.prod.yaml разрешён только при роли reference (в `$role сейчас '`$roleContent')"
     }
-    `$files += @('-f', 'deploy/compose.prod.yaml')
+    `$composeFiles += @('-f', 'deploy/compose.prod.yaml')
     'режим: боевой (compose.prod.yaml)'
 } else {
     'режим: теневой (без prod-оверлея)'
@@ -105,16 +105,16 @@ if ($isProdParam) {
 `$policy = Join-Path `$base 'services\bitrix-gateway\policy.yaml'
 if (Test-Path -LiteralPath `$policy -PathType Leaf) { `$env:BITRIX_GW_POLICY_HOST_FILE = `$policy; 'политика: policy.yaml' } else { 'политика: policy.example.yaml' }
 `$env:BITRIX_AUTO_VERSION = $(ConvertTo-PsLiteral $Ref)
-docker compose --progress plain -p bitrix-auto-ref @files up -d --build --remove-orphans --wait --wait-timeout 900
+docker compose --progress plain -p bitrix-auto-ref `$composeFiles up -d --build --remove-orphans --wait --wait-timeout 900
 if (`$LASTEXITCODE) { throw 'docker compose up: не все контейнеры healthy' }
 "@
 
 Write-Host '== 5. состояние'
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 Set-Location (Join-Path `$env:USERPROFILE $folder)
-`$files = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
-if ($isProdParam) { `$files += @('-f', 'deploy/compose.prod.yaml') }
-docker compose -p bitrix-auto-ref @files ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
+`$composeFiles = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
+if ($isProdParam) { `$composeFiles += @('-f', 'deploy/compose.prod.yaml') }
+docker compose -p bitrix-auto-ref `$composeFiles ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
 # Токен панели не покидает контейнер: запрос делается изнутри.
-docker compose -p bitrix-auto-ref @files exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
+docker compose -p bitrix-auto-ref `$composeFiles exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
 "@
