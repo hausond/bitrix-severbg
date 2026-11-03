@@ -47,10 +47,12 @@ func (e EmailSender) From() string {
 
 // PolicySpec — политика вызывающего как она записана в файле политик.
 type PolicySpec struct {
-	Operations   []string
-	Categories   []int64
-	TargetStages []string
-	WriteMode    string // пусто — off
+	Operations []string
+	Categories []int64
+	// ReadCategories — воронки только для чтения (сверх Categories); запись в них запрещена.
+	ReadCategories []int64
+	TargetStages   []string
+	WriteMode      string // пусто — off
 	// DealIDs — белый список сделок для записи; пусто — ограничений нет.
 	DealIDs []int64
 	Email   EmailSender
@@ -63,6 +65,7 @@ type Policy struct {
 	Caller         string
 	operations     map[Operation]bool
 	categories     map[int64]bool
+	readOnly       map[int64]bool // воронки только для чтения (read_categories)
 	stages         map[string]bool
 	mode           WriteMode
 	dealIDs        map[int64]bool // пусто — ограничений нет
@@ -82,7 +85,7 @@ func NewPolicy(caller string, s PolicySpec) (Policy, error) {
 		return Policy{}, fmt.Errorf("вызывающий %q: ожидается kebab-case (video-access)", caller)
 	}
 	p := Policy{Caller: caller, operations: map[Operation]bool{}, categories: map[int64]bool{},
-		stages: map[string]bool{}, dealIDs: map[int64]bool{}, email: s.Email, todoAssigneeID: s.TodoAssigneeID}
+		readOnly: map[int64]bool{}, stages: map[string]bool{}, dealIDs: map[int64]bool{}, email: s.Email, todoAssigneeID: s.TodoAssigneeID}
 	for _, name := range s.Operations {
 		op := Operation(strings.TrimSpace(name))
 		if !op.IsKnown() {
@@ -95,6 +98,14 @@ func NewPolicy(caller string, s PolicySpec) (Policy, error) {
 			return Policy{}, fmt.Errorf("%s: воронка %d: ожидается неотрицательный id", caller, id)
 		}
 		p.categories[id] = true
+	}
+	for _, id := range s.ReadCategories {
+		if id < 0 {
+			return Policy{}, fmt.Errorf("%s: read_categories: воронка %d: ожидается неотрицательный id", caller, id)
+		}
+		if !p.categories[id] {
+			p.readOnly[id] = true
+		}
 	}
 	for _, st := range s.TargetStages {
 		if !stageRe.MatchString(st) {
@@ -175,20 +186,32 @@ func (p Policy) AllowCategory(id int64) error {
 	return nil
 }
 
-// CategoriesFor — воронки для фильтра списка: запрошенная (если разрешена) или
-// все разрешённые по возрастанию id. Ни одной разрешённой — отказ.
+// AllowReadCategory — чтение воронки разрешено: она в categories или в read_categories.
+// Запись проверяется только по categories (AllowCategory, AllowWrite).
+func (p Policy) AllowReadCategory(id int64) error {
+	if !p.categories[id] && !p.readOnly[id] {
+		return deny("чтение воронки %d не разрешено политикой вызывающего %s", id, p.Caller)
+	}
+	return nil
+}
+
+// CategoriesFor — воронки для фильтра списка: запрошенная (если чтение разрешено) или
+// все разрешённые для чтения по возрастанию id. Ни одной разрешённой — отказ.
 func (p Policy) CategoriesFor(requested *int64) ([]int64, error) {
 	if requested != nil {
-		if err := p.AllowCategory(*requested); err != nil {
+		if err := p.AllowReadCategory(*requested); err != nil {
 			return nil, err
 		}
 		return []int64{*requested}, nil
 	}
-	if len(p.categories) == 0 {
+	if len(p.categories)+len(p.readOnly) == 0 {
 		return nil, deny("политика вызывающего %s не разрешает ни одной воронки", p.Caller)
 	}
-	out := make([]int64, 0, len(p.categories))
+	out := make([]int64, 0, len(p.categories)+len(p.readOnly))
 	for id := range p.categories {
+		out = append(out, id)
+	}
+	for id := range p.readOnly {
 		out = append(out, id)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })

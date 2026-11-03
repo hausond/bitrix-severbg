@@ -112,6 +112,20 @@ func TestLoadPolicies_DealIDs(t *testing.T) {
 	}
 }
 
+func TestLoadPolicies_ReadCategories(t *testing.T) {
+	p, err := LoadPolicies(writePolicy(t, examplePolicy+"    read_categories: [0, 1]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := p.ByCaller["video-access"]
+	if v.AllowReadCategory(1) != nil || v.AllowReadCategory(3) == nil {
+		t.Errorf("read_categories не применён: 1 → %v, 3 → %v", v.AllowReadCategory(1), v.AllowReadCategory(3))
+	}
+	if v.AllowCategory(1) == nil {
+		t.Error("read_categories не должен разрешать запись")
+	}
+}
+
 func TestLoadPolicies_ExampleFile(t *testing.T) {
 	p, err := LoadPolicies(filepath.Join("..", "..", "policy.example.yaml"))
 	if err != nil {
@@ -131,6 +145,14 @@ func TestLoadPolicies_ExampleFile(t *testing.T) {
 	}
 	if err := parking.AllowDeal(1); err != nil {
 		t.Errorf("parking: в примере deal_ids не задан: %v", err)
+	}
+	for _, id := range []int64{0, 1, 3, 5, 7} {
+		if err := parking.AllowReadCategory(id); err != nil {
+			t.Errorf("parking: чтение воронки %d (статистика продаж): %v", id, err)
+		}
+	}
+	if err := parking.AllowCategory(5); err == nil {
+		t.Error("parking: запись разрешена только в воронку 1")
 	}
 }
 

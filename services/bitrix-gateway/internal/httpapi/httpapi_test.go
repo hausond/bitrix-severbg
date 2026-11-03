@@ -64,6 +64,7 @@ type envOptions struct {
 	testObjects bool
 	testSources map[int64]bool
 	dealIDs     []int64
+	readCats    []int64
 }
 
 func newEnv(t *testing.T, o envOptions) *env {
@@ -96,9 +97,9 @@ func newEnv(t *testing.T, o envOptions) *env {
 		Operations: []string{"listDeals", "getDeal", "downloadDealFile", "getContact", "updateDealStage",
 			"createDealComment", "sendDealEmail", "createDealTodo", "completeDealTodo", "listDealProductRows",
 			"createTestContact", "createTestDeal", "deleteTestDeal"},
-		Categories: []int64{5}, TargetStages: []string{"C5:UC_10SFAP", "C5:FINAL_INVOICE"}, WriteMode: o.mode,
-		DealIDs: o.dealIDs,
-		Email:   domain.EmailSender{Address: "sender@example.com", Name: "УК Пример", ResponsibleID: 89},
+		Categories: []int64{5}, ReadCategories: o.readCats, TargetStages: []string{"C5:UC_10SFAP", "C5:FINAL_INVOICE"},
+		WriteMode: o.mode, DealIDs: o.dealIDs,
+		Email: domain.EmailSender{Address: "sender@example.com", Name: "УК Пример", ResponsibleID: 89},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +229,32 @@ func TestListDeals_ForbiddenCategoryAndOperation(t *testing.T) {
 	}
 	if n := len(e.portal.Calls("")); n != 0 {
 		t.Errorf("отказ защиты не должен доходить до портала: %d вызовов", n)
+	}
+}
+
+func TestReadCategories_ReadOnly(t *testing.T) {
+	e := newEnv(t, envOptions{mode: "all", readCats: []int64{1}})
+	e.portal.OnJSON("crm.item.get", `{"item":`+strings.Replace(dealJSON(e.portal, "9001", "C1:WON"),
+		`"categoryId":5`, `"categoryId":1`, 1)+`}`)
+	e.portal.OnJSON("crm.item.list", `{"items":[]}`)
+	e.portal.OnJSON("crm.deal.productrows.get", `[{"PRODUCT_NAME":"Пропуск example","PRICE":1500,"QUANTITY":1}]`)
+	e.portal.OnJSON("crm.item.update", `{"item":{"id":9001}}`)
+
+	for _, path := range []string{"/v1/deals?category_id=1", "/v1/deals/9001", "/v1/deals/9001/product-rows"} {
+		if resp, body := e.do("GET", path, videoToken, "", nil); resp.StatusCode != 200 {
+			t.Errorf("чтение %s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	resp, body := e.do("GET", "/v1/deals?category_id=3", videoToken, "", nil)
+	if resp.StatusCode != 403 || code(t, body) != "forbidden_by_guard" {
+		t.Errorf("воронка вне политики: %d %s", resp.StatusCode, body)
+	}
+	resp, body = e.do("PATCH", "/v1/deals/9001/stage", videoToken, "video-access:deal:9001:moving_stage:1", stageBody("C5:UC_10SFAP"))
+	if resp.StatusCode != 403 || code(t, body) != "forbidden_by_guard" {
+		t.Errorf("запись в воронку только для чтения: %d %s", resp.StatusCode, body)
+	}
+	if n := len(e.portal.Calls("crm.item.update")); n != 0 {
+		t.Errorf("запись в воронку только для чтения дошла до портала (%d)", n)
 	}
 }
 

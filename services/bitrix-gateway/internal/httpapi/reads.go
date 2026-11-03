@@ -54,7 +54,7 @@ func (s *Server) ListStages(ctx context.Context, req gen.ListStagesRequestObject
 	if req.CategoryId < 0 {
 		return nil, invalid("category_id: ожидается неотрицательное число")
 	}
-	if err := policy(ctx).AllowCategory(req.CategoryId); err != nil {
+	if err := policy(ctx).AllowReadCategory(req.CategoryId); err != nil {
 		return nil, err
 	}
 	stages, err := s.o.Portal.ListStages(ctx, req.CategoryId)
@@ -160,7 +160,8 @@ func dealQuery(p gen.ListDealsParams) (bitrix.DealQuery, map[string]bool, error)
 	return q, sel, nil
 }
 
-// dealFor читает сделку и проверяет, что её воронка разрешена вызывающему.
+// dealFor читает сделку и проверяет, что чтение её воронки разрешено вызывающему
+// (запись дополнительно проверяет AllowWrite по categories).
 func (s *Server) dealFor(ctx context.Context, id int64) (bitrix.Deal, error) {
 	if err := checkID("deal_id", id); err != nil {
 		return bitrix.Deal{}, err
@@ -173,7 +174,7 @@ func (s *Server) dealFor(ctx context.Context, id int64) (bitrix.Deal, error) {
 	if err != nil {
 		return bitrix.Deal{}, err
 	}
-	if err := policy(ctx).AllowCategory(d.CategoryID); err != nil {
+	if err := policy(ctx).AllowReadCategory(d.CategoryID); err != nil {
 		return bitrix.Deal{}, err
 	}
 	return d, nil
@@ -319,7 +320,7 @@ func (s *Server) ListStageHistory(ctx context.Context, req gen.ListStageHistoryR
 	if err := checkStage("stage_id", p.StageId); err != nil {
 		return nil, err
 	}
-	if err := policy(ctx).AllowCategory(p.CategoryId); err != nil {
+	if err := policy(ctx).AllowReadCategory(p.CategoryId); err != nil {
 		return nil, err
 	}
 	limit, err := pageLimit(p.Limit)

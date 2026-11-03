@@ -34,6 +34,7 @@ func TestNewPolicy_Validation(t *testing.T) {
 		{"bad_caller", "Video_Access", func(*PolicySpec) {}},
 		{"unknown_operation", "video-access", func(s *PolicySpec) { s.Operations = append(s.Operations, "dropDeals") }},
 		{"negative_category", "video-access", func(s *PolicySpec) { s.Categories = []int64{-1} }},
+		{"negative_read_category", "video-access", func(s *PolicySpec) { s.ReadCategories = []int64{-1} }},
 		{"bad_stage", "video-access", func(s *PolicySpec) { s.TargetStages = []string{"C5 NEW"} }},
 		{"bad_mode", "video-access", func(s *PolicySpec) { s.WriteMode = "everything" }},
 		{"zero_deal_id", "video-access", func(s *PolicySpec) { s.DealIDs = []int64{9001, 0} }},
@@ -118,6 +119,51 @@ func TestPolicy_CategoriesFor(t *testing.T) {
 		s.Categories = nil
 		if _, err := mustPolicy(t, s).CategoriesFor(nil); !errors.Is(err, ErrForbidden) {
 			t.Errorf("без воронок — отказ, получено %v", err)
+		}
+	})
+}
+
+func TestPolicy_ReadCategories(t *testing.T) {
+	s := videoSpec()
+	s.ReadCategories = []int64{0, 1, 5}
+	s.WriteMode = "all"
+	p := mustPolicy(t, s)
+	t.Run("list_union_sorted", func(t *testing.T) {
+		got, err := p.CategoriesFor(nil)
+		if err != nil || !reflect.DeepEqual(got, []int64{0, 1, 5}) {
+			t.Errorf("получено %v, %v", got, err)
+		}
+	})
+	t.Run("read_only_category_readable", func(t *testing.T) {
+		id := int64(1)
+		if got, err := p.CategoriesFor(&id); err != nil || !reflect.DeepEqual(got, []int64{1}) {
+			t.Errorf("получено %v, %v", got, err)
+		}
+		if err := p.AllowReadCategory(0); err != nil {
+			t.Errorf("воронка 0 в read_categories: %v", err)
+		}
+		if err := p.AllowReadCategory(7); !errors.Is(err, ErrForbidden) {
+			t.Errorf("воронка 7 вне политики: %v", err)
+		}
+	})
+	t.Run("write_not_widened", func(t *testing.T) {
+		if err := p.AllowCategory(1); !errors.Is(err, ErrForbidden) {
+			t.Errorf("AllowCategory для воронки только для чтения: %v", err)
+		}
+		if err := p.AllowWrite(WriteTarget{DealID: 9001, CategoryID: 1}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("запись в воронку только для чтения: %v", err)
+		}
+		if err := p.AllowWrite(WriteTarget{DealID: 9001, CategoryID: 5}); err != nil {
+			t.Errorf("запись в воронку categories: %v", err)
+		}
+	})
+	t.Run("only_read_categories", func(t *testing.T) {
+		s := videoSpec()
+		s.Categories = nil
+		s.ReadCategories = []int64{3}
+		got, err := mustPolicy(t, s).CategoriesFor(nil)
+		if err != nil || !reflect.DeepEqual(got, []int64{3}) {
+			t.Errorf("получено %v, %v", got, err)
 		}
 	})
 }

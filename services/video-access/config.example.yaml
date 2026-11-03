@@ -195,7 +195,7 @@ service:
   login_field: UF_CRM_DEAL_1713849273576
   houses_file: houses.yaml        # заготовку создаёт video-access-tools houses-scan; образец — houses.example.yaml
   templates_dir: templates
-  # Путь к базе не менять: до шага 10.7 панель читает её напрямую. В образе — VIDEO_ACCESS_DB_PATH.
+  # База SQLite video-access. С шага 10.7b панель читает данные только через API /v1/* (Bearer VIDEO_ACCESS_TOKEN_PANEL). В образе — VIDEO_ACCESS_DB_PATH.
   db_path: data/ipeye-access.db
   # HTTP API: /healthz, /readyz, /metrics и API панели /v1/* (Bearer VIDEO_ACCESS_TOKEN_<CALLER>).
   # В образе — VIDEO_ACCESS_HTTP_ADDR=0.0.0.0:8082.

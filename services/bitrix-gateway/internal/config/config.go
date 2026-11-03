@@ -172,6 +172,7 @@ type policyFile struct {
 type policyEntry struct {
 	Endpoints      []string `yaml:"endpoints"`
 	Categories     []int64  `yaml:"categories"`
+	ReadCategories []int64  `yaml:"read_categories"`
 	TargetStages   []string `yaml:"target_stages"`
 	WriteMode      string   `yaml:"write_mode"`
 	DealIDs        []int64  `yaml:"deal_ids"`
@@ -206,8 +207,8 @@ func LoadPolicies(path string) (Policies, error) {
 	out := Policies{TestCategoryID: *pf.TestCategoryID, ByCaller: map[string]domain.Policy{}}
 	for caller, e := range pf.Callers {
 		p, err := domain.NewPolicy(caller, domain.PolicySpec{
-			Operations: e.Endpoints, Categories: e.Categories, TargetStages: e.TargetStages,
-			WriteMode: e.WriteMode, DealIDs: e.DealIDs, TodoAssigneeID: e.TodoAssigneeID,
+			Operations: e.Endpoints, Categories: e.Categories, ReadCategories: e.ReadCategories,
+			TargetStages: e.TargetStages, WriteMode: e.WriteMode, DealIDs: e.DealIDs, TodoAssigneeID: e.TodoAssigneeID,
 			Email: domain.EmailSender{Address: e.Email.Sender, Name: e.Email.SenderName, ResponsibleID: e.Email.ResponsibleID},
 		})
 		if err != nil {
