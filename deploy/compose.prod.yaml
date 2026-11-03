@@ -1,0 +1,41 @@
+# compose.prod.yaml — боевой оверлей поверх compose.yaml + compose.ref.yaml.
+# Применяется ТОЛЬКО на машине с ролью reference (проверяется release.ps1).
+# Все порты кроме nginx 8443 и 8080 остаются на 127.0.0.1 (заданы в compose.ref.yaml).
+
+name: bitrix-auto-ref
+
+services:
+  parking:
+    environment:
+      PARKING_DRY_RUN: "false"
+
+  redline-gateway:
+    environment:
+      REDLINE_GW_WRITE_MODE: "all"
+
+  ipeye-gateway:
+    environment:
+      IPEYE_GW_WRITE_MODE: "all"
+
+  panel:
+    environment:
+      INTERCOM_ENABLED: "true"
+
+  video-access:
+    command: []
+    environment:
+      VIDEO_ACCESS_MODE: "live"
+
+  bitrix-gateway:
+    volumes:
+      - type: bind
+        source: ${BITRIX_GW_POLICY_HOST_FILE:-../services/bitrix-gateway/policy.yaml}
+        target: /etc/bitrix-gateway/policy.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+
+  nginx:
+    ports:
+      - "0.0.0.0:8443:8443"
+      - "0.0.0.0:8080:8080"

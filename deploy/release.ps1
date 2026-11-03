@@ -1,28 +1,30 @@
-﻿<#
+<#
 .SYNOPSIS
-  Выкат части «Видео» на эталон (bitrix-auto-ref) по git-тегу; откат — тот же скрипт с предыдущим тегом.
+  Выкат стека на эталон (bitrix-auto-ref) по git-тегу; откат — тот же скрипт с предыдущим тегом или без -Prod.
 .DESCRIPTION
   На удалённой машине, в папке эталона под профилем пользователя:
     1. git fetch --tags (клон при первом запуске) — MinGit из %ProgramData%\bitrix-auto\mingit и ключ
        только для чтения из %ProgramData%\bitrix-auto\ssh (через GIT_SSH_COMMAND, без git config);
     2. проверка, что рабочее дерево не правили руками (git status пуст), checkout тега (detached);
     3. проверка файлов из deploy/local-files.txt (переносит deploy/sync-local-files.ps1 -Target ref);
-    4. docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml up -d --build --wait;
+    4. docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml [-f deploy/compose.prod.yaml] up -d --build --wait;
     5. таблица контейнеров и GET /v1/status video-access (режим и роль машины).
   Каждый выкат дописывается в %ProgramData%\bitrix-auto\releases.log (время, было, стало).
-  Тег — ref-ГГГГММДД-N. Коммит (40 hex) — только для проверки выката до появления тега.
+  Тег — ref-ГГГГММДД-N или ref-ГГГГММДД-prod-N. Коммит (40 hex) — только для проверки выката до появления тега.
+  -Prod: применить боевой оверлей compose.prod.yaml (только если роль машины = reference).
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File deploy/release.ps1 ref-20261103-1
+  powershell -ExecutionPolicy Bypass -File deploy/release.ps1 ref-20261103-prod-1 -Prod
 #>
 param(
     [Parameter(Mandatory, Position = 0)] [string] $Ref,
+    [switch] $Prod,
     [string] $RemoteHost,
     [string] $RepoUrl = 'ssh://github.com/hausond/bitrix-severbg.git'
 )
 . (Join-Path $PSScriptRoot 'remote.ps1')
 if (-not $RemoteHost) { $RemoteHost = $DefaultRemoteHost }
-if ($Ref -notmatch '^ref-\d{8}-\d+$' -and $Ref -notmatch '^[0-9a-f]{40}$') {
-    throw "ожидается тег ref-ГГГГММДД-N или полный хеш коммита: $Ref"
+if ($Ref -notmatch '^ref-\d{8}-\d+$' -and $Ref -notmatch '^ref-\d{8}-prod-\d+$' -and $Ref -notmatch '^[0-9a-f]{40}$') {
+    throw "ожидается тег ref-ГГГГММДД-N, ref-ГГГГММДД-prod-N или полный хеш коммита: $Ref"
 }
 $folder = ConvertTo-PsLiteral $RemoteFolders['ref']
 
@@ -36,6 +38,7 @@ $prologue = @"
 "@
 
 Write-Host "== 1-2. git: $Ref"
+$refLabel = if ($Prod) { "$Ref (prod)" } else { "$Ref" }
 Invoke-Remote -RemoteHost $RemoteHost -Script ($prologue + "`n" + @"
 `$fresh = -not (Test-Path (Join-Path `$base '.git'))
 if (`$fresh) {
@@ -59,7 +62,7 @@ if (-not `$fresh) {
 `$force = if (`$fresh) { '--force' } else { '--quiet' }
 & `$git -c advice.detachedHead=false checkout --quiet `$force --detach $(ConvertTo-PsLiteral $Ref); if (`$LASTEXITCODE) { throw 'git checkout' }
 `$to = & `$git rev-parse HEAD
-Add-Content -Encoding UTF8 -Path (Join-Path `$pd 'releases.log') -Value ("{0:s} {1} -> {2} ({3})" -f (Get-Date), `$from, `$to, $(ConvertTo-PsLiteral $Ref))
+Add-Content -Encoding UTF8 -Path (Join-Path `$pd 'releases.log') -Value ("{0:s} {1} -> {2} ({3})" -f (Get-Date), `$from, `$to, $(ConvertTo-PsLiteral $refLabel))
 "HEAD {0} -> {1}" -f `$from, `$to
 "@)
 
@@ -72,24 +75,46 @@ if (`$miss) { throw ("нет файлов (deploy/sync-local-files.ps1 -Target r
 'все обязательные файлы на месте'
 "@
 
-Write-Host '== 4. docker compose up (сборка может идти долго)'
+$isProdParam = if ($Prod) { '$true' } else { '$false' }
+Write-Host "== 4. docker compose up (prod: $Prod)"
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 `$base = Join-Path `$env:USERPROFILE $folder
 Set-Location `$base
 `$role = Join-Path `$env:ProgramData 'bitrix-auto\deploy-role'
 if (Test-Path -LiteralPath `$role -PathType Container) { throw "`$role — каталог, а не файл" }
-if (Test-Path -LiteralPath `$role -PathType Leaf) { `$env:DEPLOY_ROLE_HOST_FILE = `$role; 'роль машины: файл ' + `$role } else { 'роль машины: файла нет — dev' }
+`$roleContent = ''
+if (Test-Path -LiteralPath `$role -PathType Leaf) {
+    `$env:DEPLOY_ROLE_HOST_FILE = `$role
+    `$roleContent = (Get-Content -LiteralPath `$role -Raw).Trim()
+    'роль машины: файл ' + `$role + ' (' + `$roleContent + ')'
+} else {
+    'роль машины: файла нет — dev'
+}
+
+`$files = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
+if ($isProdParam) {
+    if (`$roleContent -ne 'reference') {
+        throw "боевой оверлей compose.prod.yaml разрешён только при роли reference (в `$role сейчас '`$roleContent')"
+    }
+    `$files += @('-f', 'deploy/compose.prod.yaml')
+    'режим: боевой (compose.prod.yaml)'
+} else {
+    'режим: теневой (без prod-оверлея)'
+}
+
 `$policy = Join-Path `$base 'services\bitrix-gateway\policy.yaml'
 if (Test-Path -LiteralPath `$policy -PathType Leaf) { `$env:BITRIX_GW_POLICY_HOST_FILE = `$policy; 'политика: policy.yaml' } else { 'политика: policy.example.yaml' }
 `$env:BITRIX_AUTO_VERSION = $(ConvertTo-PsLiteral $Ref)
-docker compose --progress plain -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml up -d --build --remove-orphans --wait --wait-timeout 900
+docker compose --progress plain -p bitrix-auto-ref @files up -d --build --remove-orphans --wait --wait-timeout 900
 if (`$LASTEXITCODE) { throw 'docker compose up: не все контейнеры healthy' }
 "@
 
 Write-Host '== 5. состояние'
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 Set-Location (Join-Path `$env:USERPROFILE $folder)
-docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
+`$files = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
+if ($isProdParam) { `$files += @('-f', 'deploy/compose.prod.yaml') }
+docker compose -p bitrix-auto-ref @files ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
 # Токен панели не покидает контейнер: запрос делается изнутри.
-docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
+docker compose -p bitrix-auto-ref @files exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
 "@

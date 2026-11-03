@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -195,3 +196,24 @@ def test_sales_upstream_error_is_502(
     r = client.get("/v1/sales/stats?months=3", headers=AUTH)
     assert r.status_code == 502 and r.json()["code"] == "upstream_unavailable"
     assert client.get("/v1/sales/stats?months=-1", headers=AUTH).status_code == 400
+
+
+def test_sales_stats_caching_and_refresh(service: ParkingService) -> None:
+    cache_key = "sales_cache_0_1500"
+    dummy_data = {
+        "ok": True,
+        "totals": {"amount": 262515.0, "count": 800, "services": 11},
+        "cached_at": time.time(),
+        "services": [],
+    }
+    service.store.set_setting(cache_key, json.dumps(dummy_data))
+
+    # Fresh cache returns immediately
+    res = service.sales_stats(months=0, refresh=False)
+    assert res["from_cache"] is True
+    assert res["totals"]["count"] == 800
+
+    # Refresh with existing cache returns cached data immediately while starting background thread
+    res2 = service.sales_stats(months=0, refresh=True)
+    assert res2["from_cache"] is True
+    assert res2["totals"]["count"] == 800

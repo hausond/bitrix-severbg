@@ -53,6 +53,8 @@ class ParkingService:
         self._engine_lock = threading.Lock()
         self.last_deals_refresh = 0.0
         self.scheduler = backups.Scheduler(self.store)
+        self._sales_recalc_lock = threading.Lock()
+        self._sales_recalc_active: set[str] = set()
         if self.store.get_setting("backup_dir", "") == "":
             self.store.set_setting("backup_dir", backups.DEFAULT_BACKUP_DIR)
         if self.store.get_setting("backup_keep", "") == "":
@@ -368,23 +370,66 @@ class ParkingService:
 
         return run_diagnostics(self.store.db_path)
 
+    def _trigger_sales_recalc_async(
+        self, cache_key: str, months: int, max_deals: int, max_won_deals: int
+    ) -> None:
+        with self._sales_recalc_lock:
+            if cache_key in self._sales_recalc_active:
+                return
+            self._sales_recalc_active.add(cache_key)
+
+        def _worker() -> None:
+            try:
+                from parking import sales
+
+                res = sales.collect(months=months, max_deals=max_deals, max_won_deals=max_won_deals)
+                if res.get("ok"):
+                    res["cached_at"] = time.time()
+                    self.store.set_setting(cache_key, json.dumps(res, ensure_ascii=False))
+                    self.store.log(
+                        "info",
+                        "sales",
+                        f"статистика продаж обновлена: услуг {res['totals']['services']}, "
+                        f"продаж {res['totals']['count']}, "
+                        f"выручка {res['totals']['amount']:.0f} ₽",
+                    )
+            except Exception as exc:
+                self.store.log("error", "sales", f"ошибка пересчёта продаж: {exc}")
+            finally:
+                with self._sales_recalc_lock:
+                    self._sales_recalc_active.discard(cache_key)
+
+        t = threading.Thread(target=_worker, daemon=True, name=f"sales-recalc-{cache_key}")
+        t.start()
+
     def sales_stats(
-        self, months: int = 0, refresh: bool = False, max_deals: int = 1500, max_won_deals: int = 30
+        self, months: int = 0, refresh: bool = False, max_deals: int = 1500, max_won_deals: int = 0
     ) -> dict[str, Any]:
         """Статистика продаж по услугам. Кэш на 30 минут (если не refresh)."""
         from parking import sales
 
-        cache_key = f"sales_cache_{months}_{max_deals}_{max_won_deals}"
-        if not refresh:
-            cached = self.store.get_setting(cache_key, "")
-            if cached:
-                try:
-                    obj: dict[str, Any] = json.loads(cached)
-                    if time.time() - float(obj.get("cached_at", 0)) < SALES_CACHE_SEC:
-                        obj["from_cache"] = True
-                        return obj
-                except (ValueError, TypeError):
-                    pass
+        cache_key = (
+            f"sales_cache_{months}_{max_deals}"
+            if max_won_deals <= 0
+            else f"sales_cache_{months}_{max_deals}_{max_won_deals}"
+        )
+        cached = self.store.get_setting(cache_key, "")
+        if cached:
+            try:
+                obj: dict[str, Any] = json.loads(cached)
+                is_fresh = (time.time() - float(obj.get("cached_at", 0))) < SALES_CACHE_SEC
+                if is_fresh and not refresh:
+                    obj["from_cache"] = True
+                    return obj
+
+                # Если кэш устарел или запрошен refresh — фоновый пересчёт, отдаём кэш сразу без таймаута
+                self._trigger_sales_recalc_async(cache_key, months, max_deals, max_won_deals)
+                obj["from_cache"] = True
+                return obj
+            except (ValueError, TypeError):
+                pass
+
+        # Нет кэша: синхронный расчёт
         res = sales.collect(months=months, max_deals=max_deals, max_won_deals=max_won_deals)
         if res.get("ok"):
             res["cached_at"] = time.time()

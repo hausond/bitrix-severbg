@@ -67,7 +67,7 @@ def collect(
     months: int = 0,
     only_won: bool = True,
     max_deals: int = 2000,
-    max_won_deals: int = 30,
+    max_won_deals: int = 0,
     client: Any = None,
 ) -> dict[str, Any]:
     """Собирает статистику продаж по услугам.
