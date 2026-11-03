@@ -8,5 +8,11 @@ services/documents/.env            # токен вызывающего video-acc
 services/video-access/.env         # токены video-access к шлюзам и documents, токен панели (VIDEO_ACCESS_TOKEN_PANEL)
 services/video-access/config.yaml  # рабочий конфиг video-access (формы, отправитель писем, тестовые логины) — /app/config.yaml
 services/video-access/houses.yaml  # справочник домов (адреса без квартир, группы IPEYE) — /app/houses.yaml
+services/redline-gateway/.env      # токены и пароль камер Redline (REDLINE_GW_TOKEN_PARKING)
+services/redline-gateway/cameras.yaml # список камер Redline — /app/cameras.yaml
+services/parking/.env              # настройки сервиса парковок и токены к шлюзам
+services/panel/.env                # настройки панели управления One Dashboard и учётные записи
+deploy/cert.pem                    # сертификат SSL для nginx
+deploy/key.pem                     # закрытый ключ SSL для nginx
 ? services/bitrix-gateway/policy.yaml  # политика шлюза с настоящим отправителем писем; нет — policy.example.yaml (запись off)
 ? deploy/.env                      # переменные подстановки compose (без секретов); нет — значения по умолчанию

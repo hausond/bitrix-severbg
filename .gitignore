@@ -11,6 +11,9 @@ cameras.yaml
 cameras.yaml.*
 !cameras.example.yaml
 .session_cookie*
+*.pem
+*.crt
+*.key
 
 # Базы данных
 *.db

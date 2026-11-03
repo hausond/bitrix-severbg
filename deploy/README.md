@@ -1,6 +1,6 @@
-# deploy — Docker-сборка части «Видео»
+# deploy — Docker-сборка полного стека (шаги 10.8a–10.8b)
 
-`bitrix-gateway`, `ipeye-gateway`, `documents` (цели `main` и `paddle`), `video-access`; на эталоне ещё Portainer.
+`bitrix-gateway`, `ipeye-gateway`, `documents` (цели `main` и `paddle`), `video-access`, `redline-gateway`, `parking`, `panel`, `nginx`; на эталоне ещё Portainer.
 Сборка для разработки и проверки (шаги 10.8a–10.8b), весь стек — в теневом режиме. Боевой сервер — шаг 12
 (`docs/architecture.md`, раздел 9).
 
@@ -45,16 +45,20 @@ C:\ProgramData\bitrix-auto\
 
 | Сервис | Эталон | Черновик | В контейнере |
 |---|---|---|---|
+| nginx (One Dashboard HTTPS) | 8443 | 8543 | 8443 |
 | video-access | 8082 | 8182 | 8082 |
 | bitrix-gateway | 8083 | 8183 | 8080 |
 | ipeye-gateway | 8084 | 8184 | 8080 |
 | documents | 8010 | 8110 | 8010 |
 | documents-paddle | 8011 | 8111 | 8011 |
+| redline-gateway | — | 8186 | 8086 |
+| parking | — | 8181 | 8081 |
+| panel | — | 8180 | 8080 |
 | Portainer | 9443 | — | 9443 |
 
 На эталонном ПК заняты чужими процессами: **8080** (боевая панель парковок), **8050** (Aspia), **8100**
-(Bolid Orion2). Их не занимать; `panel` в 10.8b получит другой порт. Между сервисами — сеть проекта по именам
-(`http://bitrix-gateway:8080` и т. д.), опубликованные порты — только для проверок с самой машины и туннеля.
+(Bolid Orion2). Их не занимать; `panel` в 10.8b проксируется через nginx (8443/8543). Между сервисами — сеть проекта по именам
+(`http://bitrix-gateway:8080`, `http://parking:8081` и т. д.), опубликованные порты — только для проверок с самой машины и туннеля.
 
 ## Секреты и локальные файлы
 

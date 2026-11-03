@@ -10,17 +10,53 @@ $DefaultRemoteHost = 'KIPSAN-IT@11.100.0.171'
 # Папки под профилем пользователя на удалённой машине.
 $RemoteFolders = @{ ref = 'bitrix-auto'; stage = 'bitrix-auto-stage' }
 
+function ConvertFrom-CliXmlString([string] $RawText) {
+    if ([string]::IsNullOrWhiteSpace($RawText)) { return '' }
+    if ($RawText -match '<Objs Version=|<S S="Error">') {
+        $matches = [regex]::Matches($RawText, '<S S="Error">(.*?)</S>', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        if ($matches.Count -gt 0) {
+            $lines = @()
+            foreach ($m in $matches) {
+                $val = $m.Groups[1].Value
+                $val = [regex]::Replace($val, '_x([0-9a-fA-F]{4})_', { param($g) [char][Convert]::ToInt32($g.Groups[1].Value, 16) })
+                $lines += $val
+            }
+            $clean = ($lines -join '').Trim()
+            if ($clean) { return $clean }
+        }
+    }
+    return $RawText.Trim()
+}
+
 function Invoke-Remote {
     param(
-        [Parameter(Mandatory)] [string] $RemoteHost,
+        [string] $RemoteHost = $DefaultRemoteHost,
         [Parameter(Mandatory)] [string] $Script,
         [switch] $AllowFailure
     )
     $full = "`$ProgressPreference = 'SilentlyContinue'`n`$ErrorActionPreference = 'Stop'`n" + $Script
     $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($full))
     if ($b64.Length -gt 8000) { throw "удалённый скрипт слишком длинный ($($b64.Length) символов в base64)" }
-    & ssh -o BatchMode=yes -o LogLevel=ERROR $RemoteHost "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64"
-    if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) { throw "удалённая команда завершилась с кодом $LASTEXITCODE" }
+
+    $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+    $pinfo.FileName = "ssh"
+    $pinfo.Arguments = "-o BatchMode=yes -o LogLevel=ERROR $RemoteHost ""powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64"""
+    $pinfo.RedirectStandardOutput = $false
+    $pinfo.RedirectStandardError = $true
+    $pinfo.UseShellExecute = $false
+    $pinfo.StandardErrorEncoding = [System.Text.Encoding]::GetEncoding(866)
+    $p = [System.Diagnostics.Process]::Start($pinfo)
+    $stderr = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+
+    if ($p.ExitCode -ne 0 -and -not $AllowFailure) {
+        $parsed = ConvertFrom-CliXmlString $stderr
+        if ($parsed) {
+            Write-Error $parsed -ErrorAction Continue
+            throw "удалённая команда завершилась с кодом $($p.ExitCode):`n$parsed"
+        }
+        throw "удалённая команда завершилась с кодом $($p.ExitCode)"
+    }
 }
 
 # Строка для вставки в удалённый скрипт как литерал PowerShell в одинарных кавычках.

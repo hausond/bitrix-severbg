@@ -2,8 +2,11 @@
 #   docker compose -p bitrix-auto-stage -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d --build
 #
 # - Порты — только 127.0.0.1 и смещённые (81xx; 8100 на эталонном ПК занят), чтобы не пересекаться с эталоном.
+# - Единственный порт для пользователей — nginx на 8543. Порты сервисов 81xx — только для отладки с машины.
 # - Принудительно теневой режим: значения ниже заданы в environment/command/volumes и важнее services/*/.env —
-#   запись в шлюзах выключена, тестовые объекты и тестовые логины пусты, video-access запускается с --shadow.
+#   запись в шлюзах выключена (REDLINE_GW_WRITE_MODE=off, policy.example.yaml с записью off для всех),
+#   парковки в dry-run (PARKING_DRY_RUN=true, автодобавление выключено), домофония выключена (INTERCOM_ENABLED=false),
+#   тестовые объекты и логины пусты, video-access запускается с --shadow.
 # - Файл роли машины не монтируется: в контейнерах роль dev.
 
 name: bitrix-auto-stage
@@ -47,3 +50,35 @@ services:
       DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
     ports:
       - "127.0.0.1:8182:8082"
+
+  redline-gateway:
+    environment:
+      REDLINE_GW_WRITE_MODE: "off"
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8186:8086"
+
+  parking:
+    environment:
+      PARKING_DRY_RUN: "true"
+      PARKING_CHECK_WITH_PLATES: "false"
+      PARKING_MONITOR_INTERVAL: 60
+      B24_TRANSPORT: gateway
+      REDLINE_TRANSPORT: gateway
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8181:8081"
+
+  panel:
+    environment:
+      INTERCOM_ENABLED: "false"
+      VIDEO_DATA_SOURCE: api
+      B24_TRANSPORT: gateway
+      REDLINE_TRANSPORT: gateway
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8180:8080"
+
+  nginx:
+    ports:
+      - "127.0.0.1:8543:8443"

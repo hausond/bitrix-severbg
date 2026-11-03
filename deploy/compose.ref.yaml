@@ -1,6 +1,10 @@
 # Эталон (bitrix-auto-ref): поверх compose.yaml. Запуск — только deploy/release.ps1 <тег>.
 #
 # - Порты — только 127.0.0.1 (8080, 8050 и 8100 на эталонном ПК заняты чужими процессами).
+# - Единственный опубликованный порт стека управления — nginx на 8443. Порты panel, parking и
+#   redline-gateway наружу не публикуются (проксирование только через nginx).
+# - Принудительно теневой режим: запись в шлюзах выключена (REDLINE_GW_WRITE_MODE=off, policy.example.yaml
+#   с записью off для всех вызывающих), парковки в dry-run (PARKING_DRY_RUN=true), домофония выключена (INTERCOM_ENABLED=false).
 # - Роль машины: файл монтируется только на чтение. release.ps1 передаёт DEPLOY_ROLE_HOST_FILE =
 #   %ProgramData%\bitrix-auto\deploy-role, если такой файл есть; иначе — deploy/deploy-role.dev (слово dev),
 #   поэтому в контейнер всегда попадает файл, а не созданный Docker каталог, и без файла роли сервисы видят dev.
@@ -50,6 +54,35 @@ services:
       - *role-file
     ports:
       - "127.0.0.1:8082:8082"
+
+  redline-gateway:
+    volumes:
+      - *role-file
+    environment:
+      REDLINE_GW_WRITE_MODE: "off"
+
+  parking:
+    volumes:
+      - *role-file
+    environment:
+      PARKING_DRY_RUN: "true"
+      PARKING_CHECK_WITH_PLATES: "false"
+      PARKING_MONITOR_INTERVAL: 60
+      B24_TRANSPORT: gateway
+      REDLINE_TRANSPORT: gateway
+
+  panel:
+    volumes:
+      - *role-file
+    environment:
+      INTERCOM_ENABLED: "false"
+      VIDEO_DATA_SOURCE: api
+      B24_TRANSPORT: gateway
+      REDLINE_TRANSPORT: gateway
+
+  nginx:
+    ports:
+      - "127.0.0.1:8443:8443"
 
   # Веб-управление Docker для администратора. Видит переменные окружения всех контейнеров —
   # доступ к нему равен доступу ко всем секретам. Стеки в веб-интерфейсе не правятся.
