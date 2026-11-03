@@ -40,27 +40,55 @@ class IntercomService:
         self._ic_engine: Any = None
 
     def is_available(self) -> bool:
+        return INTERCOM_OK
+
+    def is_enabled(self) -> bool:
         return self.enabled and INTERCOM_OK
 
     def devices(self) -> list[dict[str, Any]]:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return []
         return list(ic_devices.all_devices())
 
     def check(self, dev_id: str | None = None) -> list[dict[str, Any]]:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return []
         devs = ic_devices.all_devices()
         if dev_id:
             devs = [d for d in devs if d.get("id") == dev_id]
-        return [dict(ic_client.check_device(d)) for d in devs]
+        if self.enabled:
+            return [dict(ic_client.check_device(d)) for d in devs]
+        # INTERCOM_ENABLED=false: проверка связи только по TCP без входа
+        res = []
+        for d in devs:
+            host = d.get("host", "")
+            ok, ms = ic_client.tcp_ok(host) if ic_client else (False, None)
+            res.append({
+                "id": d["id"],
+                "site": d.get("site", ""),
+                "entrance": d.get("entrance", ""),
+                "host": host,
+                "online": bool(ok),
+                "tcp_ms": ms,
+                "model": "",
+                "software": "",
+                "web": "",
+                "device_id": "",
+                "mac": "",
+                "hostname": "",
+                "uptime": "",
+                "error": "проверка выключена в теневом стеке" if ok else "нет связи",
+            })
+        return res
 
     def logs(self, dev_id: str, limit: int = 500) -> dict[str, Any]:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return {"error": "модуль домофонии недоступен", "rows": []}
         dev = ic_devices.by_id(dev_id)
         if not dev:
             return {"error": "панель не найдена", "rows": []}
+        if not self.enabled:
+            return {"device": dev, "rows": [], "error": "чтение логов с панели выключено в теневом стеке"}
         try:
             rows = ic_logs.read_device_log(dev)
         except Exception as exc:
@@ -69,16 +97,20 @@ class IntercomService:
         return {"device": dev, "rows": rows[-limit:]}
 
     def logs_txt(self, dev_id: str) -> tuple[str, str]:
-        dev = ic_devices.by_id(dev_id) if self.is_available() else None
+        if not INTERCOM_OK or ic_devices is None:
+            return "error.txt", "модуль домофонии недоступен"
+        dev = ic_devices.by_id(dev_id)
         if not dev:
             return "error.txt", "панель не найдена"
+        if not self.enabled:
+            return f"log-{dev_id}.txt", "чтение логов с панели выключено в теневом стеке"
         rows = ic_logs.read_device_log(dev)
         fname = f"log-{dev_id}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
         return fname, str(ic_logs.rows_to_txt(dev, rows))
 
     def collect_logs(self) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         out_dir = str(self.logs_dir)
         os.makedirs(out_dir, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")
@@ -110,19 +142,23 @@ class IntercomService:
         return items[:300]
 
     def faces_list(self, dev_id: str) -> dict[str, Any]:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return {"error": "модуль недоступен", "faces": []}
         dev = ic_devices.by_id(dev_id)
         if not dev:
             return {"error": "панель не найдена", "faces": []}
+        if not self.enabled:
+            return {"device": dev, "faces": [], "error": "просмотр лиц выключен в теневом стеке"}
         user, pwd = ic_devices.creds(dev)
         faces = ic_faces.list_faces(dev["host"], user, pwd)
         self.store.log("info", "intercom", f"список лиц @ {dev_id}: {len(faces)}")
         return {"device": dev, "faces": faces}
 
     def faces_search(self, query: str) -> dict[str, Any]:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return {"error": "модуль недоступен", "results": []}
+        if not self.enabled:
+            return {"query": query, "count": 0, "results": [], "error": "поиск лиц выключен в теневом стеке"}
         q = (query or "").strip().lower()
         if not q:
             return {"query": "", "results": []}
@@ -143,7 +179,7 @@ class IntercomService:
         return {"query": query, "count": len(results), "results": results}
 
     def face_photo(self, dev_id: str, face_id: str) -> tuple[int, bytes, str]:
-        if not self.is_available():
+        if not self.is_enabled():
             return 404, b"", "application/json"
         dev = ic_devices.by_id(dev_id)
         if not dev or not face_id:
@@ -163,8 +199,8 @@ class IntercomService:
         photo_bytes: bytes = b"",
         **kw: Any,
     ) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         devs = [ic_devices.by_id(dev_id)] if target == "one" else ic_devices.all_devices()
         results = []
         for d in devs:
@@ -180,8 +216,8 @@ class IntercomService:
         return {"ok": ok > 0, "done": ok, "total": len(results), "results": results}
 
     def faces_set_photo(self, dev_id: str, face_id: str, name: str, photo_bytes: bytes, **kw: Any) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         dev = ic_devices.by_id(dev_id)
         if not dev:
             return {"ok": False, "error": "панель не найдена"}
@@ -191,8 +227,8 @@ class IntercomService:
         return dict(r)
 
     def faces_remove(self, dev_id: str, face_id: str) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         dev = ic_devices.by_id(dev_id)
         if not dev:
             return {"ok": False, "error": "панель не найдена"}
@@ -202,8 +238,8 @@ class IntercomService:
         return dict(r)
 
     def faces_remove_by_name(self, query: str) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         q = (query or "").strip().lower()
         if not q or len(q) < 3:
             return {"ok": False, "error": "запрос слишком короткий (минимум 3 символа)"}
@@ -225,11 +261,13 @@ class IntercomService:
         return {"ok": True, "removed": removed, "details": details}
 
     def faces_report(self, dev_id: str, with_photos: bool = True) -> str:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return "<html><body><h2>Модуль домофонии недоступен</h2></body></html>"
         dev = ic_devices.by_id(dev_id)
         if not dev:
             return "<html><body><h2>Панель не найдена</h2></body></html>"
+        if not self.enabled:
+            return "<html><body><h2>Просмотр отчёта по лицам выключен в теневом стеке</h2></body></html>"
         user, pwd = ic_devices.creds(dev)
         rows = ic_faces.list_faces(dev["host"], user, pwd)
 
@@ -265,7 +303,7 @@ class IntercomService:
         return "".join(parts)
 
     def faces_report_index(self) -> str:
-        if not self.is_available():
+        if not INTERCOM_OK or ic_devices is None:
             return "<html><body><h2>Модуль домофонии недоступен</h2></body></html>"
         devs = ic_devices.all_devices()
         parts = [
@@ -283,7 +321,7 @@ class IntercomService:
         return "".join(parts)
 
     def ic_engine(self) -> Any:
-        if not self.is_available():
+        if not self.is_enabled():
             return None
         if self._ic_engine is None:
             try:
@@ -296,13 +334,23 @@ class IntercomService:
         return self._ic_engine
 
     def ic_state(self) -> dict[str, Any]:
-        if not self.is_available():
+        if not INTERCOM_OK:
             return {
                 "running": False,
                 "dry_run": True,
                 "interval": 300,
                 "halt": None,
                 "counts": {},
+                "disabled": True,
+            }
+        counts = self.store.count_ic_deals() if hasattr(self.store, "count_ic_deals") else {}
+        if not self.enabled:
+            return {
+                "running": False,
+                "dry_run": True,
+                "interval": 300,
+                "halt": None,
+                "counts": counts,
                 "disabled": True,
             }
         eng = self._ic_engine
@@ -312,17 +360,18 @@ class IntercomService:
             "dry_run": self.store.get_setting("ic_autoadd_dry_run", "1") == "1",
             "interval": int(self.store.get_setting("ic_autoadd_interval", "300")),
             "halt": self.store.halt_info(),
-            "counts": self.store.count_ic_deals(),
+            "counts": counts,
+            "disabled": False,
         }
 
     def ic_deals(self, limit: int = 300) -> list[dict[str, Any]]:
-        if not self.is_available():
+        if not INTERCOM_OK:
             return []
         return self.store.list_ic_deals(limit)
 
     def ic_run_once(self, live: bool = False, limit: int = 20) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         eng = self.ic_engine()
         if not eng:
             return {"ok": False, "error": "движок недоступен"}
@@ -333,8 +382,8 @@ class IntercomService:
         return dict(res)
 
     def ic_set(self, action: str, dry_run: bool | None = None, interval: int | None = None) -> dict[str, Any]:
-        if not self.is_available():
-            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
         eng = self.ic_engine()
         if not eng:
             return {"ok": False, "error": "движок недоступен"}

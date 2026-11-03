@@ -177,11 +177,15 @@ class AuthManager:
         return False
 
     @staticmethod
-    def cookie_set_header(session_id: str, max_age: int = DEFAULT_SESSION_TTL) -> str:
+    def cookie_set_header(
+        session_id: str, max_age: int = DEFAULT_SESSION_TTL, secure: bool = False
+    ) -> str:
         """Формирует безопасный заголовок установки Cookie."""
-        return f"session_id={session_id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+        sec = "; Secure" if secure else ""
+        return f"session_id={session_id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{sec}"
 
     @staticmethod
-    def cookie_clear_header() -> str:
+    def cookie_clear_header(secure: bool = False) -> str:
         """Формирует заголовок очистки Cookie."""
-        return "session_id=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        sec = "; Secure" if secure else ""
+        return f"session_id=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT{sec}"

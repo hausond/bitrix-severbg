@@ -34,6 +34,11 @@ class CameraItem(BaseModel):
     cooldown_remaining_seconds: float
     failed_login_attempts: int
     last_authenticated_at: str | None = None
+    tcp_ok: bool = False
+    tcp_ms: float | None = None
+    http_ok: bool = False
+    site_version: str = ""
+    error: str = ""
 
 
 class CameraList(BaseModel):

@@ -828,6 +828,12 @@ function apiUrl(u){
     if (u.startsWith('/api/system/') || u.startsWith('/api/v1/system/')) {
       return '/api/v1/system' + u.replace(/^\/api(\/v1)?\/system/, '');
     }
+    if (u.startsWith('/api/intercom/') || u.startsWith('/api/v1/intercom/')) {
+      return '/api/v1/intercom' + u.replace(/^\/api(\/v1)?\/intercom/, '');
+    }
+    if (u.startsWith('/api/auth/') || u.startsWith('/api/v1/auth/')) {
+      return '/api/v1/auth' + u.replace(/^\/api(\/v1)?\/auth/, '');
+    }
     if (u.startsWith('/api/')) return API_BASE + u.slice(4);
   }
   return u;

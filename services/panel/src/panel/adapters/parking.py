@@ -79,11 +79,13 @@ class ParkingAdapter:
         params: dict[str, Any] | None = None,
         json_body: Any = None,
         idempotency_key: str | None = None,
+        timeout: float | None = None,
     ) -> Any:
         client = self._get_client()
         headers = self._headers(idempotency_key)
+        req_timeout = timeout if timeout is not None else self.timeout
         try:
-            resp = client.request(method, path, params=params, json=json_body, headers=headers)
+            resp = client.request(method, path, params=params, json=json_body, headers=headers, timeout=req_timeout)
         except httpx.HTTPError as exc:
             log_event("WARN", f"parking {op} недоступен: {exc}", subsystem="parking")
             raise ParkingAPIError(
@@ -100,7 +102,7 @@ class ParkingAdapter:
         return list(res.get("items", [])) if isinstance(res, dict) else []
 
     def check_cameras(self) -> list[dict[str, Any]]:
-        res = self._request("GET", "/v1/cameras/checks", "check_cameras")
+        res = self._request("POST", "/v1/cameras/checks", "check_cameras")
         return list(res.get("items", [])) if isinstance(res, dict) else []
 
     def get_plates(self, camera_id: str) -> dict[str, Any]:
@@ -252,7 +254,7 @@ class ParkingAdapter:
 
     def get_sales_stats(self, months: int = 0, refresh: bool = False) -> dict[str, Any]:
         params = {"months": months, "refresh": refresh}
-        return dict(self._request("GET", "/v1/sales/stats", "get_sales_stats", params=params))
+        return dict(self._request("GET", "/v1/sales/stats", "get_sales_stats", params=params, timeout=85.0))
 
     def probe(self) -> tuple[str, str]:
         """Проверка доступности parking и валидности токена при старте."""

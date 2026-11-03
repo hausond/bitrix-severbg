@@ -185,9 +185,11 @@ def list_cameras(_: Caller, service: Service) -> dict[str, Any]:
     return {"items": service.status()}
 
 
+@router.get("/cameras/checks")
 @router.post("/cameras/checks")
 def run_camera_checks(_: Caller, service: Service) -> dict[str, Any]:
-    return {"checked": len(service.check_all())}
+    items = service.check_all()
+    return {"checked": len(items), "items": items}
 
 
 @router.get("/cameras/{camera_id}/plates")
@@ -355,6 +357,7 @@ def download_import_file(file_name: FileName, _: Caller, service: Service) -> Re
 
 
 # ---------- отчёты ----------
+@router.get("/diagnostics")
 @router.post("/diagnostics")
 def run_diagnostics(_: Caller, service: Service) -> dict[str, Any]:
     return service.diagnostics()

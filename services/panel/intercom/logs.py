@@ -15,14 +15,35 @@ logs.py — чтение и разбор логов домофонов Beward (�
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from devices import all_devices, creds  # noqa: E402
-from probe import http_get  # noqa: E402
+
+
+def http_get(host: str, path: str, user: str, pwd: str, timeout: float = 15.0) -> tuple[int, str, dict[str, str]]:
+    """Выполняет HTTP GET с Basic-авторизацией."""
+    url = f"http://{host}{path}"
+    tok = base64.b64encode(f"{user}:{pwd}".encode()).decode()
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Basic {tok}", "User-Agent": "parking-integration"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read(1_000_000).decode("utf-8", "replace")
+            return resp.status, body, dict(resp.headers)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace") if exc.fp else ""
+        return exc.code, body, dict(exc.headers or {})
+    except Exception:
+        return 0, "", {}
 
 # Строка лога: "2026-10-26 03:05:46 <INFO  > текст" (пробелы в теге переменные).
 _LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+<(\w+)\s*>\s*(.*)$")

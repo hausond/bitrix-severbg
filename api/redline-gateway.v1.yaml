@@ -589,6 +589,23 @@ components:
           format: date-time
           nullable: true
           description: Время последней успешной аутентификации (RFC 3339 UTC).
+        tcp_ok:
+          type: boolean
+          description: Доступность камеры по TCP.
+        tcp_ms:
+          type: number
+          format: float
+          nullable: true
+          description: Время отклика TCP в миллисекундах.
+        http_ok:
+          type: boolean
+          description: Доступность HTTP API камеры.
+        site_version:
+          type: string
+          description: Версия прошивки камеры из Login/Range.
+        error:
+          type: string
+          description: Описание ошибки при недоступности камеры.
 
     CameraList:
       type: object

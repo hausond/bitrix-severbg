@@ -67,11 +67,13 @@ def collect(
     months: int = 0,
     only_won: bool = True,
     max_deals: int = 2000,
+    max_won_deals: int = 30,
     client: Any = None,
 ) -> dict[str, Any]:
     """Собирает статистику продаж по услугам.
 
     months>0 — ограничить последними N месяцами (по createdTime).
+    max_won_deals>0 — ограничить число выигранных сделок для запроса товарных позиций.
     client — клиент Битрикс24 (по умолчанию — b24_client.make_client()).
     Возвращает {services:[...], months:[...], rows:[...], totals:{...}} или {"error": ...},
     если нет вебхука (режим direct). Ошибка шлюза или портала — B24Error.
@@ -99,8 +101,11 @@ def collect(
     cat_totals: dict[int, float] = {}
     rows: list[dict[str, Any]] = []
     deals_seen = 0
+    won_seen = 0
 
     for cat in categories:
+        if 0 < max_won_deals <= won_seen or deals_seen >= max_deals:
+            break
         try:
             deals = client.category_deals(cat, DEAL_FIELDS)
         except b.B24Forbidden as exc:
@@ -121,6 +126,10 @@ def collect(
                 # сравнение без учёта часового пояса
                 if dt.replace(tzinfo=None) < since:
                     continue
+
+            if 0 < max_won_deals <= won_seen:
+                break
+            won_seen += 1
 
             did = int(d.get("id"))
             prows = client.deal_product_rows(did)
@@ -152,6 +161,8 @@ def collect(
                         "amount": amount,
                     }
                 )
+        if 0 < max_won_deals <= won_seen:
+            break
 
     svc_list = sorted(services.values(), key=lambda x: x["amount"], reverse=True)
     total_amount = sum(s["amount"] for s in svc_list)

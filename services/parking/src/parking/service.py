@@ -59,10 +59,14 @@ class ParkingService:
             self.store.set_setting("backup_keep", "10")
         if self.store.get_setting("backup_templates_dir", "") == "":
             self.store.set_setting("backup_templates_dir", backups.DEFAULT_TEMPLATES_DIR)
-        # При запуске автодобавление ВСЕГДА выключено, режим по умолчанию — теневой.
-        self.store.set_setting("autosync_enabled", "0")
-        if self.force_dry_run or self.store.get_setting("autosync_dry_run", "") == "":
+        # Принудительный теневой режим при force_dry_run (PARKING_DRY_RUN=true)
+        if self.force_dry_run:
             self.store.set_setting("autosync_dry_run", "1")
+            self.store.set_setting("autosync_enabled", "1")
+        else:
+            self.store.set_setting("autosync_enabled", "0")
+            if self.store.get_setting("autosync_dry_run", "") == "":
+                self.store.set_setting("autosync_dry_run", "1")
 
         self.monitor = BackgroundMonitor(
             check_cameras_fn=lambda: self.check_all(audit=False),
@@ -80,6 +84,8 @@ class ParkingService:
     # ---------- жизненный цикл ----------
     def start_background(self) -> None:
         self.services.start_all()
+        if self.store.get_setting("autosync_enabled", "0") == "1":
+            self.engine().start()
 
     def stop(self) -> None:
         eng = self._engine
@@ -92,6 +98,58 @@ class ParkingService:
         if audit:
             self.store.log("info", "ui", "проверка камер запущена")
         out = []
+        if is_gateway_mode():
+            from parking.adapters.redline_gateway import gateway_list_cameras, gateway_api_plates
+
+            gw_cams = {c.get("id"): c for c in gateway_list_cameras()}
+            with self.lock:
+                for cam in CAMERAS:
+                    cid = cam["id"]
+                    gw = gw_cams.get(cid, {})
+                    tcp_ok = bool(gw.get("tcp_ok", gw.get("is_online", False)))
+                    tcp_ms = gw.get("tcp_ms")
+                    http_ok = bool(gw.get("http_ok", gw.get("is_online", False)))
+                    site_version = str(gw.get("site_version", ""))
+                    err = str(gw.get("error", ""))
+                    if not gw:
+                        err = "шлюз redline-gateway не вернул статус камеры"
+                        tcp_ok = False
+                        http_ok = False
+                    plates: list[str] | None = None
+                    if self.with_plates and http_ok:
+                        plates, perr = gateway_api_plates(cid, cam.get("group", 1))
+                        if perr and not err:
+                            err = perr
+                    res = {
+                        "camera_id": cid,
+                        "name": cam["name"],
+                        "park": cam["park"],
+                        "host": cam["host"],
+                        "icmp_ok": tcp_ok,
+                        "icmp_ms": tcp_ms,
+                        "tcp_ok": tcp_ok,
+                        "tcp_ms": tcp_ms,
+                        "http_ok": http_ok,
+                        "site_version": site_version,
+                        "plates_count": (len(plates) if plates is not None else None),
+                        "plates": plates,
+                        "error": err,
+                    }
+                    self.store.add_check(
+                        camera_id=cid,
+                        host=cam["host"],
+                        ping_ok=tcp_ok,
+                        ping_ms=tcp_ms,
+                        http_ok=http_ok,
+                        site_version=site_version,
+                        plates_count=res["plates_count"],
+                        error=err,
+                    )
+                    if plates is not None:
+                        self.store.save_plates(cid, plates)
+                    out.append(res)
+            return out
+
         with self.lock:
             for cam in CAMERAS:
                 res = check_camera(cam, with_plates=self.with_plates)
@@ -310,11 +368,13 @@ class ParkingService:
 
         return run_diagnostics(self.store.db_path)
 
-    def sales_stats(self, months: int = 0, refresh: bool = False, max_deals: int = 1500) -> dict[str, Any]:
+    def sales_stats(
+        self, months: int = 0, refresh: bool = False, max_deals: int = 1500, max_won_deals: int = 30
+    ) -> dict[str, Any]:
         """Статистика продаж по услугам. Кэш на 30 минут (если не refresh)."""
         from parking import sales
 
-        cache_key = f"sales_cache_{months}_{max_deals}"
+        cache_key = f"sales_cache_{months}_{max_deals}_{max_won_deals}"
         if not refresh:
             cached = self.store.get_setting(cache_key, "")
             if cached:
@@ -325,7 +385,7 @@ class ParkingService:
                         return obj
                 except (ValueError, TypeError):
                     pass
-        res = sales.collect(months=months, max_deals=max_deals)
+        res = sales.collect(months=months, max_deals=max_deals, max_won_deals=max_won_deals)
         if res.get("ok"):
             res["cached_at"] = time.time()
             self.store.set_setting(cache_key, json.dumps(res, ensure_ascii=False))

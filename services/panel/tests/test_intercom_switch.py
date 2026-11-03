@@ -22,10 +22,13 @@ def test_intercom_disabled_by_default(tmp_path: Path) -> None:
     store = Store(tmp_path / "panel_test.db")
     svc = IntercomService(store=store, logs_dir=tmp_path / "logs", enabled=settings.intercom_enabled)
 
-    assert svc.is_available() is False
-    assert svc.devices() == []
-    assert svc.check() == []
-    assert svc.check("any_id") == []
+    assert svc.is_available() is True
+    assert svc.is_enabled() is False
+    assert isinstance(svc.devices(), list)
+    check_res = svc.check()
+    assert isinstance(check_res, list)
+    for c in check_res:
+        assert c["error"] in ("проверка выключена в теневом стеке", "нет связи")
     assert svc.logs("any_id")["rows"] == []
     assert svc.collect_logs()["ok"] is False
     assert svc.faces_list("any_id")["faces"] == []

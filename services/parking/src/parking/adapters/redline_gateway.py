@@ -66,6 +66,36 @@ def _make_headers(idempotency_key: str | None = None) -> dict[str, str]:
     return headers
 
 
+def gateway_list_cameras() -> list[dict[str, Any]]:
+    """Получает полный список настроенных камер и их телеметрию через redline-gateway."""
+    base_url = get_gateway_url()
+    url = f"{base_url}/v1/cameras"
+    headers = _make_headers()
+    req = Request(url, headers=headers, method="GET")
+    try:
+        with build_opener().open(req, timeout=10.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return list(data.get("items", []))
+    except Exception as exc:
+        logger.warning("сбой запроса /v1/cameras к redline-gateway: %s", exc)
+        return []
+
+
+def gateway_get_camera_status(camera_id: str) -> dict[str, Any]:
+    """Получает статус конкретной камеры через redline-gateway."""
+    base_url = get_gateway_url()
+    url = f"{base_url}/v1/cameras/{camera_id}"
+    headers = _make_headers()
+    req = Request(url, headers=headers, method="GET")
+    try:
+        with build_opener().open(req, timeout=10.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return dict(data) if isinstance(data, dict) else {}
+    except Exception as exc:
+        logger.warning("сбой запроса /v1/cameras/%s к redline-gateway: %s", camera_id, exc)
+        return {}
+
+
 def gateway_camera_sessions() -> dict[str, dict[str, Any]]:
     """Состояние сессий камер в redline-gateway (listCameras): camera_id → сессия без учётных данных.
 

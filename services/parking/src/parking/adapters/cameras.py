@@ -251,8 +251,39 @@ def api_plates_details(host: str, port: int, group: int, ids: list[str], user: s
 
 def check_camera(cam: dict, with_plates: bool = False) -> dict:
     """Полная проверка одной камеры. Возвращает словарь-результат."""
+    from parking.adapters.redline_gateway import (
+        is_gateway_mode,
+        gateway_get_camera_status,
+        gateway_api_plates,
+    )
+
+    cid = cam.get("id") or _resolve_cam_id(cam.get("host", ""))
     host = cam["host"]
     port = cam.get("port", 80)
+
+    if is_gateway_mode():
+        gw = gateway_get_camera_status(cid) if cid else {}
+        tcp_ok = bool(gw.get("tcp_ok", gw.get("is_online", False)))
+        tcp_ms = gw.get("tcp_ms")
+        http_ok = bool(gw.get("http_ok", gw.get("is_online", False)))
+        version = str(gw.get("site_version", ""))
+        err = str(gw.get("error", ""))
+        if not gw:
+            err = "шлюз redline-gateway не вернул статус камеры"
+        plates: list[str] | None = None
+        if with_plates and http_ok and cid:
+            plates, perr = gateway_api_plates(cid, cam.get("group", 1))
+            if perr and not err:
+                err = perr
+        return {
+            "camera_id": cid, "name": cam["name"], "park": cam["park"], "host": host,
+            "icmp_ok": tcp_ok, "icmp_ms": tcp_ms,
+            "tcp_ok": tcp_ok, "tcp_ms": tcp_ms,
+            "http_ok": http_ok, "site_version": version,
+            "plates_count": (len(plates) if plates is not None else None),
+            "plates": plates,
+            "error": err,
+        }
 
     icmp_ok, icmp_ms = ping_icmp(host)
     tcp_ok, tcp_ms = ping_tcp(host, port)

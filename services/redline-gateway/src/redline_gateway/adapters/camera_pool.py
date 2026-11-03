@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -54,6 +55,16 @@ class CameraSessionState:
     cooldown_until: float = 0.0
 
 
+def _ping_tcp(host: str, port: int = 80, timeout: float = 1.0) -> tuple[bool, float | None]:
+    """Проверка доступности TCP-портом."""
+    t0 = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, round((time.perf_counter() - t0) * 1000, 1)
+    except OSError:
+        return False, None
+
+
 class CameraPool:
     """Централизованный менеджер подключений к камерам."""
 
@@ -85,7 +96,7 @@ class CameraPool:
             return self._states[camera_id]
 
     def get_camera_status(self, camera_id: str) -> dict[str, Any]:
-        """Возвращает текущую телеметрию состояния камеры."""
+        """Возвращает текущую телеметрию состояния камеры с проверкой TCP и Login/Range."""
         cam = self._cameras.get(camera_id)
         if not cam:
             return {}
@@ -94,8 +105,55 @@ class CameraPool:
         in_cool = now < state.cooldown_until
         rem = max(0.0, round(state.cooldown_until - now, 1)) if in_cool else 0.0
 
-        # Простая проверка TCP доступности для флага is_online
-        is_online = True
+        tcp_ok, tcp_ms = _ping_tcp(cam.host, cam.port, timeout=1.0)
+        http_ok = False
+        site_version = ""
+        err = ""
+
+        if tcp_ok:
+            t0 = time.perf_counter()
+            try:
+                # Login/Range без аутентификации (без входа)
+                client = RedlineClient(
+                    host=cam.host,
+                    port=cam.port,
+                    timeout=3.0,
+                    userhash_mode="off",
+                )
+                res = client.post("Login/Range", {})
+                duration = time.perf_counter() - t0
+                CAMERA_REQUEST_DURATION_SECONDS.labels(
+                    camera_id=camera_id, operation="range"
+                ).observe(duration)
+                if res.status == 200:
+                    http_ok = True
+                    data = res.json()
+                    if isinstance(data, dict):
+                        site_version = str(data.get("data", {}).get("site_version", "") or "")
+                    CAMERA_REQUESTS_TOTAL.labels(
+                        camera_id=camera_id, operation="range", result="success"
+                    ).inc()
+                else:
+                    err = f"HTTP {res.status}"
+                    CAMERA_REQUESTS_TOTAL.labels(
+                        camera_id=camera_id, operation="range", result="error"
+                    ).inc()
+            except Exception as exc:
+                duration = time.perf_counter() - t0
+                CAMERA_REQUEST_DURATION_SECONDS.labels(
+                    camera_id=camera_id, operation="range"
+                ).observe(duration)
+                CAMERA_REQUESTS_TOTAL.labels(
+                    camera_id=camera_id, operation="range", result="error"
+                ).inc()
+                err = str(exc)
+        else:
+            err = "нет связи по TCP"
+            CAMERA_REQUESTS_TOTAL.labels(
+                camera_id=camera_id, operation="range", result="error"
+            ).inc()
+
+        is_online = tcp_ok and http_ok
         return {
             "id": cam.id,
             "name": cam.name,
@@ -112,6 +170,11 @@ class CameraPool:
                 if state.authenticated_at
                 else None
             ),
+            "tcp_ok": tcp_ok,
+            "tcp_ms": tcp_ms,
+            "http_ok": http_ok,
+            "site_version": site_version,
+            "error": err,
         }
 
     def _resolve_credentials(self, cam: CameraConfig) -> tuple[str, str]:

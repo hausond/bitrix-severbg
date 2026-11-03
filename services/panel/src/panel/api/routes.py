@@ -205,7 +205,8 @@ async def auth_login(
         user_login, role, client_ip, "login_success", details=f"Вход в систему с ролью {role}", request_id=req_id
     )
 
-    cookie_val = auth.cookie_set_header(session.session_id)
+    is_https = req.headers.get("x-forwarded-proto") == "https" or req.url.scheme == "https"
+    cookie_val = auth.cookie_set_header(session.session_id, secure=is_https)
     resp = JSONResponse(
         {
             "ok": True,
@@ -233,8 +234,9 @@ def auth_logout(
         auth.destroy_session(session.session_id)
         store.add_audit(session.user_login, session.role, client_ip, "logout", request_id=req_id)
 
+    is_https = req.headers.get("x-forwarded-proto") == "https" or req.url.scheme == "https"
     resp = JSONResponse({"ok": True})
-    resp.headers["Set-Cookie"] = auth.cookie_clear_header()
+    resp.headers["Set-Cookie"] = auth.cookie_clear_header(secure=is_https)
     return resp
 
 
@@ -385,9 +387,15 @@ def parking_cameras(
     return parking.get_cameras()
 
 
+@router.get("/api/v1/parking/cameras/check")
 @router.post("/api/v1/parking/cameras/check")
+@router.get("/api/v1/parking/check")
+@router.post("/api/v1/parking/check")
+@router.get("/api/parking/cameras/check")
 @router.post("/api/parking/cameras/check")
+@router.get("/api/check")
 @router.post("/api/check")
+@router.get("/check")
 @router.post("/check")
 def parking_check(
     _: Annotated[UserSession, Depends(require_operator)],
@@ -395,6 +403,16 @@ def parking_check(
 ) -> dict[str, Any]:
     items = parking.check_cameras()
     return {"checked": len(items), "items": items}
+
+
+@router.get("/api/v1/parking/log")
+@router.get("/api/parking/log")
+def parking_log(
+    _: Annotated[UserSession, Depends(require_operator)],
+    parking: Annotated[ParkingAdapter, Depends(parking_dep)],
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> list[dict[str, Any]]:
+    return parking.get_log(limit=limit)
 
 
 @router.get("/api/v1/parking/plates")
@@ -646,6 +664,8 @@ def parking_backups(
     return parking.get_backups()
 
 
+@router.get("/api/v1/parking/backup")
+@router.get("/api/backup")
 @router.get("/api/v1/parking/backup/state")
 @router.get("/api/backup/state")
 @router.get("/backup/state")
@@ -656,6 +676,8 @@ def parking_backup_state(
     return parking.get_backup_settings()
 
 
+@router.post("/api/v1/parking/backup")
+@router.post("/api/backup")
 @router.post("/api/v1/parking/backup/trigger")
 @router.post("/api/backup/trigger")
 @router.post("/backup/trigger")
@@ -673,6 +695,7 @@ def parking_backup_trigger(
 
 
 @router.post("/api/v1/parking/backup/set")
+@router.post("/api/v1/parking/backup-set")
 @router.post("/api/backup-set")
 @router.post("/backup-set")
 def parking_backup_set(
@@ -695,6 +718,7 @@ def parking_backup_set(
 
 
 @router.post("/api/v1/parking/backup/restore")
+@router.post("/api/v1/parking/backup-restore")
 @router.post("/api/backup-restore")
 @router.post("/backup-restore")
 def parking_backup_restore(
