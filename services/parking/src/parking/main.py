@@ -72,7 +72,10 @@ def main() -> None:
             log_event("ERROR", f"сервис не запущен: {e}", subsystem="config")
         sys.exit(2)
     service = ParkingService(
-        settings.database, interval=settings.monitor_interval, with_plates=settings.check_with_plates
+        settings.database,
+        interval=settings.monitor_interval,
+        with_plates=settings.check_with_plates,
+        force_dry_run=settings.dry_run,
     )
     app = create_app(settings, service, tokens)
     log_event(

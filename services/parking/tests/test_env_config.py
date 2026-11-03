@@ -143,6 +143,24 @@ class TestEnvConfig(unittest.TestCase):
                             f"Найден захардкоженный сетевой путь \\\\kipsan в {subdir}/{fname}:{line_idx}\nСтрока: {line}"
                         )
 
+    def test_parking_dry_run_guard(self) -> None:
+        """Проверка безопасного режима PARKING_DRY_RUN и блокировки перевода в боевой режим."""
+        from parking.config import Settings
+        from parking.service import ParkingService
+
+        with tempfile.NamedTemporaryFile(suffix=".db") as tf:
+            db_path = tf.name
+
+        with patch.dict(os.environ, {"PARKING_DRY_RUN": "true"}):
+            settings = Settings()
+            self.assertTrue(settings.dry_run)
+            svc = ParkingService(db_path, force_dry_run=True)
+            self.assertEqual(svc.store.get_setting("autosync_dry_run", ""), "1")
+            # Попытка выключить dry_run блокируется
+            st = svc.autosync_set(dry_run=False)
+            self.assertTrue(st["dry_run"])
+            self.assertEqual(svc.store.get_setting("autosync_dry_run", ""), "1")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,10 +37,17 @@ def cam_by_id(cam_id: str) -> dict[str, Any] | None:
 
 
 class ParkingService:
-    def __init__(self, db_path: str | Path, interval: int = 60, with_plates: bool = False) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        interval: int = 60,
+        with_plates: bool = False,
+        force_dry_run: bool = True,
+    ) -> None:
         self.store = Store(db_path)
         self.interval = interval
         self.with_plates = with_plates
+        self.force_dry_run = force_dry_run
         self.lock = threading.Lock()
         self._engine: SyncEngine | None = None
         self._engine_lock = threading.Lock()
@@ -54,7 +61,7 @@ class ParkingService:
             self.store.set_setting("backup_templates_dir", backups.DEFAULT_TEMPLATES_DIR)
         # При запуске автодобавление ВСЕГДА выключено, режим по умолчанию — теневой.
         self.store.set_setting("autosync_enabled", "0")
-        if self.store.get_setting("autosync_dry_run", "") == "":
+        if self.force_dry_run or self.store.get_setting("autosync_dry_run", "") == "":
             self.store.set_setting("autosync_dry_run", "1")
 
         self.monitor = BackgroundMonitor(
@@ -207,6 +214,9 @@ class ParkingService:
     def autosync_set(self, dry_run: bool | None = None, interval: int | None = None) -> dict[str, Any]:
         eng = self.engine()
         if dry_run is not None:
+            if self.force_dry_run and not dry_run:
+                self.store.log("warn", "ui", "попытка включить боевой режим заблокирована: PARKING_DRY_RUN=true")
+                dry_run = True
             if eng.dry_run != dry_run:
                 self.store.log("info", "ui", f"режим изменён: {'теневой' if dry_run else 'БОЕВОЙ'}")
             eng.dry_run = dry_run

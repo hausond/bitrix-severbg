@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     db_path: Path | None = Field(default=None, alias="PARKING_DB_PATH")
     # Пауза монитора камер и тихого обновления заявок, с.
     monitor_interval: int = Field(default=60, alias="PARKING_MONITOR_INTERVAL", ge=10, le=3600)
+    # Запуск в безопасном теневом режиме (принудительный dry-run).
+    dry_run: bool = Field(default=True, alias="PARKING_DRY_RUN")
     # Читать номера при каждой проверке камер (как --with-plates у прежней панели): лишние входы в камеры.
     check_with_plates: bool = Field(default=False, alias="PARKING_CHECK_WITH_PLATES")
     # Запускать монитор камер и расписание бэкапов вместе с API (для проверок — false).
