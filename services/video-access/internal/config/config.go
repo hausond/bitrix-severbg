@@ -42,6 +42,7 @@ const (
 const (
 	EnvDBPath   = "VIDEO_ACCESS_DB_PATH"
 	EnvHTTPAddr = "VIDEO_ACCESS_HTTP_ADDR"
+	EnvMode     = "VIDEO_ACCESS_MODE"
 )
 
 // Config — настройки сервиса.
@@ -373,6 +374,9 @@ func Load(configPath, envPath string, requireConfig bool) (Config, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv(EnvHTTPAddr)); v != "" {
 		cfg.Service.HTTPAddr = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvMode)); v != "" {
+		cfg.Service.Mode = v
 	}
 	return cfg, cfg.Validate()
 }

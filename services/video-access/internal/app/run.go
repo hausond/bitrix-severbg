@@ -107,8 +107,6 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err := checkLiveAll(role.Role); err != nil {
 			return err
 		}
-		return errors.New("режим live для всех сделок ещё не реализован: живой режим — только " +
-			"--live-test --once --deal N для тестовых сделок. Запустите с --shadow или service.mode: shadow")
 	}
 	if dbPath == "" {
 		dbPath = sc.DBPath
@@ -218,7 +216,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	crm, provisioner := actions.CRMWriter(shadowCRM), shadowProv
 	var liveDeals map[int64]bool
 	if mode == config.ModeLive {
-		lw, err := liveWriters(ctx, liveParams{cfg: cfg, writer: src, st: st, ipeye: ips, tmpl: tmpl, log: log, logger: logger, deals: dealIDs})
+		lw, err := liveWriters(ctx, liveParams{cfg: cfg, writer: src, st: st, ipeye: ips, tmpl: tmpl, log: log, logger: logger, deals: dealIDs, role: role.Role})
 		if err != nil {
 			return err
 		}
@@ -228,6 +226,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	forms := ServiceForms(sc)
 	eng, err := workflow.New(workflow.Options{
 		Mode:                    mode,
+		LiveAll:                 mode == config.ModeLive && len(liveDeals) == 0,
 		CategoryID:              sc.CategoryID,
 		SourceStages:            stages,
 		Forms:                   forms,

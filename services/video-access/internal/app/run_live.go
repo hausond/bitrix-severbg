@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/video-access/internal/config"
 	"bitrix-auto/services/video-access/internal/domain/actions"
 	"bitrix-auto/services/video-access/internal/domain/bitrix"
@@ -44,6 +45,7 @@ type liveParams struct {
 	log    *slog.Logger
 	logger *slog.Logger
 	deals  DealsFlag
+	role   deployrole.Role
 }
 
 type liveSet struct {
@@ -52,35 +54,44 @@ type liveSet struct {
 	deals map[int64]bool
 }
 
-// liveWriters собирает живые реализации для тестовых сделок (неудалённые сделки
-// из test_objects); отправитель — «mail_sender_name <mail_sender>» (в шлюзе его
-// задаёт политика).
+// liveWriters собирает живые реализации для сделок (тестовые объекты в режиме dev/live-test,
+// либо все сделки при боевом режиме на эталоне/проде); отправитель — «mail_sender_name <mail_sender>»
+// (в шлюзе его задаёт политика).
 func liveWriters(ctx context.Context, p liveParams) (liveSet, error) {
-	objs, err := p.st.TestObjects(ctx, true)
-	if err != nil {
-		return liveSet{}, err
-	}
 	deals := map[int64]bool{}
-	for _, o := range objs {
-		if o.Kind == bitrix.TestKindDeal {
-			deals[o.ID] = true
+	if len(p.deals) > 0 {
+		for _, id := range p.deals {
+			deals[id] = true
 		}
-	}
-	if len(deals) == 0 {
-		return liveSet{}, errors.New("--live-test: в test_objects нет тестовых сделок (testdeals create)")
-	}
-	for _, id := range p.deals {
-		if !deals[id] {
-			p.log.Warn("сделка не из test_objects — обрабатывается в теневом режиме", "deal", id)
+	} else if p.role.AllowsLiveAll() {
+		// Боевой режим на эталоне/проде: сделки не ограничены локальным списком test_objects.
+		// Мутации в Bitrix24 защищены политикой bitrix-gateway (deal_ids, target_stages).
+	} else {
+		objs, err := p.st.TestObjects(ctx, true)
+		if err != nil {
+			return liveSet{}, err
+		}
+		for _, o := range objs {
+			if o.Kind == bitrix.TestKindDeal {
+				deals[o.ID] = true
+			}
+		}
+		if len(deals) == 0 {
+			return liveSet{}, errors.New("--live-test: в test_objects нет тестовых сделок (testdeals create)")
+		}
+		for _, id := range p.deals {
+			if !deals[id] {
+				p.log.Warn("сделка не из test_objects — обрабатывается в теневом режиме", "deal", id)
+			}
 		}
 	}
 	sc := p.cfg.Service
 	if strings.TrimSpace(sc.MailSender) == "" || strings.TrimSpace(sc.MailSenderName) == "" {
-		return liveSet{}, errors.New("--live-test: нужны service.mail_sender и service.mail_sender_name (отправитель писем жильцу)")
+		return liveSet{}, errors.New("нужны service.mail_sender и service.mail_sender_name (отправитель писем жильцу)")
 	}
 	from := sc.MailFrom()
-	p.log.Info("живой режим для тестовых сделок", "test_deals", len(deals), "sender", from,
-		"mail_responsible", sc.MailResponsibleID)
+	p.log.Info("живой режим для сделок", "deals_count", len(deals), "live_all", len(deals) == 0 && p.role.AllowsLiveAll(),
+		"sender", from, "mail_responsible", sc.MailResponsibleID)
 
 	crm := actions.LiveCRM{W: p.writer, From: from, ResponsibleID: sc.MailResponsibleID, Log: p.log}
 	var prov actions.Provisioner

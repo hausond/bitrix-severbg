@@ -148,7 +148,7 @@ func (dc *dealCtx) greeting() string {
 // modeFor — режим сделки: живой только при Mode=live и только для сделок из
 // LiveDeals (шаг 8: тестовые объекты); остальные — теневой.
 func (e *Engine) modeFor(dealID int64) string {
-	if e.opts.Mode == config.ModeLive && e.opts.LiveDeals[dealID] {
+	if e.opts.Mode == config.ModeLive && (e.opts.LiveAll || e.opts.LiveDeals[dealID]) {
 		return config.ModeLive
 	}
 	return config.ModeShadow

@@ -108,6 +108,8 @@ type Options struct {
 	// LiveDeals — при Mode=live изменения выполняются только для этих сделок
 	// (шаг 8: тестовые объекты из test_objects); остальные — в теневом режиме.
 	LiveDeals map[int64]bool
+	// LiveAll — при Mode=live и пустом LiveDeals выполнять изменения для всех сделок.
+	LiveAll bool
 	// UserCheckInterval — как часто проверять, появился ли псевдопользователь IPEYE
 	// (или исправлены ли его права).
 	UserCheckInterval time.Duration
@@ -194,7 +196,7 @@ func New(opts Options, d Deps) (*Engine, error) {
 	if opts.Mode != config.ModeShadow && opts.Mode != config.ModeLive {
 		return nil, fmt.Errorf("неизвестный режим %q", opts.Mode)
 	}
-	if opts.Mode == config.ModeLive && len(opts.LiveDeals) == 0 {
+	if opts.Mode == config.ModeLive && !opts.LiveAll && len(opts.LiveDeals) == 0 {
 		return nil, errors.New("живой режим — только для тестовых сделок (LiveDeals пуст)")
 	}
 	if opts.Mode == config.ModeLive && (d.ShadowCRM == nil || d.ShadowProvisioner == nil) {
