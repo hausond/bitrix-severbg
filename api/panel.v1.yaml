@@ -870,6 +870,18 @@ paths:
                     type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Цикл video-access уже выполняется или поставлен в очередь
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '502':
+          description: Сервис video-access недоступен
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
 
   /intercom/devices:
     get:

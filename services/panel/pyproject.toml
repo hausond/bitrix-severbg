@@ -1,0 +1,77 @@
+[project]
+name = "panel"
+version = "1.0.0"
+description = "Единая панель управления (One Dashboard): веб-интерфейс, вход, роли, аудит, интеграция с парковками, видеонаблюдением и домофонией"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "python-multipart>=0.0.18",
+    "parking",
+    "video-access",
+    "httpx>=0.23.1,<0.29.0",
+    "attrs>=22.2.0",
+]
+
+[tool.uv.sources]
+parking = { path = "../../clients/python/parking" }
+video-access = { path = "../../clients/python/video_access" }
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+panel = "panel.main:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [
+    "intercom",
+    "src/panel/auth.py",
+    "src/panel/jsonlog.py",
+    "src/panel/intercom_service.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "S", "RUF", "PTH", "DTZ", "T20", "LOG", "G"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "PTH", "T20", "E402", "N812", "SIM105", "S110", "F841", "E501"]
+"src/panel/tools/**" = ["T201", "DTZ005", "PTH", "S608"]
+"src/panel/api/errors.py" = ["N818"]
+"src/panel/sales_report.py" = ["E501"]
+"src/panel/adapters/video_source.py" = ["S105"]
+"src/panel/store/store.py" = ["S608", "DTZ005", "SIM105"]
+"src/panel/api/routes.py" = ["S110", "DTZ005", "SIM105", "SIM212", "E501", "A002"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["panel.auth", "panel.jsonlog", "panel.intercom_service", "intercom.*", "devices", "client", "logs", "faces", "autoadd", "b24_client"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["parking_client.*", "video_access.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,17 @@
+# BuildKit берёт <Dockerfile>.dockerignore рядом с Dockerfile при сборке из корня репозитория.
+*
+!clients/python/parking/
+!clients/python/video_access/
+!services/panel/
+**/.git
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/data/
+**/intercom-logs/
+**/logs/
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+services/panel/Dockerfile.dockerignore

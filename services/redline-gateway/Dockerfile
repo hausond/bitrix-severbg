@@ -11,12 +11,12 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY src/ src/
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --no-editable
 
 FROM ${PYTHON_IMAGE} AS runtime
 RUN groupadd -g 10001 gateway && useradd -u 10001 -g gateway -M -s /usr/sbin/nologin gateway
 WORKDIR /app
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     REDLINE_GW_HOST=0.0.0.0 REDLINE_GW_PORT=8086 REDLINE_GW_DB_PATH=/data/redline_gateway.db
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src

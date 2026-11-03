@@ -1,0 +1,1626 @@
+openapi: 3.1.0
+info:
+  title: parking
+  version: 1.0.0
+  summary: Сервис парковок — воронка 1 Битрикс24, белые списки камер Redline, бэкапы.
+  description: |
+    Воркер воронки 1 (заявки на въезд), мониторинг камер, ручные операции с номерами, бэкапы белых списков,
+    диагностика и статистика продаж. Вызывающий — `panel`; людям API не отдаётся (вход, роли и аудит — у панели).
+
+    Общие правила (стандарт §6):
+    - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`PARKING_TOKEN_<CALLER>`);
+    - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи и во все
+      исходящие вызовы (bitrix-gateway, redline-gateway);
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
+    - списки — `{"items": [...]}`; данных немного (последние записи журнала), курсоров нет — `limit`;
+    - время записей журнала и проверок — unix-время в секундах (как в базе), время настроек — ISO 8601 местное.
+
+    Изменения во внешних системах (камеры, перевод сделки в `C1:WON`) идут только через `POST /v1/autosync/runs`,
+    `POST /v1/plate-operations` и `POST /v1/backups/{file_name}/restore` — с заголовком `Idempotency-Key`
+    (ключ и ответ хранятся 24 ч; повтор с тем же ключом возвращает сохранённый ответ без повторного действия).
+    Защиты записи — в шлюзах: `bitrix-gateway` (политика вызывающего `parking`) и `redline-gateway`
+    (`REDLINE_GW_WRITE_MODE`), а в прямом режиме — в адаптерах парковок (`B24_WRITE_WHITELIST`).
+
+    **Ответы содержат ПДн** (ФИО и телефоны жильцов, госномера): заявки, журнал операций, номера и детали камер,
+    бэкапы. Их показывает панель операторам; в логи сервиса они не пишутся (маскирование — стандарт §9).
+
+    Известное отступление от §6.3: суммы в статистике продаж — числа (рубли), как их показывает панель.
+servers:
+  - url: http://localhost:8081
+    description: локальный запуск
+security:
+  - bearerAuth: []
+tags:
+  - name: service
+    description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: cameras
+    description: Камеры, проверки доступности, снимки номеров.
+  - name: deals
+    description: Заявки воронки 1, журнал операций с номерами, журнал сервиса.
+  - name: autosync
+    description: Автодобавление номеров по заявкам (воркер воронки 1).
+  - name: plates
+    description: Ручные операции с номерами.
+  - name: backups
+    description: Бэкапы белых списков и файлы прямой загрузки в камеру.
+  - name: reports
+    description: Диагностика и статистика продаж.
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Процесс жив
+      security: []
+      responses:
+        "200":
+          description: Всегда, без проверки зависимостей.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность обслуживать запросы
+      description: База сервиса и фоновые службы (монитор камер, расписание бэкапов).
+      security: []
+      responses:
+        "200":
+          description: Готов.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов — в `checks` перечислены проблемы.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      security: []
+      responses:
+        "200":
+          description: Метрики в текстовом формате Prometheus.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/cameras:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [cameras]
+      operationId: listCameras
+      summary: Камеры и итог последней проверки
+      description: |
+        Последняя проверка (ping/TCP/HTTP), доля успешных проверок за 24 ч, число номеров из снимка и состояние
+        сессии камеры — в процессе парковок (`REDLINE_TRANSPORT=direct`) или в `redline-gateway` (`gateway`).
+      responses:
+        "200":
+          description: Камеры.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/cameras/checks:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [cameras]
+      operationId: runCameraChecks
+      summary: Проверить все камеры сейчас
+      description: Только чтение камер (ping, TCP, HTTP; номера — если включено `PARKING_CHECK_WITH_PLATES`).
+      responses:
+        "200":
+          description: Проверка выполнена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraCheckRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/cameras/{camera_id}/plates:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/CameraIDPath"
+    get:
+      tags: [cameras]
+      operationId: getPlateSnapshot
+      summary: Последний снимок номеров камеры (ПДн)
+      description: Из базы сервиса, без обращения к камере. Снимка ещё нет — `ts = 0` и пустой список.
+      responses:
+        "200":
+          description: Снимок.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateSnapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/cameras/{camera_id}/plate-details:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/CameraIDPath"
+    get:
+      tags: [cameras]
+      operationId: getPlateDetails
+      summary: Детали номеров камеры из кэша (ПДн)
+      description: Из базы сервиса. Кэша ещё нет — `ts = 0` и пустой список.
+      responses:
+        "200":
+          description: Детали.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateDetailsSnapshot"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/cameras/{camera_id}/plate-details/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/CameraIDPath"
+    post:
+      tags: [cameras]
+      operationId: refreshPlateDetails
+      summary: Перечитать номера и детали с камеры
+      description: Только чтение камеры (`AddedPlates/GetId`, `AddedPlates/GetById`); результат — в кэш.
+      responses:
+        "200":
+          description: Кэш обновлён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateDetailsRefresh"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /v1/deals:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [deals]
+      operationId: listDeals
+      summary: Прочитанные заявки воронки 1 (ПДн)
+      description: Из базы сервиса, последние прочитанные — первыми.
+      parameters:
+        - name: status
+          in: query
+          description: Итог обработки (`new`, `processing`, `done`, `error`, `review`). Не задан — любой.
+          schema:
+            type: string
+            maxLength: 20
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Заявки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DealList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/operations:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [deals]
+      operationId: listOperations
+      summary: Журнал операций с номерами (ПДн)
+      description: По заявкам и ручные, новые — первыми.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Операции.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/operations/stats:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [deals]
+      operationId: getOperationStats
+      summary: Счётчики журнала операций по результату
+      responses:
+        "200":
+          description: Счётчики.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/log:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [deals]
+      operationId: listLog
+      summary: Журнал сервиса для операторов
+      description: Текстовые записи (ПДн в них маскируются при записи), новые — первыми.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Записи журнала.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/autosync:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [autosync]
+      operationId: getAutosync
+      summary: Состояние автодобавления
+      responses:
+        "200":
+          description: Состояние.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutosyncState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      tags: [autosync]
+      operationId: updateAutosync
+      summary: Режим и интервал автодобавления
+      description: |
+        Меняет настройки сервиса (теневой или боевой режим, интервал цикла); во внешние системы не пишет.
+        После перезапуска сервиса автодобавление всегда выключено.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutosyncSettings"
+      responses:
+        "200":
+          description: Новое состояние.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutosyncState"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/autosync/start:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [autosync]
+      operationId: startAutosync
+      summary: Включить автодобавление
+      description: Запускает цикл в текущем режиме; причина прошлой аварийной остановки сбрасывается.
+      responses:
+        "200":
+          description: Состояние после запуска.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutosyncState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/autosync/stop:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [autosync]
+      operationId: stopAutosync
+      summary: Выключить автодобавление (в том числе аварийно)
+      responses:
+        "200":
+          description: Состояние после остановки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutosyncState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/autosync/clear-halt:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [autosync]
+      operationId: clearAutosyncHalt
+      summary: Сбросить причину аварийной остановки
+      responses:
+        "200":
+          description: Состояние после сброса.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutosyncState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/autosync/runs:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      tags: [autosync]
+      operationId: runAutosyncOnce
+      summary: Прогнать очередь один раз
+      description: |
+        Один цикл в текущем режиме: в боевом — операции с камерами и перевод заявок в `C1:WON`, в теневом —
+        только чтение. Ключ, например, `panel:autosync-run:<X-Request-ID запроса панели>`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutosyncRunRequest"
+      responses:
+        "200":
+          description: Итог цикла.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutosyncRunResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/autosync/reads:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [autosync]
+      operationId: readAllDeals
+      summary: Прочитать заявки всех стадий воронки 1
+      description: Только чтение Битрикс24 (до 200 заявок, история для панели); ничего не обрабатывает.
+      responses:
+        "200":
+          description: Сколько прочитано.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DealsReadResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/plate-operations:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      tags: [plates]
+      operationId: applyPlateOperation
+      summary: Ручная операция с номером на камере
+      description: |
+        Добавить, удалить или заменить номер (запись в камеру — через адаптер Redline с его защитами). Итог
+        операции (в том числе отказ камеры) — в теле `200`: `ok`, `result`, `message`; операция пишется в
+        журнал операций. Ключ, например, `panel:plate-op:<X-Request-ID запроса панели>`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlateOperationRequest"
+      responses:
+        "200":
+          description: Итог операции.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlateOperationResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/backups:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [backups]
+      operationId: listBackups
+      summary: Файлы бэкапов белых списков
+      responses:
+        "200":
+          description: Бэкапы, новые — первыми.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupFileList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [backups]
+      operationId: createBackup
+      summary: Снять бэкап со всех камер сейчас
+      description: |
+        Только чтение камер; пишет JSON, `.sha256` и CSV для прямой загрузки в камеру, удаляет бэкапы сверх
+        `keep`. Камера, которую не удалось прочитать, отмечается в файле (`ok = false`).
+      responses:
+        "200":
+          description: Бэкап создан.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/backup-settings:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [backups]
+      operationId: getBackupSettings
+      summary: Расписание и каталоги бэкапов
+      responses:
+        "200":
+          description: Настройки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      tags: [backups]
+      operationId: updateBackupSettings
+      summary: Изменить расписание и каталоги бэкапов
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupSettingsUpdate"
+      responses:
+        "200":
+          description: Новые настройки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupSettings"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/backups/{file_name}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/FileNamePath"
+    get:
+      tags: [backups]
+      operationId: downloadBackup
+      summary: Файл бэкапа как есть (ПДн)
+      description: Байты файла без изменений — сверяются с `.sha256` рядом с ним.
+      responses:
+        "200":
+          description: Файл бэкапа (JSON).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/backups/{file_name}/restore:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/FileNamePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      tags: [backups]
+      operationId: restoreBackup
+      summary: Восстановить номера из бэкапа
+      description: |
+        По умолчанию — теневой прогон (`dry_run = true`) и только добавление отсутствующих номеров;
+        `remove_extra = true` дополнительно удаляет номера, которых нет в бэкапе. Ключ, например,
+        `panel:backup-restore:<X-Request-ID запроса панели>`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreRequest"
+      responses:
+        "200":
+          description: Итог восстановления.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestoreResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/import-files:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [backups]
+      operationId: listImportFiles
+      summary: CSV для прямой загрузки номеров в камеру
+      responses:
+        "200":
+          description: Каталог и файлы, новые — первыми.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportFileList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/import-files/{file_name}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/FileNamePath"
+    get:
+      tags: [backups]
+      operationId: downloadImportFile
+      summary: CSV для прямой загрузки как есть (ПДн)
+      responses:
+        "200":
+          description: Файл CSV.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/diagnostics:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [reports]
+      operationId: runDiagnostics
+      summary: Самодиагностика перед включением автодобавления
+      description: |
+        Только чтение: база, Битрикс24 (права, воронка, очередь `C1:NEW`, запись стадии разрешена), камеры,
+        сопоставление паркингов камерам, теневой режим. В режиме `B24_TRANSPORT=gateway` право `crm` проверяется
+        чтением справочника воронок через `bitrix-gateway` (`crm.category.list` требует `crm`).
+      responses:
+        "200":
+          description: Отчёт.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosticsReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/sales/stats:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [reports]
+      operationId: getSalesStats
+      summary: Статистика продаж по услугам
+      description: |
+        Товарные позиции сделок на успешных стадиях всех воронок (`listDeals`, `listDealProductRows`); кэш 30 мин.
+        Сбор долгий: при лимите портала 1 запрос/с — минуты.
+      parameters:
+        - name: months
+          in: query
+          description: Последние N месяцев по дате создания сделки; 0 — всё время.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 120
+            default: 0
+        - name: refresh
+          in: query
+          description: Собрать заново, не глядя в кэш.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Статистика.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SalesStats"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен вызывающего сервиса (`PARKING_TOKEN_<CALLER>`, у панели — `PARKING_TOKEN_PANEL`).
+
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Сквозной идентификатор запроса (UUIDv7); нет — сервис создаёт.
+      schema:
+        type: string
+        maxLength: 100
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Ключ идемпотентности (`<caller>:<entity>:<id>:<action>`), хранится не менее 24 ч.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+        pattern: "^[A-Za-z0-9_.:-]+$"
+    CameraIDPath:
+      name: camera_id
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 64
+      example: cam-mkr17-1
+    FileNamePath:
+      name: file_name
+      in: path
+      required: true
+      description: Имя файла без каталога.
+      schema:
+        type: string
+        maxLength: 200
+        pattern: "^[A-Za-z0-9_.-]+$"
+    Limit:
+      name: limit
+      in: query
+      description: Сколько последних записей вернуть.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 300
+
+  headers:
+    RequestID:
+      description: Сквозной идентификатор запроса (UUIDv7).
+      schema:
+        type: string
+
+  responses:
+    ValidationFailed:
+      description: Неверные параметры запроса (`validation_failed`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Нет или неверен Bearer-токен (`unauthorized`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Камера или файл не найдены (`camera_not_found`, `file_not_found`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: |
+        `conflict`: запрос с этим ключом идемпотентности ещё выполняется или ключ уже использован с другим
+        телом запроса.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    UpstreamUnavailable:
+      description: Камера, шлюз или портал недоступны (`upstream_unavailable`); ничего не записано.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Internal:
+      description: Внутренняя ошибка (`internal`), без деталей реализации.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  schemas:
+    ProblemDetails:
+      type: object
+      description: RFC 9457.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          enum: ["about:blank"]
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          description: Стабильный код из стандарта §6.4.
+        detail:
+          type: string
+        request_id:
+          type: string
+
+    Health:
+      type: object
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+          example: parking
+        version:
+          type: string
+
+    ReadinessCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          example: db
+        ok:
+          type: boolean
+        detail:
+          type: string
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessCheck"
+
+    CameraSession:
+      type: object
+      description: Сессия камеры без учётных данных.
+      required: [has_session, in_cooldown, cooldown_remaining_seconds, failed_login_attempts]
+      properties:
+        has_session:
+          type: boolean
+        in_cooldown:
+          type: boolean
+          description: Защитная пауза после неудачного входа (камера блокирует IP после 3 ошибок на 180 с).
+        cooldown_remaining_seconds:
+          type: number
+        failed_login_attempts:
+          type: integer
+    Camera:
+      type: object
+      required: [id, name, park, host, group, last_ts, ping_ok, ping_ms, http_ok, site_version, plates_count,
+                 plates_ts, uptime_24h, error]
+      properties:
+        id:
+          type: string
+          example: cam-mkr17-1
+        name:
+          type: string
+        park:
+          type: string
+          description: Значение поля «адрес паркинга» заявки.
+        host:
+          type: string
+        group:
+          type: integer
+        last_ts:
+          type: [integer, "null"]
+          description: Время последней проверки (unix, с); проверок не было — `null`.
+        ping_ok:
+          type: boolean
+        ping_ms:
+          type: [number, "null"]
+        http_ok:
+          type: boolean
+        site_version:
+          type: string
+        plates_count:
+          type: [integer, "null"]
+          description: Номеров при последней проверке; номера не читались — `null`.
+        plates_ts:
+          type: [integer, "null"]
+          description: Время снимка номеров (unix, с); снимка нет — `null`.
+        uptime_24h:
+          type: number
+          description: Доля успешных проверок за 24 ч, %.
+        error:
+          type: string
+        session:
+          $ref: "#/components/schemas/CameraSession"
+    CameraList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Camera"
+    CameraCheckRun:
+      type: object
+      required: [checked]
+      properties:
+        checked:
+          type: integer
+
+    PlateSnapshot:
+      type: object
+      required: [ts, plates]
+      properties:
+        ts:
+          type: integer
+        plates:
+          type: array
+          items:
+            type: string
+    PlateDetail:
+      type: object
+      description: Запись белого списка камеры (`AddedPlates/GetById`); ФИО и телефон — ПДн.
+      required: [Id]
+      properties:
+        Id:
+          type: string
+        Owner:
+          type: string
+        Phone:
+          type: string
+        PlateColor:
+          type: integer
+        Color:
+          type: string
+        GrpId:
+          type: integer
+        CarType: {}
+        CarBrand: {}
+        Remark:
+          type: string
+      additionalProperties: true
+    PlateDetailsSnapshot:
+      type: object
+      required: [ts, details]
+      properties:
+        ts:
+          type: integer
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlateDetail"
+    PlateDetailsRefresh:
+      type: object
+      required: [camera_id, count]
+      properties:
+        camera_id:
+          type: string
+        count:
+          type: integer
+
+    Deal:
+      type: object
+      description: Прочитанная заявка воронки 1 (ФИО, телефон и номера — ПДн).
+      required: [deal_id, ts]
+      properties:
+        deal_id:
+          type: integer
+        ts:
+          type: integer
+          description: Когда прочитана (unix, с).
+        stage_id:
+          type: [string, "null"]
+        category_id:
+          type: [integer, "null"]
+        op:
+          type: [string, "null"]
+          description: "`add`, `remove`, `change`, `unknown`."
+        plate:
+          type: [string, "null"]
+        new_plate:
+          type: [string, "null"]
+        place:
+          type: [string, "null"]
+        park:
+          type: [string, "null"]
+        camera_id:
+          type: [string, "null"]
+        plates_n:
+          type: [integer, "null"]
+        removed_n:
+          type: [integer, "null"]
+        title:
+          type: [string, "null"]
+        status:
+          type: [string, "null"]
+          description: Итог обработки сервисом (`new`, `processing`, `done`, `error`, `review`).
+        note:
+          type: [string, "null"]
+        queued:
+          type: [integer, "null"]
+          description: 1 — стоит в очереди `C1:NEW`.
+        moved_won:
+          type: [integer, "null"]
+          description: 1 — сервис уже перевёл заявку в `C1:WON` (защита от повторного письма жильцу).
+        won_attempt:
+          type: [integer, "null"]
+          description: Номер попытки перевода в `C1:WON` для ключа идемпотентности шлюза.
+        fio:
+          type: [string, "null"]
+        phone:
+          type: [string, "null"]
+    DealList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Deal"
+
+    Operation:
+      type: object
+      description: Операция с номером (по заявке или ручная).
+      required: [id, ts]
+      properties:
+        id:
+          type: integer
+        ts:
+          type: integer
+        deal_id:
+          type: [integer, "null"]
+        camera_id:
+          type: [string, "null"]
+        park:
+          type: [string, "null"]
+        op:
+          type: [string, "null"]
+        plate:
+          type: [string, "null"]
+        new_plate:
+          type: [string, "null"]
+        place:
+          type: [string, "null"]
+        result:
+          type: [string, "null"]
+          description: "`ok`, `error`, `review`, `skip`."
+        message:
+          type: [string, "null"]
+        mode:
+          type: [string, "null"]
+          description: "`shadow`, `live`, `manual`."
+        source:
+          type: [string, "null"]
+          description: "`auto`, `manual`."
+    OperationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Operation"
+    OperationStats:
+      type: object
+      required: [total, ok, error, review]
+      properties:
+        total:
+          type: integer
+        ok:
+          type: integer
+        error:
+          type: integer
+        review:
+          type: integer
+
+    LogEntry:
+      type: object
+      required: [id, ts, level, message]
+      properties:
+        id:
+          type: integer
+        ts:
+          type: integer
+        level:
+          type: string
+          enum: [debug, info, warn, error]
+        source:
+          type: [string, "null"]
+        message:
+          type: string
+    LogList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LogEntry"
+
+    AutosyncState:
+      type: object
+      required: [running, dry_run, interval, halt_reason, halt_time]
+      properties:
+        running:
+          type: boolean
+        dry_run:
+          type: boolean
+          description: true — теневой режим (ничего не меняется).
+        interval:
+          type: integer
+          description: Пауза между циклами, с.
+        halt_reason:
+          type: string
+          description: Причина последней аварийной остановки; нет — пустая строка.
+        halt_time:
+          type: string
+    AutosyncSettings:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+        interval:
+          type: integer
+          minimum: 10
+          maximum: 86400
+    AutosyncRunRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 50
+        stage:
+          type: string
+          description: Стадия очереди или `all`.
+          default: "C1:NEW"
+          pattern: "^([A-Za-z0-9_:]{1,50}|all)$"
+    AutosyncRunResult:
+      type: object
+      required: [read, done, error, review, dry_run, halted]
+      properties:
+        read:
+          type: integer
+        done:
+          type: integer
+        error:
+          type: integer
+        review:
+          type: integer
+        dry_run:
+          type: boolean
+        halted:
+          type: string
+          description: Причина аварийной остановки во время цикла; не было — пустая строка.
+    DealsReadResult:
+      type: object
+      required: [read]
+      properties:
+        read:
+          type: integer
+
+    PlateOperationRequest:
+      type: object
+      required: [camera_id, op, plate]
+      properties:
+        camera_id:
+          type: string
+          maxLength: 64
+        op:
+          type: string
+          enum: [add, remove, change]
+        plate:
+          type: string
+          maxLength: 20
+        new_plate:
+          type: string
+          maxLength: 20
+          description: Новый номер (`change`).
+        place:
+          type: string
+          maxLength: 50
+        owner:
+          type: string
+          maxLength: 200
+        phone:
+          type: string
+          maxLength: 50
+    PlateOperationResult:
+      type: object
+      required: [ok, result, message]
+      properties:
+        ok:
+          type: boolean
+        result:
+          type: string
+          description: "`ok`, `error`, `review`."
+        message:
+          type: string
+        plate:
+          type: string
+        new_plate:
+          type: string
+        camera_id:
+          type: string
+
+    BackupSettings:
+      type: object
+      required: [enabled, time, dir, last, keep, templates_dir]
+      properties:
+        enabled:
+          type: boolean
+        time:
+          type: string
+          description: Время ежедневного бэкапа, `ЧЧ:ММ` (местное).
+        dir:
+          type: string
+          description: Каталог бэкапов на диске сервиса.
+        last:
+          type: string
+          description: Время последнего бэкапа (ISO 8601, местное); не было — пустая строка.
+        keep:
+          type: integer
+          description: Сколько последних бэкапов хранить (0 — без ограничения).
+        templates_dir:
+          type: string
+          description: Каталог CSV для прямой загрузки в камеру.
+    BackupSettingsUpdate:
+      type: object
+      properties:
+        dir:
+          type: string
+          maxLength: 500
+        time:
+          type: string
+          pattern: "^[0-2][0-9]:[0-5][0-9]$"
+        enabled:
+          type: boolean
+        keep:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        templates_dir:
+          type: string
+          maxLength: 500
+    BackupFile:
+      type: object
+      required: [file, path]
+      properties:
+        file:
+          type: string
+        path:
+          type: string
+        created:
+          type: string
+        cameras:
+          type: integer
+        cameras_ok:
+          type: integer
+        plates_total:
+          type: integer
+        size:
+          type: integer
+        error:
+          type: string
+          description: Файл не читается.
+    BackupFileList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupFile"
+    ImportFileRef:
+      type: object
+      required: [file, rows]
+      properties:
+        file:
+          type: string
+        rows:
+          type: integer
+    BackupResult:
+      type: object
+      required: [ok, file, sha256, cameras_ok, plates_total, dir, import_dir, import_files, keep, removed_old]
+      properties:
+        ok:
+          type: boolean
+        file:
+          type: string
+        sha256:
+          type: string
+        cameras_ok:
+          type: integer
+        plates_total:
+          type: integer
+        dir:
+          type: string
+        import_dir:
+          type: string
+        import_files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportFileRef"
+        keep:
+          type: integer
+        removed_old:
+          type: array
+          items:
+            type: string
+    RestoreRequest:
+      type: object
+      properties:
+        camera_id:
+          type: string
+          maxLength: 64
+          description: Только эта камера; не задана — все камеры бэкапа.
+        remove_extra:
+          type: boolean
+          default: false
+        dry_run:
+          type: boolean
+          default: true
+    RestoreCamera:
+      type: object
+      required: [camera_id]
+      properties:
+        camera_id:
+          type: [string, "null"]
+        added:
+          type: integer
+        removed:
+          type: integer
+        skipped:
+          type: [integer, boolean]
+          description: Число пропущенных номеров или `true`, если камера пропущена целиком.
+        reason:
+          type: string
+        error:
+          type: string
+    RestoreResult:
+      type: object
+      required: [dry_run, cameras, added, removed, skipped, errors]
+      properties:
+        dry_run:
+          type: boolean
+        cameras:
+          type: array
+          items:
+            $ref: "#/components/schemas/RestoreCamera"
+        added:
+          type: integer
+        removed:
+          type: integer
+        skipped:
+          type: integer
+        errors:
+          type: integer
+    ImportFile:
+      type: object
+      required: [file, path, size, modified]
+      properties:
+        file:
+          type: string
+        path:
+          type: string
+        size:
+          type: integer
+        modified:
+          type: string
+    ImportFileList:
+      type: object
+      required: [dir, items]
+      properties:
+        dir:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImportFile"
+
+    DiagnosticsCheck:
+      type: object
+      required: [check, ok, level, detail]
+      properties:
+        check:
+          type: string
+        ok:
+          type: boolean
+        level:
+          type: string
+          enum: [ok, warn, error]
+        detail:
+          type: string
+    DiagnosticsReport:
+      type: object
+      required: [ok, errors, total, duration_ms, checks]
+      properties:
+        ok:
+          type: boolean
+        errors:
+          type: integer
+        total:
+          type: integer
+        duration_ms:
+          type: integer
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiagnosticsCheck"
+
+    SalesService:
+      type: object
+      required: [service, count, qty, amount]
+      properties:
+        service:
+          type: string
+          description: Название товара (услуги) в позиции сделки.
+        count:
+          type: integer
+        qty:
+          type: number
+        amount:
+          type: number
+          description: Выручка, руб.
+    SalesRow:
+      type: object
+      required: [deal_id, category, stage, month, service, qty, price, amount]
+      properties:
+        deal_id:
+          type: integer
+        category:
+          type: integer
+        stage:
+          type: string
+        month:
+          type: string
+        service:
+          type: string
+        qty:
+          type: number
+        price:
+          type: number
+        amount:
+          type: number
+    SalesCategoryTotal:
+      type: object
+      required: [category, amount]
+      properties:
+        category:
+          type: integer
+        amount:
+          type: number
+    SalesTotals:
+      type: object
+      required: [amount, count, services]
+      properties:
+        amount:
+          type: number
+        count:
+          type: integer
+        services:
+          type: integer
+    SalesStats:
+      type: object
+      required: [ok, services, months, by_month, rows, totals, categories, by_category, deals_scanned, errors,
+                 generated, from_cache]
+      properties:
+        ok:
+          type: boolean
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/SalesService"
+        months:
+          type: array
+          items:
+            type: string
+        by_month:
+          type: object
+          description: "`ГГГГ-ММ` → услуга → выручка, руб."
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: number
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/SalesRow"
+        totals:
+          $ref: "#/components/schemas/SalesTotals"
+        categories:
+          type: array
+          items:
+            type: integer
+        by_category:
+          type: array
+          items:
+            $ref: "#/components/schemas/SalesCategoryTotal"
+        deals_scanned:
+          type: integer
+        errors:
+          type: array
+          description: Воронки, которые не удалось прочитать (например, `403` политики шлюза), — сбор не прерывается.
+          items:
+            type: string
+        generated:
+          type: string
+          description: Когда собрано (`ДД.ММ.ГГГГ ЧЧ:ММ`, местное).
+        cached_at:
+          type: number
+          description: Когда собрано (unix, с).
+        from_cache:
+          type: boolean

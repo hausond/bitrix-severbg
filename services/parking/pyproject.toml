@@ -1,0 +1,84 @@
+[project]
+name = "parking"
+version = "1.0.0"
+description = "Сервис парковок: воронка 1 Битрикс24, белые списки камер Redline, бэкапы, API для панели"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    # Сгенерированные клиенты шлюзов (B24_TRANSPORT=gateway, REDLINE_TRANSPORT=gateway); им нужны httpx и attrs.
+    "bitrix-gateway",
+    "redline-gateway",
+    "httpx>=0.23.1,<0.29.0",
+    "attrs>=22.2.0",
+]
+
+[tool.uv.sources]
+bitrix-gateway = { path = "../../clients/python/bitrix_gateway" }
+redline-gateway = { path = "../../clients/python/redline_gateway" }
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15",
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+parking = "parking.main:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+# Код прежних парковок (перенесён без переписывания) приводится к правилам постепенно — docs/MIGRATION_TODO.md.
+extend-exclude = [
+    "src/parking/adapters/cameras.py",
+    "src/parking/adapters/redline_api.py",
+    "src/parking/adapters/redline_manager.py",
+    "src/parking/adapters/redline_gateway.py",
+    "src/parking/adapters/b24_client.py",
+    "src/parking/adapters/b24_gateway.py",
+    "src/parking/actions.py",
+    "src/parking/sync.py",
+    "src/parking/backups.py",
+    "src/parking/monitor.py",
+    "src/parking/domain/rules.py",
+    "src/parking/domain/registry.py",
+    "src/parking/jsonlog.py",
+    "src/parking/tools/camera_backup.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "S", "RUF", "PTH", "DTZ", "T20", "LOG", "G"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# Тесты прежних парковок перенесены как есть (импорт после sys.path, псевдонимы модулей).
+"tests/**" = ["S101", "S105", "S106", "S108", "PTH", "T20", "E402", "N812", "SIM105", "S110", "F841", "E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+
+# Код прежних парковок — как в extend-exclude ruff.
+[[tool.mypy.overrides]]
+module = ["parking.adapters.cameras", "parking.adapters.redline_api", "parking.adapters.redline_manager", "parking.adapters.redline_gateway", "parking.adapters.b24_client", "parking.adapters.b24_gateway", "parking.actions", "parking.sync", "parking.backups", "parking.monitor", "parking.domain.rules", "parking.domain.registry", "parking.jsonlog", "parking.tools.camera_backup"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["bitrix_gateway.*", "redline_gateway.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

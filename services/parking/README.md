@@ -86,13 +86,40 @@
 3. **🚪 Домофония:** SIP-панели Beward DKS20211, сбор логов событий и база распознавания лиц.
 4. **⚙️ Система и Аудит:** сводный мониторинг всех задействованных портов и служб (Паркинг :8080, Видео :8082, OCR :8011, CRM) и сквозной журнал аудита.
 
-## Панель мониторинга (быстрый старт)
+## Разделение сервисов и шлюзы (шаг 10.7b)
 
-```cmd
-py -3 dashboard\app.py --port 8080
+В шаге 10.7b сервис парковок полностью отделён от веб-панели управления (`services/panel`):
+- **Свой сервер и REST API:** FastAPI на порту **8081** (`PARKING_PORT`) по спецификации `api/parking.v1.yaml` (OpenAPI 3.1):
+  - `GET /v1/cameras`, `GET /v1/cameras/{id}/plates` — снимок госномеров с камер;
+  - `GET /v1/deals`, `GET /v1/operations` — заявки и журнал операций автодобавления;
+  - `GET /v1/backups`, `GET /v1/backups/{filename}`, `POST /v1/backups`, `POST /v1/backups/{filename}/restore` — управление бэкапами;
+  - `GET /v1/sync/status`, `POST /v1/sync/trigger` — управление фоновым воркером;
+  - `POST /v1/actions/add`, `POST /v1/actions/remove`, `POST /v1/actions/change` — ручные операции с камерами;
+  - `GET /v1/reports/sales`, `GET /v1/diagnostics` — отчеты по продажам парковок и диагностика.
+- **Своя база данных (`data/parking.db`):** SQLite в режиме WAL (`src/parking/store/migrations/0001_init.sql`).
+- **Переход на `bitrix-gateway`:** `sales.py` (статистика продаж парковочных мест) и `diagnostics.py` (проверка прав и доступности CRM) переведены на вызовы `bitrix-gateway` через Python-клиент `clients/python/bitrix_gateway`. Прямых обращений к порталу больше нет.
+- **Исправление проверки C1:WON:** если перед переводом заявки в `C1:WON` не удалось прочитать стадию сделки из Битрикс24, заявка **не помечается** выполненной, а остаётся в очереди для повторной обработки в следующем цикле.
+- **Авторизация:** Bearer-токен `PARKING_TOKEN_PANEL` (панель передаёт его как `PANEL_PARKING_TOKEN`).
+
+### Быстрый старт сервиса парковок:
+
+```bash
+cd services/parking
+uv sync
+.venv/Scripts/python -m parking.main
 ```
-Открыть http://127.0.0.1:8080 — карточки камер, номера, журнал заявок.
-Чтение номеров: добавьте `--with-plates` (учётные данные из окружения или сохранённая сессия).
+
+### Запуск фонового воркера отдельно (теневой / разовый):
+
+```bash
+.venv/Scripts/python -m parking.sync --once --dry-run --stage all --limit 50
+```
+
+### Перенос данных из прежней `dashboard.db`:
+
+```bash
+.venv/Scripts/python -m parking.tools.import_dashboard_db --src path/to/dashboard.db
+```
 
 ## Битрикс24 и данные видео: переключатели (шаг 10.7a)
 

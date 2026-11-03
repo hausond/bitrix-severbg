@@ -58,8 +58,8 @@
 
 | Сервис | Язык | Поток работ | Источник кода | Порт (локально) | Хранилище |
 |---|---|---|---|---|---|
-| `panel` | Python + vanilla JS | Парковки | `dashboard/app.py` (HTTP, вход, аудит), `ui.html` | 8080 (наружу) | сессии, аудит |
-| `parking` | Python | Парковки | `dashboard/sync.py`, `domain.py`, `store.py` | 8081 | `parking.db` |
+| `panel` | Python + vanilla JS | Парковки | `services/panel/src/panel/main.py` (FastAPI UI, вход, аудит), `ui.html` | 8080 (наружу) | `panel.db` (сессии, аудит, домофония) |
+| `parking` | Python | Парковки | `services/parking/src/parking/main.py` (FastAPI API, воркер), `sync.py`, `domain/`, `store/` | 8081 | `parking.db` (сделки, операции, снимки, бэкапы) |
 | `video-access` | Go | Видео | `internal/service`, `store`, `docs` (разбор), `houses`, `requests`, `messages` | 8082 | `video-access.db` |
 | `bitrix-gateway` | Go | Видео | `internal/bitrix` + методы парковок | 8083 | `bitrix-gateway.db` (ключи идемпотентности) |
 | `ipeye-gateway` | Go | Видео | `internal/ipeye` (API + веб-ЛК) | 8084 | `ipeye-gateway.db` (ключи идемпотентности) |
@@ -212,9 +212,17 @@
   запланированные операции в обоих режимах, хеши заявок и операций совпали; видео-эндпоинты панели `db` ↔ `api` —
   совпали по числу и составу записей (6 заявок, 24 записи журнала); отличия по контракту — порядок кодов причин (API —
   по алфавиту) и описания зависимостей в статусе.
-- **Остаётся на 10.7b:** статистика продаж (все воронки, `listDealProductRows` с количеством и выручкой),
-  домофония (воронки 3 и 7, перевод в `C3:WON`/`C7:WON`), диагностика (права вебхука `scope`) — пока ходят в портал
-  напрямую.
+#### Спецификация `parking` (`api/parking.v1.yaml`):
+- **Камеры и номера:** `GET /v1/cameras`, `GET /v1/cameras/{camera_id}/plates` — снимок номеров камеры.
+- **Заявки и операции:** `GET /v1/deals` — заявки автооткрытия паркингов, `GET /v1/operations` — журнал операций.
+- **Бэкапы:** `GET /v1/backups` — список резервных копий белых списков, `GET /v1/backups/{filename}` — скачивание, `POST /v1/backups` — создание бэкапа, `POST /v1/backups/{filename}/restore` — восстановление.
+- **Управление автодобавлением:** `GET /v1/sync/status`, `POST /v1/sync/trigger` — запуск/остановка фонового цикла.
+- **Ручные операции:** `POST /v1/actions/add`, `POST /v1/actions/remove`, `POST /v1/actions/change`.
+- **Отчеты:** `GET /v1/reports/sales` (через bitrix-gateway), `GET /v1/diagnostics` (через bitrix-gateway).
+- **Служебные:** `/healthz`, `/readyz`, `/metrics`.
+- **Авторизация:** Bearer `PARKING_TOKEN_PANEL`.
+
+- **Остаётся вне шлюзов (шаг 10.7b):** домофония (`intercom/` в `services/panel`, воронки 3 и 7, перевод в `C3:WON`/`C7:WON`) — оставлена со своим доступом к порталу (будущий отдельный шаг).
 
 ---
 

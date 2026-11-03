@@ -186,9 +186,9 @@ class CameraPool:
                 ).inc()
                 raise CameraUpstreamError(camera_id, f"Сбой вызова камеры: {exc}") from exc
 
-            # Если сессия протухла (no_login или 401) — пробуем перелогиниться РОВНО 1 раз
+            # Если сессия протухла (no_login, 400 или 401) — пробуем перелогиниться РОВНО 1 раз
             needs_relogin = False
-            if res.status == 401:
+            if res.status in (400, 401):
                 needs_relogin = True
             elif res.status == 200:
                 data = res.json()
