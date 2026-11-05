@@ -11,10 +11,12 @@ from fastapi import FastAPI
 
 from panel import __version__
 from panel.adapters.parking import ParkingAdapter
+from panel.adapters.pc_admin import PcAdminAdapter
 from panel.adapters.video_source import VideoApiConfig, VideoApiSource
 from panel.adapters.video_source import check_config as check_video_config
 from panel.api import errors
 from panel.api.middleware import RequestContext
+from panel.api.pcadmin import router as pc_admin_router
 from panel.api.routes import router
 from panel.auth import AuthManager
 from panel.config import ConfigError, Settings, load_settings
@@ -30,6 +32,7 @@ def create_app(
     parking: ParkingAdapter,
     video: VideoApiSource,
     intercom: IntercomService,
+    pc_admin: PcAdminAdapter | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -53,9 +56,11 @@ def create_app(
     app.state.parking = parking
     app.state.video = video
     app.state.intercom = intercom
+    app.state.pc_admin = pc_admin or PcAdminAdapter(base_url=settings.pc_admin_url, token="", timeout=settings.pc_admin_timeout)
 
     errors.install(app)
     app.include_router(router)
+    app.include_router(pc_admin_router)
     app.add_middleware(RequestContext)
     return app
 
@@ -106,7 +111,15 @@ def main() -> None:
         enabled=settings.intercom_enabled,
     )
 
-    app = create_app(settings, store, auth, parking, video, intercom)
+    pc_admin = PcAdminAdapter(
+        base_url=settings.pc_admin_url,
+        token=settings.pc_admin_token,
+        timeout=settings.pc_admin_timeout,
+    )
+    if not pc_admin.configured:
+        log_event("WARN", "не задан PANEL_PC_ADMIN_TOKEN: раздел «Администрирование ПК» недоступен", subsystem="config")
+
+    app = create_app(settings, store, auth, parking, video, intercom, pc_admin)
     log_event(
         "INFO",
         "панель слушает",

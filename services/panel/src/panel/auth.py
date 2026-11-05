@@ -70,6 +70,11 @@ class AuthManager:
         self.operator_login = (os.environ.get("PANEL_OPERATOR_LOGIN") or "operator").strip()
         self.operator_pwd = (os.environ.get("PANEL_OPERATOR_PASSWORD") or "example_operator").strip()
 
+        # Администратор ПК (роль pc_admin, раздел «Администрирование ПК»). Пароля по умолчанию нет:
+        # без PANEL_PC_ADMIN_PASSWORD такой учётной записи не существует.
+        self.pc_admin_login = (os.environ.get("PANEL_PC_ADMIN_LOGIN") or "pcadmin").strip()
+        self.pc_admin_pwd = (os.environ.get("PANEL_PC_ADMIN_PASSWORD") or "").strip()
+
         # Межсервисный Bearer-токен для вызовов внутри Docker-сети
         self.bearer_token = (os.environ.get("PANEL_BEARER_TOKEN") or
                              os.environ.get("SERVICE_AUTH_TOKEN") or "").strip()
@@ -95,6 +100,11 @@ class AuthManager:
         if hmac.compare_digest(login.encode("utf-8"), self.operator_login.encode("utf-8")):
             if verify_password(password, self.operator_pwd):
                 return self.operator_login, "operator"
+
+        # Проверка администратора ПК (только если пароль задан)
+        if self.pc_admin_pwd and hmac.compare_digest(login.encode("utf-8"), self.pc_admin_login.encode("utf-8")):
+            if verify_password(password, self.pc_admin_pwd):
+                return self.pc_admin_login, "pc_admin"
 
         return None
 

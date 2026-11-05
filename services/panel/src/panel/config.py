@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     video_access_token: str = Field(default="", alias="PANEL_VIDEO_ACCESS_TOKEN")
     video_access_timeout: float = Field(default=10.0, alias="PANEL_VIDEO_ACCESS_TIMEOUT", ge=1.0, le=120.0)
 
+    # Сервис администрирования ПК (pc-admin). Токен пуст — раздел «Администрирование ПК» отвечает 503.
+    pc_admin_url: str = Field(default="http://127.0.0.1:8087", alias="PANEL_PC_ADMIN_URL")
+    pc_admin_token: str = Field(default="", alias="PANEL_PC_ADMIN_TOKEN")
+    # Опрос одной машины по SSH занимает до срока соединения и команды (по умолчанию 5 + 30 с).
+    pc_admin_timeout: float = Field(default=60.0, alias="PANEL_PC_ADMIN_TIMEOUT", ge=1.0, le=300.0)
+
     # Доступ и пользователи
     allowed_ips: str = Field(default="", alias="ALLOWED_IPS")
     admin_login: str = Field(default="admin", alias="PANEL_ADMIN_LOGIN")
