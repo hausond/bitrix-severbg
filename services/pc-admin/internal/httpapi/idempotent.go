@@ -3,11 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 
 	"bitrix-auto/libs/go/bearer"
 	"bitrix-auto/libs/go/problem"
 	"bitrix-auto/libs/go/reqid"
 	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -69,7 +72,7 @@ func (s *Server) idempotent(ctx context.Context, m mutation,
 	rec.Caller, rec.RequestID = caller, reqid.FromContext(ctx)
 	resp, runErr := run(wctx, rec)
 	if runErr != nil {
-		s.releaseAndAudit(wctx, caller, m.key, rec, runErr)
+		s.failed(wctx, caller, m.key, rec, runErr)
 		return jsonResponse{}, runErr
 	}
 	if err := s.o.Store.Finish(wctx, caller, m.key, store.Response{Status: resp.status, Body: resp.body}, s.o.IdempotencyTTL); err != nil {
@@ -82,17 +85,33 @@ func (s *Server) idempotent(ctx context.Context, m mutation,
 	return resp, nil
 }
 
-// releaseAndAudit освобождает ключ (изменение не выполнено — повтор выполнит его
-// заново) и записывает отказ в аудит.
-func (s *Server) releaseAndAudit(ctx context.Context, caller, key string, rec domain.AuditRecord, runErr error) {
-	if err := s.o.Store.Release(ctx, caller, key); err != nil {
+// failed обрабатывает отказ изменения. Исход известен — ключ освобождается (повтор
+// выполнит изменение заново). Исход неизвестен (команда отправлена на машину, ответа
+// нет) — ключ сохраняется вместе с ответом 504: повтор с тем же ключом вернёт тот же
+// ответ, а не выполнит запись вслепую (стандарт §4.3).
+func (s *Server) failed(ctx context.Context, caller, key string, rec domain.AuditRecord, runErr error) {
+	var unknown *remote.OutcomeUnknownError
+	if errors.As(runErr, &unknown) {
+		sp := classify(runErr)
+		body, _ := json.Marshal(storedProblem{Code: sp.code, Detail: sp.detail})
+		if err := s.o.Store.Finish(ctx, caller, key, store.Response{Status: sp.status, Body: body}, s.o.IdempotencyTTL); err != nil {
+			s.log.ErrorContext(ctx, "ответ outcome_unknown не сохранён под ключом идемпотентности", "err", err.Error())
+		}
+	} else if err := s.o.Store.Release(ctx, caller, key); err != nil {
 		s.log.ErrorContext(ctx, "ключ идемпотентности не освобождён", "err", err.Error())
+	}
+	var audited *remote.AuditedError
+	if errors.As(runErr, &audited) {
+		return // сервис записал результат в аудит сам
 	}
 	sp := classify(runErr)
 	if sp.status == 500 {
 		return
 	}
 	rec.Result, rec.Detail = domain.ResultError, string(sp.code)
+	if sp.status == http.StatusForbidden {
+		rec.Result = domain.ResultDenied
+	}
 	if err := s.o.Store.AppendAudit(ctx, rec, s.o.Now()); err != nil {
 		s.log.ErrorContext(ctx, "отказ не записан в аудит", "err", err.Error())
 	}

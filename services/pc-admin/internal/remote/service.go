@@ -1,0 +1,288 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"bitrix-auto/services/pc-admin/internal/catalog"
+	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/sshx"
+	"bitrix-auto/services/pc-admin/internal/store"
+)
+
+// Метрики опросов и запусков команд (метки — низкой кардинальности).
+const (
+	metricRuns     = "pc_admin_ssh_runs_total"
+	metricDuration = "pc_admin_ssh_run_duration_seconds"
+)
+
+// Ошибки действий.
+var (
+	// ErrNotConfigured — у сервиса нет способа войти на машину (нет пароля или ключа).
+	ErrNotConfigured = errors.New("SSH не настроен: для способа входа этой машины нет пароля или ключа")
+	// ErrKeyNotConfigured — служебный ключ сервиса не настроен (PC_ADMIN_SSH_KEY_FILE).
+	ErrKeyNotConfigured = errors.New("служебный ключ сервиса не настроен")
+	// ErrBulkRunning — опрос всех машин уже идёт.
+	ErrBulkRunning = errors.New("опрос всех машин уже идёт")
+)
+
+// Store — база сервиса (реализация — store.Store).
+type Store interface {
+	ListMachines(ctx context.Context, f store.MachineFilter) ([]domain.Machine, error)
+	SaveStatus(ctx context.Context, st domain.MachineStatus) error
+	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
+	PinHostKey(ctx context.Context, machineID, fingerprint string) (bool, error)
+	MarkKeyInstalled(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
+	GetMachine(ctx context.Context, id string) (domain.Machine, error)
+	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
+}
+
+// Transport — SSH-клиент: запуск скриптов и проверка, есть ли способ входа.
+type Transport interface {
+	sshx.Runner
+	CanAuth(a sshx.Auth) bool
+}
+
+// Options — зависимости сервиса.
+type Options struct {
+	Store     Store
+	Transport Transport
+	Guard     domain.Guard
+	// PublicKey — публичный ключ сервиса («ssh-ed25519 … pc-admin»); пусто — не настроен.
+	PublicKey string
+	// Now — часы; nil — time.Now.
+	Now     func() time.Time
+	Metrics *metrics.Registry
+	Logger  *slog.Logger
+}
+
+// Who — кто и в каком запросе выполняет действие (для аудита).
+type Who struct {
+	Actor     string
+	Caller    string
+	RequestID string
+}
+
+// Service — действия на машинах. Безопасен для горутин; Close ждёт фоновый опрос.
+type Service struct {
+	o       Options
+	bg      context.Context
+	stop    context.CancelFunc
+	wg      sync.WaitGroup
+	running atomic.Bool
+}
+
+// New создаёт сервис. Фоновые задачи живут, пока не вызван Close.
+func New(o Options) (*Service, error) {
+	if o.Store == nil || o.Transport == nil || o.Metrics == nil || o.Logger == nil {
+		return nil, errors.New("remote: не заданы зависимости")
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	o.Metrics.Counter(metricRuns, "Запуски команд каталога на машинах по результатам.", "command", "result")
+	o.Metrics.Histogram(metricDuration, "Длительность запуска команды каталога на машине.", metrics.DurationBuckets, "command")
+	bg, stop := context.WithCancel(context.Background())
+	return &Service{o: o, bg: bg, stop: stop}, nil
+}
+
+// Close останавливает фоновый опрос и дожидается его завершения.
+func (s *Service) Close() {
+	s.stop()
+	s.wg.Wait()
+}
+
+// KeyConfigured — служебный ключ сервиса настроен.
+func (s *Service) KeyConfigured() bool { return s.o.PublicKey != "" }
+
+// authFor выбирает способ входа: ключ, если он установлен на машине, иначе пароль.
+// Перехода между способами при отказе нет.
+func authFor(m domain.Machine) sshx.Auth {
+	if m.SSHKeyInstalled {
+		return sshx.AuthKey
+	}
+	return sshx.AuthPassword
+}
+
+func target(m domain.Machine, a sshx.Auth, hostKey string) sshx.Target {
+	return sshx.Target{Host: m.IP, Auth: a, HostKeySHA256: hostKey}
+}
+
+// Refresh опрашивает машину по SSH (команда system_status) и обновляет снимок.
+// Недоступная машина — не ошибка: в снимке online = false и код причины. Ошибка —
+// когда опрос невозможен (ErrNotConfigured) или не сохранился снимок.
+func (s *Service) Refresh(ctx context.Context, who Who, m domain.Machine) (domain.MachineStatus, error) {
+	auth := authFor(m)
+	if !s.o.Transport.CanAuth(auth) {
+		return domain.MachineStatus{}, ErrNotConfigured
+	}
+	st, ok := s.poll(ctx, who, m, auth)
+	if !ok {
+		return domain.MachineStatus{}, context.Cause(ctx)
+	}
+	if err := s.o.Store.SaveStatus(ctx, st); err != nil {
+		return domain.MachineStatus{}, err
+	}
+	saved, _, err := s.o.Store.GetStatus(ctx, m.ID)
+	if err != nil {
+		return domain.MachineStatus{}, err
+	}
+	return saved, nil
+}
+
+// poll выполняет system_status и собирает снимок. ok == false — опрос прерван
+// отменой контекста, снимок не меняется.
+func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth) (domain.MachineStatus, bool) {
+	start := s.o.Now()
+	st := domain.MachineStatus{MachineID: m.ID, CollectedAt: start.UTC()}
+	res, err := s.o.Transport.Run(ctx, target(m, auth, m.SSHHostKeySHA256), catalog.SystemStatus.Script, nil)
+	s.pinHostKey(ctx, m, res)
+	code := ""
+	if err == nil {
+		sys, perr := domain.ParseSystemStatus(res.Stdout)
+		if perr == nil {
+			st.Online, st.System = true, &sys
+		} else {
+			code = domain.StatusErrBadOutput
+		}
+	} else {
+		code = codeOf(err)
+	}
+	if code == string(sshx.CodeCanceled) {
+		return st, false
+	}
+	st.ErrorCode = code
+	s.observe(catalog.SystemStatus.Name, code, start)
+	s.audit(ctx, who, m.ID, domain.ActionStatusRefresh, st.Online, code, "опрос состояния")
+	s.o.Logger.InfoContext(ctx, "опрос машины", "machine_id", m.ID, "online", st.Online, "error_code", code,
+		"request_id", who.RequestID)
+	return st, true
+}
+
+// codeOf возвращает код причины отказа SSH-запуска.
+func codeOf(err error) string {
+	var se *sshx.Error
+	if errors.As(err, &se) {
+		return string(se.Code)
+	}
+	return string(sshx.CodeScriptFailed)
+}
+
+// pinHostKey запоминает отпечаток хоста после первого удачного входа (TOFU).
+// Запоминается только после входа: неудачные попытки с чужим хостом ничего не фиксируют.
+func (s *Service) pinHostKey(ctx context.Context, m domain.Machine, res sshx.Result) {
+	if m.SSHHostKeySHA256 != "" || !res.Authenticated || res.HostKeySHA256 == "" {
+		return
+	}
+	if _, err := s.o.Store.PinHostKey(ctx, m.ID, res.HostKeySHA256); err != nil {
+		s.o.Logger.ErrorContext(ctx, "отпечаток хоста не запомнен", "machine_id", m.ID, "err", err.Error())
+	}
+}
+
+func (s *Service) observe(command, code string, start time.Time) {
+	result := "ok"
+	if code != "" {
+		result = code
+	}
+	s.o.Metrics.Inc(metricRuns, command, result)
+	s.o.Metrics.Observe(metricDuration, s.o.Now().Sub(start), command)
+}
+
+// audit пишет обращение по SSH в журнал. Ошибка записи не прерывает действие, но
+// видна в журнале сервиса.
+func (s *Service) audit(ctx context.Context, who Who, machineID, action string, ok bool, code, detail string) {
+	rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, Action: action, MachineID: machineID,
+		RequestID: who.RequestID, Result: domain.ResultOK, Detail: detail}
+	if !ok {
+		rec.Result = domain.ResultError
+		if code != "" {
+			rec.Detail = code
+		}
+	}
+	if err := s.o.Store.AppendAudit(context.WithoutCancel(ctx), rec, s.o.Now()); err != nil {
+		s.o.Logger.ErrorContext(ctx, "запись об обращении по SSH не попала в аудит", "machine_id", machineID,
+			"err", err.Error())
+	}
+}
+
+// RefreshAll запускает опрос всех машин реестра в фоне и возвращает, сколько машин
+// будет опрошено. Пока предыдущий опрос идёт — ErrBulkRunning. Машины, для способа
+// входа которых у сервиса нет учётных данных, пропускаются.
+func (s *Service) RefreshAll(who Who) (int, error) {
+	if !s.o.Transport.CanAuth(sshx.AuthPassword) && !s.o.Transport.CanAuth(sshx.AuthKey) {
+		return 0, ErrNotConfigured
+	}
+	if !s.running.CompareAndSwap(false, true) {
+		return 0, ErrBulkRunning
+	}
+	machines, err := s.allMachines(s.bg)
+	if err != nil {
+		s.running.Store(false)
+		return 0, err
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer s.running.Store(false)
+		s.pollAll(who, machines)
+	}()
+	return len(machines), nil
+}
+
+func (s *Service) allMachines(ctx context.Context) ([]domain.Machine, error) {
+	var out []domain.Machine
+	after := ""
+	for {
+		page, err := s.o.Store.ListMachines(ctx, store.MachineFilter{AfterID: after, Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		if len(page) < 500 {
+			return out, nil
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+// pollAll опрашивает машины параллельно; одновременных сессий не больше, чем
+// разрешает SSH-клиент (PC_ADMIN_SSH_CONCURRENCY).
+func (s *Service) pollAll(who Who, machines []domain.Machine) {
+	started := s.o.Now()
+	var (
+		wg      sync.WaitGroup
+		online  atomic.Int64
+		skipped atomic.Int64
+	)
+	for _, m := range machines {
+		auth := authFor(m)
+		if !s.o.Transport.CanAuth(auth) {
+			skipped.Add(1)
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, ok := s.poll(s.bg, who, m, auth)
+			if !ok {
+				return
+			}
+			if err := s.o.Store.SaveStatus(s.bg, st); err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.o.Logger.ErrorContext(s.bg, "снимок состояния не сохранён", "machine_id", m.ID, "err", err.Error())
+				return
+			}
+			if st.Online {
+				online.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	s.o.Logger.InfoContext(s.bg, "опрос всех машин завершён", "machines", len(machines), "online", online.Load(),
+		"skipped_no_credentials", skipped.Load(), "duration_ms", s.o.Now().Sub(started).Milliseconds(),
+		"request_id", who.RequestID)
+}

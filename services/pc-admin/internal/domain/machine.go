@@ -32,8 +32,13 @@ type Machine struct {
 	ReadOnly   bool
 	Online     *bool
 	LastSeenAt *time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// SSHKeyInstalled — служебный ключ сервиса установлен и проверен: вход по ключу,
+	// иначе по паролю из окружения.
+	SSHKeyInstalled bool
+	// SSHHostKeySHA256 — запомненный отпечаток ключа хоста («SHA256:…»); пусто — не запомнен.
+	SSHHostKeySHA256 string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // MachineSpec — поля новой машины после проверки.

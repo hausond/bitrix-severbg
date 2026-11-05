@@ -2,19 +2,13 @@ package httpapi
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"bitrix-auto/libs/go/bearer"
-	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -22,33 +16,12 @@ const testBearer = "example-panel-0123456789"
 
 type fixture struct {
 	srv  *httptest.Server
-	logs *bytes.Buffer
+	logs *syncBuffer
 	st   *store.Store
+	ssh  *sshFixture
 }
 
-func newFixture(t *testing.T) *fixture {
-	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "pc-admin.db"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	auth, err := bearer.New(map[string]string{"panel": testBearer})
-	if err != nil {
-		t.Fatal(err)
-	}
-	logs := &bytes.Buffer{}
-	h, err := NewHandler(Options{
-		Store: st, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
-		Metrics: metrics.New(), Logger: slog.New(slog.NewJSONHandler(logs, nil)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, logs: logs, st: st}
-}
+func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }
 
 type reply struct {
 	status int
@@ -371,7 +344,6 @@ func TestStubs_NotImplemented(t *testing.T) {
 	f := newFixture(t)
 	id := "0192c3a4-5b6c-7d8e-9f00-112233445566"
 	for _, c := range []call{
-		{method: "GET", path: "/v1/machines/" + id + "/status"},
 		{method: "GET", path: "/v1/machines/" + id + "/ports"},
 		{method: "GET", path: "/v1/machines/" + id + "/firewall"},
 		{method: "POST", path: "/v1/machines/" + id + "/firewall", body: `{"name":"r","direction":"inbound","action":"allow","protocol":"tcp"}`, headers: write("panel:fw:1")},

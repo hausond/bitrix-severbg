@@ -80,6 +80,14 @@ services:
       B24_TRANSPORT: gateway
       REDLINE_TRANSPORT: gateway
 
+  pc-admin:
+    volumes:
+      - *role-file
+    environment:
+      PC_ADMIN_WRITE_MODE: "off"
+    ports:
+      - "127.0.0.1:8087:8087"
+
   nginx:
     ports:
       - "127.0.0.1:8443:8443"

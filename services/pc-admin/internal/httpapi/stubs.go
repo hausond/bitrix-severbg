@@ -6,14 +6,9 @@ import (
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
 )
 
-// Заготовки этапов а–е: эндпоинты описаны в контракте, но подключений к машинам в
+// Заготовки этапов б–е: эндпоинты описаны в контракте, но подключений к машинам в
 // сервисе ещё нет — все отвечают 501 not_implemented. Запись на машинах появится
 // вместе с каталогом команд и защитой domain.Guard.
-
-// GetMachineStatus — состояние ПК (этап а).
-func (s *Server) GetMachineStatus(_ context.Context, _ gen.GetMachineStatusRequestObject) (gen.GetMachineStatusResponseObject, error) {
-	return nil, notImplemented("состояние ПК появится на этапе а")
-}
 
 // ListMachinePorts — порты, которые слушает машина (этап б).
 func (s *Server) ListMachinePorts(_ context.Context, _ gen.ListMachinePortsRequestObject) (gen.ListMachinePortsResponseObject, error) {

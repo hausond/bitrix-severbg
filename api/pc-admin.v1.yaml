@@ -9,9 +9,15 @@ info:
     «запись»); произвольных команд через API нет. Ключ SSH видит только сервис — панель шлёт запросы с Bearer.
     Здесь описан только контракт сервиса.
 
-    **Состояние контракта (шаг 10.10, каркас).** Реализованы служебные эндпоинты, реестр машин
-    (`/v1/machines`, импорт CSV) и аудит (`/v1/audit`). Эндпоинты этапов а–е (состояние, порты и фаервол, ПО, скан
-    сети, файлы) описаны, но сервер отвечает на них `501 not_implemented`: подключений к машинам нет.
+    **Состояние контракта (шаг 10.11а).** Реализованы служебные эндпоинты, реестр машин
+    (`/v1/machines`, импорт CSV), аудит (`/v1/audit`) и этап а: SSH-подключение, состояние и характеристики машин
+    (`/status`, `/status/refresh`, `/v1/machines/refresh`), установка служебного ключа (`/ssh/install-key`),
+    сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`. Эндпоинты этапов
+    б–е (порты и фаервол, ПО, скан сети, файлы) описаны, но сервер отвечает на них `501 not_implemented`.
+
+    **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю из окружения
+    сервиса; молчаливого перехода между способами нет. Отпечаток ключа хоста запоминается при первом подключении
+    (TOFU) и сверяется при следующих; несовпадение — отказ `host_key_mismatch`.
 
     Общие правила (стандарт §6):
     - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`PC_ADMIN_TOKEN_<CALLER>`, вызывающий —
@@ -42,8 +48,12 @@ tags:
     description: Реестр машин.
   - name: audit
     description: Журнал аудита действий администраторов.
+  - name: service-info
+    description: Настройки сервиса без секретов и служебный ключ SSH.
   - name: status
-    description: Этап а — состояние ПК (пока 501).
+    description: Этап а — состояние и характеристики ПК по SSH.
+  - name: ssh
+    description: Служебный ключ SSH на машинах и запомненные отпечатки хостов.
   - name: firewall
     description: Этап б — порты и фаервол (пока 501).
   - name: software
@@ -120,8 +130,8 @@ paths:
       summary: Список машин
       description: |
         Машины по возрастанию `id` (UUIDv7 — это порядок добавления). Курсорная пагинация: `next_cursor` из ответа
-        передаётся в `cursor`. Фильтр `online` сравнивает с последним известным состоянием; пока состояние не
-        опрашивается (этап а), у всех машин `online = null` и фильтр по `online` возвращает пустой список.
+        передаётся в `cursor`. Фильтр `online` сравнивает с последним снимком состояния (`/status`): машина, которую
+        ещё не опрашивали, имеет `online = null` и под фильтр не попадает.
       parameters:
         - name: group
           in: query
@@ -132,7 +142,7 @@ paths:
             maxLength: 100
         - name: online
           in: query
-          description: Только машины с известным состоянием «онлайн» или «офлайн».
+          description: Только машины, у которых последний снимок — «онлайн» (`true`) или «офлайн» (`false`).
           schema:
             type: boolean
         - $ref: "#/components/parameters/Limit"
@@ -370,6 +380,102 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /v1/info:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [service-info]
+      operationId: getInfo
+      summary: Настройки сервиса (без секретов)
+      description: Режим записи, роль машины, пользователь SSH и настроен ли служебный ключ.
+      responses:
+        "200":
+          description: Настройки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Info"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/ssh/public-key:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [ssh]
+      operationId: getSSHPublicKey
+      summary: Публичный ключ сервиса
+      description: |
+        Публичная часть служебного ключа ed25519 (строка для `authorized_keys`). Приватный ключ сервис не отдаёт.
+        Ключ не настроен (`PC_ADMIN_SSH_KEY_FILE` пуст) — `404 ssh_key_not_found`.
+      responses:
+        "200":
+          description: Публичный ключ.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSHPublicKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Служебный ключ не настроен (`ssh_key_not_found`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+              example:
+                type: about:blank
+                title: Служебный ключ не настроен
+                status: 404
+                code: ssh_key_not_found
+                request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [status]
+      operationId: refreshAllMachines
+      summary: Опросить все машины по SSH (в фоне)
+      description: |
+        Запускает опрос всех машин реестра в фоне и сразу отвечает `202`. Результат — снимки состояния
+        (`/status`, поле `online` в списке машин). Пока предыдущий опрос идёт, повторный запуск — `409 conflict`.
+        Одновременно к машинам подключается не больше `PC_ADMIN_SSH_CONCURRENCY` сессий. Каждое обращение по SSH
+        пишется в аудит. Команда чтения: режимом записи и `read_only` не ограничена.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "202":
+          description: Опрос запущен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshStarted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
   /v1/machines/{machine_id}/status:
     parameters:
       - $ref: "#/components/parameters/RequestID"
@@ -377,11 +483,13 @@ paths:
     get:
       tags: [status]
       operationId: getMachineStatus
-      summary: Состояние ПК (этап а)
-      description: "Онлайн, CPU, RAM, диски, uptime. **Заготовка: отвечает `501 not_implemented`.**"
+      summary: Последний снимок состояния ПК
+      description: |
+        Снимок из базы сервиса; по SSH не ходит. Машину ещё не опрашивали — `online = null`, остальные поля
+        отсутствуют.
       responses:
         "200":
-          description: Состояние.
+          description: Снимок состояния.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
@@ -389,10 +497,132 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MachineStatus"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/status/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [status]
+      operationId: refreshMachineStatus
+      summary: Опросить одну машину по SSH
+      description: |
+        Подключается к машине, выполняет команду каталога `system_status` (чтение) и обновляет снимок. Машина
+        недоступна, не принял пароль или ключ, сменился отпечаток хоста — это не ошибка запроса: ответ `200`, в
+        снимке `online = false` и `error_code`. `409 conflict` — у сервиса нет способа войти (не задан пароль
+        или ключ). Каждое обращение пишется в аудит.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Снимок после опроса.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineStatus"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/ssh/install-key:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [ssh]
+      operationId: installMachineKey
+      summary: Положить на машину публичный ключ сервиса
+      description: |
+        **Команда записи** (каталог: `install_service_key`). Порядок: защита (`PC_ADMIN_WRITE_MODE=all` и машина без
+        `read_only`, иначе `403 forbidden_by_guard`) → запись «начато» в аудит → выполнение (вход обычным способом
+        машины, запись ключа в `administrators_authorized_keys` или `authorized_keys`, идемпотентно) → проверочный
+        вход уже по ключу → только после успеха `ssh_key_installed = true` → запись результата в аудит.
+        Ключ записан, но вход по ключу не прошёл — `502 ssh_auth_failed`, флаг не ставится, повтор безопасен.
+        Обрыв после отправки команды — `504 outcome_unknown`: повтор вслепую запрещён, сначала проверить машину;
+        тот же `Idempotency-Key` вернёт сохранённый `504`. `409 conflict` — служебный ключ сервиса не настроен.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Ключ установлен и проверен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/machines/{machine_id}/ssh/forget-host-key:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [ssh]
+      operationId: forgetMachineHostKey
+      summary: Сбросить запомненный отпечаток хоста
+      description: |
+        Нужно, когда машину переустановили и отпечаток ключа хоста сменился (`host_key_mismatch`). Следующее
+        подключение запомнит новый отпечаток. К машине не подключается; запись в аудит — обязательна. Режимом записи
+        и `read_only` не ограничено: меняются данные самого сервиса.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Отпечаток сброшен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
 
   /v1/machines/{machine_id}/ports:
     parameters:
@@ -789,6 +1019,57 @@ components:
             status: 500
             code: internal
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    ForbiddenByGuard:
+      description: Действие запрещено защитой сервиса (`forbidden_by_guard`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Действие запрещено защитой
+            status: 403
+            code: forbidden_by_guard
+            detail: "запрещено защитой: режим записи off: действия на машинах выключены"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    SSHFailed:
+      description: |
+        Машина недоступна по SSH, запись точно не выполнена или не прошла проверка. Код `code`: `ssh_unreachable`
+        (нет соединения), `ssh_auth_failed` (пароль или ключ не приняты), `host_key_mismatch` (отпечаток хоста не
+        совпал с запомненным), `upstream_unavailable` (скрипт вернул ошибку или неразборчивый ответ).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Машина недоступна по SSH
+            status: 502
+            code: ssh_unreachable
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    OutcomeUnknown:
+      description: |
+        Исход неизвестен (`outcome_unknown`): команда записи отправлена, но ответ не получен (обрыв, таймаут).
+        Повторять вслепую нельзя — сначала проверить состояние машины.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Исход неизвестен
+            status: 504
+            code: outcome_unknown
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     NotImplemented:
       description: Эндпоинт описан в контракте, но ещё не реализован (`not_implemented`).
       headers:
@@ -829,8 +1110,9 @@ components:
           pattern: "^[a-z][a-z0-9_]*$"
           description: |
             Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `forbidden_by_guard`,
-            `machine_not_found`, `conflict`, `payload_too_large`, `upstream_unavailable`, `outcome_unknown`,
-            `internal`, а также `not_implemented` (501) для заготовок.
+            `machine_not_found`, `ssh_key_not_found`, `conflict`, `payload_too_large`, `upstream_unavailable`,
+            `outcome_unknown`, `internal`, а также коды SSH `ssh_unreachable` (502), `ssh_auth_failed` (502),
+            `host_key_mismatch` (502), `command_timeout` (504) и `not_implemented` (501) для заготовок.
         detail:
           type: string
           description: Подробности для этого случая (без секретов).
@@ -877,7 +1159,7 @@ components:
       example: 0192c3a4-5b6c-7d8e-9f00-112233445566
     Machine:
       type: object
-      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, created_at, updated_at]
+      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, ssh_key_installed, ssh_host_key_pinned, created_at, updated_at]
       properties:
         id:
           $ref: "#/components/schemas/MachineID"
@@ -902,12 +1184,22 @@ components:
         online:
           type: [boolean, "null"]
           x-go-type: "*bool"
-          description: Последнее известное состояние; `null` — не опрашивалась (до этапа а — всегда).
+          description: |
+            Состояние по последнему снимку (`/status`): `true` — подключились и скрипт вернул ответ, `false` — нет;
+            `null` — машину ещё не опрашивали.
         last_seen_at:
           type: [string, "null"]
           x-go-type: "*string"
           format: date-time
-          description: Когда машина последний раз отвечала (RFC 3339 UTC); `null` — не опрашивалась.
+          description: Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу.
+        ssh_key_installed:
+          type: boolean
+          description: |
+            Служебный ключ сервиса установлен на машине и проверен входом по ключу: дальше вход — по ключу, иначе —
+            по паролю из окружения сервиса.
+        ssh_host_key_pinned:
+          type: boolean
+          description: Отпечаток ключа хоста запомнен (TOFU); сбросить — `/ssh/forget-host-key`.
         created_at:
           type: string
           format: date-time
@@ -1021,8 +1313,9 @@ components:
         action:
           type: string
           description: |
-            Действие: `machine.create`, `machine.update`, `machine.delete`, `machine.import`; на этапах а–е — имена
-            команд каталога.
+            Действие: `machine.create`, `machine.update`, `machine.delete`, `machine.import`; обращения по SSH —
+            `machine.status_refresh`, `machine.install_key`, `machine.forget_host_key`; на этапах б–е — имена команд
+            каталога.
         machine_id:
           type: [string, "null"]
           x-go-type: "*string"
@@ -1049,45 +1342,184 @@ components:
           type: [string, "null"]
           x-go-type: "*string"
 
-    Disk:
+    Info:
       type: object
-      required: [name, total_gb, free_gb]
+      description: Настройки сервиса без секретов.
+      required: [write_mode, deploy_role, ssh_user, key_configured]
       properties:
-        name:
+        write_mode:
           type: string
-          example: "C:"
-        total_gb:
-          type: integer
-          minimum: 0
-        free_gb:
-          type: integer
-          minimum: 0
-    MachineStatus:
-      type: object
-      required: [online, checked_at, uptime_seconds, cpu_percent, memory_total_mb, memory_used_mb, disks]
-      properties:
-        online:
+          enum: [off, all]
+          description: Режим записи `PC_ADMIN_WRITE_MODE` — действия на машинах.
+        deploy_role:
+          type: string
+          enum: [dev, reference, production]
+          description: Роль машины, на которой запущен сервис.
+        ssh_user:
+          type: string
+          description: Пользователь, под которым сервис входит на машины.
+        key_configured:
           type: boolean
-        checked_at:
+          description: Служебный ключ SSH сервиса загружен (`PC_ADMIN_SSH_KEY_FILE`).
+    SSHPublicKey:
+      type: object
+      required: [public_key, fingerprint_sha256]
+      properties:
+        public_key:
           type: string
-          format: date-time
-        uptime_seconds:
-          type: [integer, "null"]
-          x-go-type: "*int64"
-        cpu_percent:
-          type: [integer, "null"]
-          x-go-type: "*int"
-          description: Загрузка процессора, целые проценты.
-        memory_total_mb:
-          type: [integer, "null"]
-          x-go-type: "*int64"
-        memory_used_mb:
-          type: [integer, "null"]
-          x-go-type: "*int64"
+          description: Строка для `authorized_keys` (`ssh-ed25519 AAAA… pc-admin`).
+        fingerprint_sha256:
+          type: string
+          description: Отпечаток `SHA256:…` — чтобы сверить ключ на машине.
+    RefreshStarted:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: integer
+          minimum: 0
+          description: Сколько машин будет опрошено.
+
+    SystemInfo:
+      type: object
+      description: |
+        Характеристики и состояние машины из команды каталога `system_status`. Вошедшие пользователи, процессы,
+        файлы и переменные окружения не собираются.
+      required: [hostname, os, hardware, cpu, memory, disks, network, boot_time, uptime_seconds]
+      properties:
+        hostname:
+          type: string
+        os:
+          type: object
+          required: [name, version, build]
+          properties:
+            name:
+              type: string
+              example: Microsoft Windows 11 Pro
+            version:
+              type: string
+              example: 10.0.26200
+            build:
+              type: string
+              example: "26200"
+        hardware:
+          type: object
+          required: [manufacturer, model, bios_serial]
+          properties:
+            manufacturer:
+              type: string
+            model:
+              type: string
+            bios_serial:
+              type: string
+              description: Серийный номер BIOS (инвентарные данные; в логах и аудите не выводится).
+        cpu:
+          type: object
+          required: [model, cores, threads, load_percent]
+          properties:
+            model:
+              type: string
+            cores:
+              type: integer
+              minimum: 0
+            threads:
+              type: integer
+              minimum: 0
+            load_percent:
+              type: [integer, "null"]
+              x-go-type: "*int"
+              description: Загрузка процессора в момент опроса, целые проценты; `null` — система не отдала.
+        memory:
+          type: object
+          required: [total_mb, free_mb]
+          properties:
+            total_mb:
+              type: integer
+              format: int64
+              minimum: 0
+            free_mb:
+              type: integer
+              format: int64
+              minimum: 0
         disks:
           type: array
+          description: Логические диски типа «локальный» (`DriveType = 3`).
           items:
             $ref: "#/components/schemas/Disk"
+        boot_time:
+          type: string
+          format: date-time
+          description: Время последней загрузки (RFC 3339 UTC).
+        uptime_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+        network:
+          type: array
+          description: Включённые сетевые адаптеры с IPv4.
+          items:
+            $ref: "#/components/schemas/NetworkAdapter"
+    Disk:
+      type: object
+      required: [letter, size_bytes, free_bytes]
+      properties:
+        letter:
+          type: string
+          example: "C:"
+        label:
+          type: string
+          description: Метка тома; поле отсутствует, если метки нет.
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        free_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+    NetworkAdapter:
+      type: object
+      required: [ipv4, mac]
+      properties:
+        ipv4:
+          type: array
+          items:
+            type: string
+        mac:
+          type: string
+          description: MAC-адрес (инвентарные данные; в логах и аудите не выводится).
+    MachineStatus:
+      type: object
+      description: |
+        Последний снимок состояния. `online = true` — подключились и скрипт вернул ответ; `false` — нет, причина в
+        `error_code`. При `online = false` поле `system` хранит характеристики с последнего удачного опроса (когда —
+        `last_seen_at`).
+      required: [machine_id, online, collected_at, last_seen_at, error_code]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        online:
+          type: [boolean, "null"]
+          x-go-type: "*bool"
+          description: "`null` — машину ещё не опрашивали."
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда сделан снимок (RFC 3339 UTC); `null` — не опрашивали.
+        last_seen_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда машина отвечала последний раз.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему опрос не удался: `ssh_unreachable`, `ssh_auth_failed`, `host_key_mismatch`, `command_timeout`,
+            `script_failed`, `output_too_large`, `bad_output`; `null` — удался или не опрашивали.
+        system:
+          $ref: "#/components/schemas/SystemInfo"
 
     Port:
       type: object

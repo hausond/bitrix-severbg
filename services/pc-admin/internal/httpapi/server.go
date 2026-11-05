@@ -17,6 +17,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -35,11 +36,33 @@ type Store interface {
 	ImportMachines(ctx context.Context, ms []domain.Machine, dryRun bool, now time.Time, a domain.AuditRecord) (int, int, error)
 	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
 	ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, error)
+	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
+	ClearHostKey(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
+}
+
+// Remote — действия на машинах по SSH (реализация — remote.Service).
+type Remote interface {
+	Refresh(ctx context.Context, who remote.Who, m domain.Machine) (domain.MachineStatus, error)
+	RefreshAll(who remote.Who) (int, error)
+	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
+}
+
+// Info — настройки сервиса, которые показывает /v1/info и /v1/ssh/public-key (без секретов).
+type Info struct {
+	WriteMode  string
+	DeployRole string
+	SSHUser    string
+	// PublicKey — публичный ключ сервиса («ssh-ed25519 … pc-admin»); пусто — ключ не настроен.
+	PublicKey string
+	// KeyFingerprint — отпечаток публичного ключа («SHA256:…»).
+	KeyFingerprint string
 }
 
 // Options — зависимости и настройки HTTP API.
 type Options struct {
 	Store          Store
+	Remote         Remote
+	Info           Info
 	Auth           *bearer.Authenticator
 	MaxBodyBytes   int64
 	IdempotencyTTL time.Duration
@@ -69,7 +92,7 @@ const (
 // метрики → Bearer (только /v1/*) → лимит тела → маршруты контракта.
 func NewHandler(o Options) (http.Handler, error) {
 	switch {
-	case o.Store == nil || o.Auth == nil || o.Metrics == nil || o.Logger == nil:
+	case o.Store == nil || o.Remote == nil || o.Auth == nil || o.Metrics == nil || o.Logger == nil:
 		return nil, errors.New("httpapi: не заданы зависимости")
 	case o.IdempotencyTTL < domain.MinIdempotencyTTL:
 		return nil, errors.New("httpapi: ключи идемпотентности хранятся не меньше 24 ч")

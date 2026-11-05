@@ -111,7 +111,7 @@ func TestStore_ListMachinesPaging(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE machines SET is_online = 1 WHERE id = '0004'"); err != nil {
+	if err := s.SaveStatus(ctx, domain.MachineStatus{MachineID: "0004", CollectedAt: t0, Online: true}); err != nil {
 		t.Fatal(err)
 	}
 

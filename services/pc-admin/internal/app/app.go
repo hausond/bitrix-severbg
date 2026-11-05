@@ -9,11 +9,15 @@ import (
 	"net/http"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"bitrix-auto/libs/go/bearer"
 	"bitrix-auto/services/pc-admin/internal/config"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/remote"
+	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -36,9 +40,16 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer st.Close()
 
+	reg := metrics.New()
+	rs, info, err := newRemote(cfg, st, reg, log)
+	if err != nil {
+		return err
+	}
+	defer rs.Close()
+
 	handler, err := httpapi.NewHandler(httpapi.Options{
-		Store: st, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
-		Metrics: metrics.New(), Logger: log,
+		Store: st, Remote: rs, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
+		Metrics: reg, Logger: log,
 	})
 	if err != nil {
 		return err
@@ -50,6 +61,37 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	logStart(log, cfg, auth.Callers())
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	return serve(ctx, srv, ln)
+}
+
+// newRemote собирает SSH-клиент и сервис действий на машинах. Служебный ключ
+// загружается при старте: файл задан, но не читается или не ed25519 — сервис не
+// стартует (ошибка называет параметр, но не содержимое файла).
+func newRemote(cfg config.Config, st *store.Store, reg *metrics.Registry, log *slog.Logger) (*remote.Service, httpapi.Info, error) {
+	info := httpapi.Info{WriteMode: string(cfg.Guard.Mode()), DeployRole: string(cfg.DeployRole.Role), SSHUser: cfg.SSH.User}
+	scfg := sshx.Config{
+		User: cfg.SSH.User, Password: cfg.SSH.Password.Reveal(), Port: cfg.SSH.Port,
+		DialTimeout: cfg.SSH.DialTimeout, CmdTimeout: cfg.SSH.CmdTimeout, Concurrency: cfg.SSH.Concurrency,
+	}
+	publicKey := ""
+	if cfg.SSH.KeyFile != "" {
+		signer, err := sshx.LoadSigner(cfg.SSH.KeyFile)
+		if err != nil {
+			return nil, httpapi.Info{}, fmt.Errorf("%s: %w", config.EnvSSHKeyFile, err)
+		}
+		scfg.Signer = signer
+		publicKey = sshx.PublicKeyLine(signer.PublicKey())
+		info.PublicKey, info.KeyFingerprint = publicKey, ssh.FingerprintSHA256(signer.PublicKey())
+	}
+	client, err := sshx.New(scfg)
+	if err != nil {
+		return nil, httpapi.Info{}, err
+	}
+	rs, err := remote.New(remote.Options{Store: st, Transport: client, Guard: cfg.Guard, PublicKey: publicKey,
+		Metrics: reg, Logger: log})
+	if err != nil {
+		return nil, httpapi.Info{}, err
+	}
+	return rs, info, nil
 }
 
 func serve(ctx context.Context, srv *http.Server, ln net.Listener) error {
@@ -74,7 +116,9 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 		log.Warn(cfg.DeployRole.Warning, "deploy_role", string(cfg.DeployRole.Role), "deploy_role_file", cfg.DeployRole.Path)
 	}
 	log.Info("сервис запущен", "addr", cfg.Addr, "callers", callers, "write_mode", string(cfg.Guard.Mode()),
-		"deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath)
+		"deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath, "ssh_user", cfg.SSH.User,
+		"ssh_password_configured", cfg.SSH.Password != "", "ssh_key_configured", cfg.SSH.KeyFile != "",
+		"ssh_concurrency", cfg.SSH.Concurrency)
 	if cfg.Guard.Mode() != domain.WriteOff {
 		log.Warn("действия на машинах включены", "write_mode", string(cfg.Guard.Mode()))
 	}
