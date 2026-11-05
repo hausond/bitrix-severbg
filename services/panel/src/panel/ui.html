@@ -818,26 +818,86 @@ padding:10px 14px;min-width:120px}
 <!-- ===================== /МОДУЛЬ: СИСТЕМА И АУДИТ ===================== -->
 
 <!-- ===================== МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
-<!-- Каркас (шаг 10.10): раздел пока пустой. Реестр машин, аудит и этапы а–е появятся вместе с сервисом pc-admin
-     (docs/adr/0002-pc-admin.md). Роль pc_admin и admin видят этот модуль, остальные — нет. -->
+<!-- Реестр машин, состояние и характеристики по SSH, установка служебного ключа, журнал (шаг 10.11а,
+     сервис pc-admin: docs/adr/0002-pc-admin.md). Роли pc_admin и admin видят этот модуль, остальные — нет.
+     Порты и фаервол, ПО, скан сети и индекс файлов — следующие этапы. -->
 <div class="module" id="m-pcadmin">
 
 <nav>
   <div class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</div>
+  <div class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</div>
 </nav>
 
 <div class="wrap">
   <section id="v-pmachines" class="view active">
-    <div class="panel">
-      <h2 class="sec">Администрирование ПК</h2>
-      <div class="hint">Раздел в разработке. Здесь будут реестр компьютеров офиса, их состояние, порты и фаервол,
-      установка программ и журнал действий администраторов.</div>
+    <div class="kpi" id="pcKpi" style="margin-bottom:12px"></div>
+    <div class="toolbar">
+      <input id="pcGroup" placeholder="группа" style="width:150px" onchange="pcLoad()">
+      <select id="pcOnline" onchange="pcLoad()">
+        <option value="">все машины</option>
+        <option value="true">онлайн</option>
+        <option value="false">офлайн</option>
+      </select>
+      <button class="sec sm" onclick="btnLoad(this,()=>pcLoad())">Обновить список</button>
+      <button class="sm" onclick="pcRefreshAll(this)">🔄 Опросить все</button>
+      <button class="sm" onclick="pcOpenForm()">＋ Добавить машину</button>
+      <button class="sec sm" onclick="document.getElementById('pcCsv').click()">📥 Импорт CSV</button>
+      <input type="file" id="pcCsv" accept=".csv,text/csv" style="display:none" onchange="pcImportFile(this)">
+      <span class="sp"></span>
+      <span class="mut" id="pcInfo"></span>
+    </div>
+    <div class="tablebox">
+      <table>
+        <thead>
+          <tr>
+            <th>Имя</th>
+            <th style="width:120px">IP</th>
+            <th style="width:110px">Группа</th>
+            <th style="width:110px">Состояние</th>
+            <th style="width:150px">Отвечала</th>
+            <th style="width:130px">Вход по SSH</th>
+            <th style="width:190px">Действия</th>
+          </tr>
+        </thead>
+        <tbody id="pcRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="hint" data-no-collapse="1" id="pcHint"></div>
+  </section>
+
+  <section id="v-paudit" class="view">
+    <div class="toolbar">
+      <button class="sec sm" onclick="btnLoad(this,()=>pcAuditLoad(true))">Обновить</button>
+      <span class="sp"></span>
+      <span class="mut" id="pcAuditInfo"></span>
+    </div>
+    <div class="tablebox">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:160px">Время</th>
+            <th style="width:140px">Администратор</th>
+            <th style="width:190px">Действие</th>
+            <th style="width:100px">Результат</th>
+            <th>Пояснение</th>
+          </tr>
+        </thead>
+        <tbody id="pcAuditRows"></tbody>
+      </table>
+    </div>
+    <div class="toolbar" style="margin-top:10px">
+      <button class="sec sm" id="pcAuditMore" style="display:none" onclick="btnLoad(this,()=>pcAuditLoad(false))">Показать ещё</button>
     </div>
   </section>
 </div>
 
 </div>
 <!-- ===================== /МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
+
+<!-- Окно «Администрирование ПК»: карточка машины и форма. Содержимое собирает pcShowModal(). -->
+<div id="pcModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(10,14,20,0.8); z-index:9000; align-items:flex-start; justify-content:center; overflow:auto; padding:40px 12px;" onclick="if(event.target===this)pcCloseModal()">
+  <div id="pcModalBox" style="background:#161f2c; border:1px solid #303e50; border-radius:10px; width:min(760px,96vw); padding:20px 22px; box-shadow:0 16px 40px rgba(0,0,0,0.6);"></div>
+</div>
 
 <script>
 let DETAILS=[];
@@ -1019,7 +1079,7 @@ async function submitLogin(){
       renderUserBadge();
       hideLoginModal();
       passwordInput.value = '';
-      loadStatus(); loadAuto(); loadHeader(); loadQueue(); loadDeals();
+      bootAfterAuth();
     } else {
       err.textContent = data.detail || 'Неверный логин или пароль';
       err.style.display = 'block';
@@ -1148,9 +1208,285 @@ function sgo(v){
   if(v==='saudit')loadSystemAudit();
 }
 
-/* Администрирование ПК: пока один пустой экран, данных с сервера нет (шаг 10.10). */
+/* ===================== ЛОГИКА: АДМИНИСТРИРОВАНИЕ ПК (шаг 10.11а) ===================== */
+let PC_MACHINES=[];
+let PC_INFO=null;
+let PC_AUDIT_CURSOR=null;
+
+const PC_ERR={
+  ssh_unreachable:'нет соединения по SSH',
+  ssh_auth_failed:'пароль или ключ не приняты',
+  host_key_mismatch:'ключ хоста сменился',
+  command_timeout:'команда не уложилась в срок',
+  script_failed:'скрипт вернул ошибку',
+  output_too_large:'слишком большой ответ',
+  bad_output:'ответ не разобран'
+};
+
 function pgo(v){
   switchView('pcadmin','pv',v);
+  if(v==='pmachines')pcLoad();
+  if(v==='paudit')pcAuditLoad(true);
+}
+
+function pcTime(iso){
+  if(!iso)return '—';
+  const d=new Date(iso);
+  return isNaN(d)?'—':d.toLocaleString('ru-RU');
+}
+function pcGB(bytes){return (bytes/1073741824).toFixed(0)}
+function pcUptime(sec){
+  if(sec==null)return '—';
+  const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600);
+  return d?`${d} сут ${h} ч`:`${h} ч`;
+}
+
+/* Запрос к панели: ошибка сервиса (problem+json) показывается человеку, а не молча. */
+async function pcCall(url,opt,silent){
+  let res;
+  try{res=await j(url,opt)}catch(e){return null}
+  if(res&&res.status&&res.status>=400&&res.code){
+    if(!silent)alert('⚠️ '+(res.title||'Ошибка')+(res.detail&&res.detail!==res.title?'\n\n'+res.detail:''));
+    return null;
+  }
+  return res;
+}
+
+async function pcLoad(){
+  const info=document.getElementById('pcInfo');
+  if(info)info.textContent='загрузка…';
+  const q=new URLSearchParams();
+  const g=(document.getElementById('pcGroup')?.value||'').trim();
+  const o=document.getElementById('pcOnline')?.value||'';
+  if(g)q.set('group',g);
+  if(o)q.set('online',o);
+  const [list,inf]=await Promise.all([
+    pcCall('/api/v1/pcadmin/machines?'+q.toString(),null,false),
+    PC_INFO?Promise.resolve(PC_INFO):pcCall('/api/v1/pcadmin/info',null,true)
+  ]);
+  if(inf)PC_INFO=inf;
+  if(!list){if(info)info.textContent='не удалось загрузить';pcRender([]);return}
+  PC_MACHINES=list.items||[];
+  if(info)info.textContent='машин: '+PC_MACHINES.length+(list.next_cursor?' (показаны первые 500)':'');
+  pcRender(PC_MACHINES);
+}
+
+function pcRender(items){
+  const online=items.filter(m=>m.online===true).length;
+  const offline=items.filter(m=>m.online===false).length;
+  const unknown=items.filter(m=>m.online===null||m.online===undefined).length;
+  document.getElementById('pcKpi').innerHTML=`
+    <div class="box"><div class="v">${items.length}</div><div class="l">Всего машин</div></div>
+    <div class="box"><div class="v" style="color:var(--ok)">${online}</div><div class="l">Онлайн</div></div>
+    <div class="box"><div class="v" style="color:var(--err)">${offline}</div><div class="l">Офлайн</div></div>
+    <div class="box"><div class="v" style="color:var(--mut)">${unknown}</div><div class="l">Не опрашивались</div></div>`;
+  const hint=document.getElementById('pcHint');
+  if(hint&&PC_INFO){
+    hint.innerHTML='Режим записи на машинах: <b>'+esc(PC_INFO.write_mode)+'</b>'
+      +(PC_INFO.write_mode==='off'?' (установка ключа выключена)':'')
+      +' · пользователь SSH: <b>'+esc(PC_INFO.ssh_user)+'</b> · служебный ключ сервиса: <b>'
+      +(PC_INFO.key_configured?'настроен':'не настроен')+'</b>. «Опросить» читает состояние и характеристики по SSH; '
+      +'вошедшие пользователи, процессы и файлы не собираются.';
+  }
+  const tb=document.getElementById('pcRows');
+  if(!items.length){
+    tb.innerHTML='<tr><td colspan="7" class="empty">Машин нет. Добавьте машину или загрузите CSV (колонки name, ip; необязательно group, assignee, read_only).</td></tr>';
+    return;
+  }
+  tb.innerHTML=items.map(m=>{
+    let st='<span class="badge b-mut">не опрашивалась</span>';
+    if(m.online===true)st='<span class="badge b-ok">онлайн</span>';
+    if(m.online===false)st='<span class="badge b-err">офлайн</span>';
+    const ssh=(m.ssh_key_installed?'<span class="badge b-ok">ключ</span>':'<span class="badge b-mut">пароль</span>')
+      +(m.ssh_host_key_pinned?' <span class="mut" title="отпечаток ключа хоста запомнен">🔒</span>':'');
+    return `<tr>
+      <td><a href="#" style="color:var(--acc)" onclick="pcOpenMachine('${esc(m.id)}');return false">${esc(m.name)}</a>${m.read_only?' <span class="badge b-rev" title="сервис на этой машине ничего не меняет">read-only</span>':''}</td>
+      <td class="num">${esc(m.ip)}</td>
+      <td>${esc(m.group||'—')}</td>
+      <td>${st}</td>
+      <td>${pcTime(m.last_seen_at)}</td>
+      <td>${ssh}</td>
+      <td><button class="sm sec" onclick="pcRefreshOne(this,'${esc(m.id)}')">Опросить</button>
+          <button class="sm sec" onclick="pcOpenMachine('${esc(m.id)}')">Подробно</button></td>
+    </tr>`;
+  }).join('');
+}
+
+async function pcRefreshOne(btn,id){
+  await btnLoad(btn,async()=>{
+    const st=await pcCall('/api/v1/pcadmin/machines/'+id+'/refresh',{method:'POST'},false);
+    if(st&&st.online===false)alert('Машина не ответила: '+(PC_ERR[st.error_code]||st.error_code||'причина неизвестна'));
+  });
+  await pcLoad();
+}
+
+async function pcRefreshAll(btn){
+  if(!confirm('Опросить все машины по SSH? Опрос идёт в фоне, результат появится в списке в течение минуты.'))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines/refresh',{method:'POST'},false));
+  if(!res)return;
+  document.getElementById('pcInfo').textContent='опрос запущен: '+res.machines+' машин…';
+  [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcLoad()},ms));
+}
+
+/* ---- карточка машины ---- */
+function pcShowModal(html){
+  document.getElementById('pcModalBox').innerHTML=html;
+  document.getElementById('pcModal').style.display='flex';
+}
+function pcCloseModal(){document.getElementById('pcModal').style.display='none'}
+
+async function pcOpenMachine(id){
+  const m=PC_MACHINES.find(x=>x.id===id);
+  if(!m)return;
+  pcShowModal('<div class="empty">Загрузка…</div>');
+  const st=await pcCall('/api/v1/pcadmin/machines/'+id+'/status',null,false);
+  if(!st){pcCloseModal();return}
+  const s=st.system;
+  let body='';
+  if(st.online===null)body='<div class="hint" data-no-collapse="1">Машину ещё не опрашивали — нажмите «Опросить».</div>';
+  if(st.online===false)body+=`<div class="hint" data-no-collapse="1" style="color:var(--err)">Последний опрос не удался: ${esc(PC_ERR[st.error_code]||st.error_code||'—')}. ${s?'Ниже — характеристики с последнего удачного опроса ('+pcTime(st.last_seen_at)+').':''}</div>`;
+  if(s){
+    const disks=(s.disks||[]).map(d=>`<div class="row"><span>${esc(d.letter)} ${esc(d.label||'')}</span><span>${pcGB(d.size_bytes-d.free_bytes)} / ${pcGB(d.size_bytes)} ГБ занято</span></div>`).join('')||'<div class="row"><span class="mut">нет</span></div>';
+    const net=(s.network||[]).map(n=>`<div class="row"><span>${esc((n.ipv4||[]).join(', '))}</span><span class="num">${esc(n.mac)}</span></div>`).join('')||'<div class="row"><span class="mut">нет</span></div>';
+    const memUsed=s.memory.total_mb-s.memory.free_mb;
+    body+=`<div class="grid2" style="margin-top:10px">
+      <div>
+        <div class="row"><span class="mut">Компьютер</span><span>${esc(s.hostname)}</span></div>
+        <div class="row"><span class="mut">ОС</span><span>${esc(s.os.name)} (сборка ${esc(s.os.build)})</span></div>
+        <div class="row"><span class="mut">Модель</span><span>${esc(s.hardware.manufacturer)} ${esc(s.hardware.model)}</span></div>
+        <div class="row"><span class="mut">Серийный номер BIOS</span><span class="num">${esc(s.hardware.bios_serial||'—')}</span></div>
+        <div class="row"><span class="mut">Процессор</span><span>${esc(s.cpu.model)} (${s.cpu.cores}/${s.cpu.threads})</span></div>
+        <div class="row"><span class="mut">Загрузка CPU</span><span>${s.cpu.load_percent==null?'—':s.cpu.load_percent+'%'}</span></div>
+        <div class="row"><span class="mut">ОЗУ</span><span>${(memUsed/1024).toFixed(1)} / ${(s.memory.total_mb/1024).toFixed(1)} ГБ занято</span></div>
+        <div class="row"><span class="mut">Аптайм</span><span>${pcUptime(s.uptime_seconds)} (с ${pcTime(s.boot_time)})</span></div>
+      </div>
+      <div>
+        <div class="mut" style="margin-bottom:4px">Диски</div>${disks}
+        <div class="mut" style="margin:10px 0 4px">Сеть</div>${net}
+      </div>
+    </div>`;
+  }
+  const keyBtn=m.ssh_key_installed
+    ?'<span class="mut">служебный ключ установлен</span>'
+    :`<button class="sm sec" onclick="pcInstallKey('${esc(m.id)}')">🔑 Установить служебный ключ</button>`;
+  pcShowModal(`
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <h2 class="sec" style="margin:0">${esc(m.name)} <span class="num mut" style="font-size:13px">${esc(m.ip)}</span></h2>
+      <button class="sm sec" onclick="pcCloseModal()">✕</button>
+    </div>
+    <div class="mut" style="font-size:12px">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)}</div>
+    ${body}
+    <div class="toolbar" style="margin-top:14px">
+      <button class="sm" onclick="pcRefreshFromModal(this,'${esc(m.id)}')">Опросить сейчас</button>
+      ${keyBtn}
+      ${m.ssh_host_key_pinned?`<button class="sm sec" onclick="pcForgetHostKey('${esc(m.id)}')" title="после переустановки ПК">Сбросить отпечаток хоста</button>`:''}
+      <span class="sp"></span>
+      <button class="sm sec" onclick="pcOpenForm('${esc(m.id)}')">Изменить</button>
+      <button class="sm danger" onclick="pcDelete('${esc(m.id)}')">Удалить из реестра</button>
+    </div>`);
+}
+
+async function pcRefreshFromModal(btn,id){
+  await pcRefreshOne(btn,id);
+  pcOpenMachine(id);
+}
+
+async function pcInstallKey(id){
+  const m=PC_MACHINES.find(x=>x.id===id);
+  if(!m)return;
+  if(!confirm('Установить служебный ключ сервиса на «'+m.name+'» ('+m.ip+')?\n\nКлюч будет записан в authorized_keys пользователя SSH, после проверочного входа машина перейдёт на вход по ключу. Действие записывается в журнал.'))return;
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id+'/install-key',{method:'POST'},false);
+  if(res){alert('✅ Ключ установлен, вход по ключу проверен.');await pcLoad();pcOpenMachine(id)}
+}
+
+async function pcForgetHostKey(id){
+  const m=PC_MACHINES.find(x=>x.id===id);
+  if(!m)return;
+  if(!confirm('Сбросить запомненный отпечаток ключа хоста у «'+m.name+'»?\n\nДелайте это только если машину переустановили: следующее подключение запомнит новый отпечаток без проверки.'))return;
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id+'/forget-host-key',{method:'POST'},false);
+  if(res){await pcLoad();pcOpenMachine(id)}
+}
+
+async function pcDelete(id){
+  const m=PC_MACHINES.find(x=>x.id===id);
+  if(!m)return;
+  if(!confirm('Удалить «'+m.name+'» из реестра?\n\nНа самой машине ничего не меняется; записи журнала остаются.'))return;
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id,{method:'DELETE'},false);
+  if(res){pcCloseModal();await pcLoad()}
+}
+
+/* ---- добавление и изменение ---- */
+function pcOpenForm(id){
+  const m=id?PC_MACHINES.find(x=>x.id===id):null;
+  const v=(k)=>esc(m?(m[k]||''):'');
+  pcShowModal(`
+    <h2 class="sec" style="margin-top:0">${m?'Изменить машину':'Добавить машину'}</h2>
+    <div style="display:grid;grid-template-columns:140px 1fr;gap:10px;align-items:center">
+      <label>Имя</label><input id="pcfName" maxlength="100" value="${v('name')}">
+      <label>IP-адрес (IPv4)</label><input id="pcfIp" maxlength="15" value="${v('ip')}" placeholder="11.100.0.10">
+      <label>Группа</label><input id="pcfGroup" maxlength="100" value="${v('group')}" placeholder="отдел или кабинет">
+      <label>Ответственный</label><input id="pcfAssignee" maxlength="200" value="${v('assignee')}">
+      <label>Только чтение</label><label><input type="checkbox" id="pcfRo" ${m&&m.read_only?'checked':''}> сервис на этой машине ничего не меняет</label>
+    </div>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" onclick="pcSaveForm(this,'${m?esc(m.id):''}')">Сохранить</button>
+      <button class="sm sec" onclick="${m?`pcOpenMachine('${esc(m.id)}')`:'pcCloseModal()'}">Отмена</button>
+    </div>`);
+}
+
+async function pcSaveForm(btn,id){
+  const body={
+    name:document.getElementById('pcfName').value.trim(),
+    ip:document.getElementById('pcfIp').value.trim(),
+    group:document.getElementById('pcfGroup').value.trim(),
+    assignee:document.getElementById('pcfAssignee').value.trim(),
+    read_only:document.getElementById('pcfRo').checked
+  };
+  if(!body.name||!body.ip){alert('Укажите имя и IP-адрес');return}
+  const opt={method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines'+(id?'/'+id:''),opt,false));
+  if(res){pcCloseModal();await pcLoad()}
+}
+
+/* ---- импорт CSV: сначала проверка (dry_run), потом применение ---- */
+async function pcImportFile(inp){
+  const f=inp.files&&inp.files[0];
+  inp.value='';
+  if(!f)return;
+  if(f.size>256*1024){alert('Файл больше 256 КБ');return}
+  const text=await f.text();
+  const opt=(dry)=>({method:'POST',headers:{'Content-Type':'text/csv'},body:text});
+  const chk=await pcCall('/api/v1/pcadmin/machines/import?dry_run=true',opt(true),false);
+  if(!chk)return;
+  const errs=(chk.errors||[]).slice(0,10).map(e=>'строка '+e.line+': '+e.reason).join('\n');
+  const msg='Проверка файла «'+f.name+'»:\nбудет добавлено: '+chk.created+'\nуже есть в реестре (пропуск): '+chk.skipped
+    +'\nс ошибками: '+(chk.errors||[]).length+(errs?'\n\n'+errs:'')+'\n\nПрименить?';
+  if(chk.created===0){alert(msg.replace('\n\nПрименить?',''));return}
+  if(!confirm(msg))return;
+  const res=await pcCall('/api/v1/pcadmin/machines/import?dry_run=false',opt(false),false);
+  if(res){alert('Добавлено машин: '+res.created);await pcLoad()}
+}
+
+/* ---- журнал ---- */
+async function pcAuditLoad(reset){
+  if(reset)PC_AUDIT_CURSOR=null;
+  const q=new URLSearchParams({limit:'50'});
+  if(PC_AUDIT_CURSOR)q.set('cursor',PC_AUDIT_CURSOR);
+  const res=await pcCall('/api/v1/pcadmin/audit?'+q.toString(),null,false);
+  if(!res)return;
+  const names={'machine.create':'добавлена машина','machine.update':'изменена машина','machine.delete':'удалена машина','machine.import':'импорт CSV',
+    'machine.status_refresh':'опрос состояния','machine.install_key':'установка ключа','machine.forget_host_key':'сброс отпечатка хоста'};
+  const rows=(res.items||[]).map(e=>{
+    const c=e.result==='ok'?'b-ok':(e.result==='denied'?'b-rev':'b-err');
+    return `<tr><td>${pcTime(e.at)}</td><td>${esc(e.actor)}</td><td>${esc(names[e.action]||e.action)}</td>
+      <td><span class="badge ${c}">${esc(e.result)}</span></td><td>${esc(PC_ERR[e.detail]||e.detail||'')}</td></tr>`;
+  }).join('');
+  const tb=document.getElementById('pcAuditRows');
+  tb.innerHTML=(reset?'':tb.innerHTML)+rows;
+  if(!tb.innerHTML.trim())tb.innerHTML='<tr><td colspan="5" class="empty">Записей нет</td></tr>';
+  PC_AUDIT_CURSOR=res.next_cursor||null;
+  document.getElementById('pcAuditMore').style.display=PC_AUDIT_CURSOR?'':'none';
+  document.getElementById('pcAuditInfo').textContent='показаны новые записи сверху';
 }
 
 /* ===================== ЛОГИКА: ВИДЕОНАБЛЮДЕНИЕ ===================== */
@@ -1639,7 +1975,11 @@ async function toggleAuto(){
 }
 async function setDry(){const v=document.getElementById('dryChk').checked?1:0;
   await j('/api/autosync?action=set&dry_run='+v,{method:'POST'}); await loadAuto()}
-async function setInterval(){const v=document.getElementById('asInterval').value||60;
+async function setInterval(){
+  /* Имя перекрывает window.setInterval, поэтому «таймеры» в конце файла вызывают эту функцию один раз при
+     загрузке страницы. Без вошедшего пользователя и для роли pc_admin (у неё нет доступа к парковкам) — не ходим. */
+  if(!CURRENT_USER||CURRENT_USER.role==='pc_admin')return;
+  const v=document.getElementById('asInterval').value||60;
   await j('/api/autosync?action=set&interval='+v,{method:'POST'}); await loadAuto()}
 async function runOnce(){
   const btns=document.querySelectorAll('button');
@@ -1861,10 +2201,18 @@ async function restoreBk(file,dry){
 
 /* ---- старт ---- */
 collapseHints();
-checkAuth().then(ok => {
-  if (ok) {
-    loadStatus();loadAuto();loadHeader();loadQueue();loadDeals();
+/* После входа: у роли pc_admin есть только «Администрирование ПК» — остальные модули скрыты, парковки не опрашиваются. */
+function bootAfterAuth(){
+  if (CURRENT_USER && CURRENT_USER.role === 'pc_admin') {
+    document.querySelectorAll('.modtab:not(.pcadmin-only)').forEach(el => { el.style.display = 'none'; });
+    document.getElementById('pills').style.display = 'none';
+    switchModule('pcadmin');
+    return;
   }
+  loadStatus();loadAuto();loadHeader();loadQueue();loadDeals();
+}
+checkAuth().then(ok => {
+  if (ok) bootAfterAuth();
 });
 setInterval(()=>{
   if (!CURRENT_USER || !CURRENT_USER.authenticated) return;

@@ -36,6 +36,8 @@ tags:
     description: Интеграция с сервисом видеонаблюдения IPEYE (воронка 5)
   - name: Intercom
     description: Мониторинг вызывных панелей Beward и автосбор журналов доступа
+  - name: PcAdmin
+    description: Администрирование ПК — реестр машин, состояние и характеристики по SSH, установка служебного ключа (сервис pc-admin, роли pc_admin и admin)
 
 paths:
   # ---------------------------------------------------------------------------
@@ -926,6 +928,285 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  # ---------------------------------------------------------------------------
+  # АДМИНИСТРИРОВАНИЕ ПК (проксирование в pc-admin, api/pc-admin.v1.yaml)
+  # Доступ — роли pc_admin и admin. Тела запросов и ответов повторяют контракт pc-admin;
+  # ошибки pc-admin (403 forbidden_by_guard, 409, 502 ssh_*, 504 outcome_unknown) передаются как есть.
+  # ---------------------------------------------------------------------------
+  /pcadmin/info:
+    get:
+      tags: [PcAdmin]
+      summary: Настройки pc-admin (режим записи, роль машины, пользователь SSH, настроен ли служебный ключ)
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/machines:
+    get:
+      tags: [PcAdmin]
+      summary: Список машин
+      parameters:
+        - name: group
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: online
+          in: query
+          required: false
+          description: По последнему снимку состояния
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 500
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Добавить машину (имя, IP, группа, ответственный, read_only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/machines/import:
+    post:
+      tags: [PcAdmin]
+      summary: Импорт машин из CSV (UTF-8, колонки name, ip; необязательно group, assignee, read_only)
+      parameters:
+        - name: dry_run
+          in: query
+          required: false
+          description: По умолчанию true — только проверка файла
+          schema:
+            type: boolean
+            default: true
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/machines/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить все машины по SSH в фоне (202 от pc-admin передаётся как 200)
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/machines/{machine_id}:
+    patch:
+      tags: [PcAdmin]
+      summary: Изменить машину
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+    delete:
+      tags: [PcAdmin]
+      summary: Удалить машину из реестра (на самой машине ничего не меняется)
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          description: Машина удалена
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/status:
+    get:
+      tags: [PcAdmin]
+      summary: Последний снимок состояния и характеристик (по SSH не ходит)
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить одну машину по SSH (недоступная машина — не ошибка, а снимок с online=false)
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/install-key:
+    post:
+      tags: [PcAdmin]
+      summary: Положить на машину служебный ключ pc-admin (команда записи)
+      description: >
+        Требует режима записи pc-admin `all` и машины без read_only, иначе 403 forbidden_by_guard.
+        Обрыв после отправки команды — 504 outcome_unknown (повторять вслепую нельзя).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/forget-host-key:
+    post:
+      tags: [PcAdmin]
+      summary: Сбросить запомненный отпечаток ключа хоста (после переустановки ПК)
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/audit:
+    get:
+      tags: [PcAdmin]
+      summary: Журнал действий администраторов (от новых записей к старым)
+      parameters:
+        - name: machine_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: actor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   headers:
     X-Request-ID:
@@ -946,7 +1227,34 @@ components:
       bearerFormat: Token
       description: Межсервисная авторизация по статическому Bearer-токену (PANEL_BEARER_TOKEN)
 
+  parameters:
+    PcAdminMachineId:
+      name: machine_id
+      in: path
+      required: true
+      description: Идентификатор машины в реестре pc-admin (UUIDv7)
+      schema:
+        type: string
+
   responses:
+    PcAdminObject:
+      description: Ответ сервиса pc-admin без изменений (схемы — api/pc-admin.v1.yaml)
+      content:
+        application/json:
+          schema:
+            type: object
+    PcAdminProblem:
+      description: Ошибка сервиса pc-admin передаётся с тем же статусом и кодом (404 machine_not_found, 409 conflict, 502 ssh_unreachable/ssh_auth_failed/host_key_mismatch, 504 outcome_unknown и др.)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    PcAdminUnavailable:
+      description: Сервис pc-admin не подключён (pc_admin_not_configured) или недоступен (upstream_unavailable, pc_admin_auth_failed)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     Unauthorized:
       description: Сессия отсутствует или недействительна (HTTP 401)
       headers:
@@ -1010,6 +1318,15 @@ components:
             - database_unavailable
             - outcome_unknown
             - internal_error
+            - machine_not_found
+            - ssh_key_not_found
+            - ssh_unreachable
+            - ssh_auth_failed
+            - host_key_mismatch
+            - command_timeout
+            - payload_too_large
+            - pc_admin_not_configured
+            - pc_admin_auth_failed
         detail:
           type: string
         request_id:

@@ -51,3 +51,12 @@ def require_admin(session: Annotated[UserSession | None, Depends(get_session)]) 
     if not AuthManager.has_permission(session.role, "admin"):
         raise APIProblem(403, "forbidden", "Требуется роль администратора")
     return session
+
+
+def require_pc_admin(session: Annotated[UserSession | None, Depends(get_session)]) -> UserSession:
+    """Раздел «Администрирование ПК»: роли pc_admin и admin (admin имеет доступ ко всему)."""
+    if not session:
+        raise APIProblem(401, "unauthorized", "Требуется вход в систему")
+    if not AuthManager.has_permission(session.role, "pc_admin"):
+        raise APIProblem(403, "forbidden", "Раздел «Администрирование ПК» доступен ролям pc_admin и admin")
+    return session

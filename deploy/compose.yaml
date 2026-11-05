@@ -286,6 +286,7 @@ services:
       PANEL_DB_PATH: /data/panel.db
       PANEL_PARKING_URL: http://parking:8081
       VIDEO_ACCESS_URL: http://video-access:8082
+      PANEL_PC_ADMIN_URL: http://pc-admin:8087
       VIDEO_DATA_SOURCE: api
       B24_TRANSPORT: gateway
       REDLINE_TRANSPORT: gateway
