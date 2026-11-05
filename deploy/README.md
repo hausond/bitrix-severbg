@@ -1,6 +1,6 @@
 # deploy — Docker-сборка полного стека (шаги 10.8a–10.8b)
 
-`bitrix-gateway`, `ipeye-gateway`, `documents` (цели `main` и `paddle`), `video-access`, `redline-gateway`, `parking`, `panel`, `nginx`; на эталоне ещё Portainer.
+`bitrix-gateway`, `ipeye-gateway`, `documents` (цели `main` и `paddle`), `video-access`, `redline-gateway`, `parking`, `panel`, `pc-admin`, `nginx`; на эталоне ещё Portainer.
 Сборка для разработки и проверки (шаги 10.8a–10.8b), весь стек — в теневом режиме. Боевой сервер — шаг 12
 (`docs/architecture.md`, раздел 9).
 
@@ -51,6 +51,7 @@ C:\ProgramData\bitrix-auto\
 | ipeye-gateway | 8084 | 8184 | 8080 |
 | documents | 8010 | 8110 | 8010 |
 | documents-paddle | 8011 | 8111 | 8011 |
+| pc-admin | 8087 | 8187 | 8087 |
 | redline-gateway | — | 8186 | 8086 |
 | parking | — | 8181 | 8081 |
 | panel | — | 8180 | 8080 |

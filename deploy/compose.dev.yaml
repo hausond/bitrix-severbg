@@ -79,6 +79,13 @@ services:
     ports:
       - "127.0.0.1:8180:8080"
 
+  pc-admin:
+    environment:
+      PC_ADMIN_WRITE_MODE: "off"
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8187:8087"
+
   nginx:
     ports:
       - "127.0.0.1:8543:8443"

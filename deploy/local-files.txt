@@ -12,6 +12,7 @@ services/redline-gateway/.env      # токены и пароль камер Red
 services/redline-gateway/cameras.yaml # список камер Redline — /app/cameras.yaml
 services/parking/.env              # настройки сервиса парковок и токены к шлюзам
 services/panel/.env                # настройки панели управления One Dashboard и учётные записи
+services/pc-admin/.env             # токен панели (PC_ADMIN_TOKEN_PANEL) и пароль SSH к машинам (PC_ADMIN_SSH_PASSWORD)
 deploy/cert.pem                    # сертификат SSL для nginx
 deploy/key.pem                     # закрытый ключ SSL для nginx
 ? services/bitrix-gateway/policy.yaml  # политика шлюза с настоящим отправителем писем; нет — policy.example.yaml (запись off)

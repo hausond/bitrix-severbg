@@ -1,4 +1,4 @@
-# Полный стек: bitrix-gateway, ipeye-gateway, documents, video-access, redline-gateway, parking, panel, nginx.
+# Полный стек: bitrix-gateway, ipeye-gateway, documents, video-access, redline-gateway, parking, panel, pc-admin, nginx.
 # Отдельно не запускается — только с оверлеем машины (порты, режимы, Portainer):
 #   черновик: docker compose -p bitrix-auto-stage -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d --build
 #   эталон:   deploy/release.ps1 <тег>  (compose.yaml + compose.ref.yaml, проект bitrix-auto-ref)
@@ -308,6 +308,35 @@ services:
     mem_limit: 256m
     cpus: 0.5
 
+  # Администрирование ПК: реестр машин, состояние и характеристики по SSH (шаг 10.11а). Режим записи на машинах
+  # выключен принудительно (PC_ADMIN_WRITE_MODE=off) и боевым оверлеем не включается. Пароль SSH — в
+  # services/pc-admin/.env. Панель к сервису пока не подключена: порт — только для проверок с самой машины.
+  pc-admin:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: services/pc-admin/Dockerfile
+      args:
+        VERSION: ${BITRIX_AUTO_VERSION:-dev}
+    env_file:
+      - path: ../services/pc-admin/.env
+        required: true
+    environment:
+      PC_ADMIN_ADDR: 0.0.0.0:8087
+      PC_ADMIN_DB_PATH: /data/pc-admin.db
+      PC_ADMIN_WRITE_MODE: "off"
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    volumes:
+      - pc-admin-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pc-admin", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    mem_limit: 128m
+    cpus: 0.5
+
   nginx:
     image: nginx:1.27.4-alpine
     restart: unless-stopped
@@ -355,3 +384,4 @@ volumes:
   parking-import:
   panel-data:
   panel-intercom-logs:
+  pc-admin-data:
