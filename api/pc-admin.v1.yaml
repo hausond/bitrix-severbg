@@ -1,0 +1,1274 @@
+openapi: 3.1.0
+info:
+  title: pc-admin
+  version: 1.0.0
+  summary: Администрирование компьютеров офиса — реестр машин, аудит и (в следующих этапах) действия на машинах.
+  description: |
+    Сервис держит реестр машин (Windows, без домена) и журнал аудита. Действия на машинах выполняются по SSH одним
+    служебным ключом и только из каталога команд (белый список PowerShell-скриптов с параметрами и типом «чтение» или
+    «запись»); произвольных команд через API нет. Ключ SSH видит только сервис — панель шлёт запросы с Bearer.
+    Здесь описан только контракт сервиса.
+
+    **Состояние контракта (шаг 10.10, каркас).** Реализованы служебные эндпоинты, реестр машин
+    (`/v1/machines`, импорт CSV) и аудит (`/v1/audit`). Эндпоинты этапов а–е (состояние, порты и фаервол, ПО, скан
+    сети, файлы) описаны, но сервер отвечает на них `501 not_implemented`: подключений к машинам нет.
+
+    Общие правила (стандарт §6):
+    - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`PC_ADMIN_TOKEN_<CALLER>`, вызывающий —
+      `PANEL`);
+    - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
+    - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
+    - время — RFC 3339 в UTC;
+    - изменяющие запросы принимают `Idempotency-Key` (ключ и ответ хранятся не меньше 24 ч) и `X-Actor` — имя
+      администратора в панели, которое попадает в аудит.
+
+    Защиты в сервисе:
+    - режим записи `PC_ADMIN_WRITE_MODE=off|all` (по умолчанию `off`) управляет **действиями на машинах**;
+      `all` — только при роли машины `reference` или `production`. Правки реестра (это данные самого сервиса)
+      режимом не ограничиваются;
+    - у машины флаг `read_only` (по умолчанию `false`): на такой машине сервис ничего не меняет, запись —
+      `403 forbidden_by_guard`;
+    - **чтение содержимого файлов сотрудников не предусмотрено** (152-ФЗ): индекс файлов — только имя, путь, размер
+      и время изменения.
+servers:
+  - url: http://localhost:8087
+    description: локальный запуск
+security:
+  - bearerAuth: []
+tags:
+  - name: service
+    description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: machines
+    description: Реестр машин.
+  - name: audit
+    description: Журнал аудита действий администраторов.
+  - name: status
+    description: Этап а — состояние ПК (пока 501).
+  - name: firewall
+    description: Этап б — порты и фаервол (пока 501).
+  - name: software
+    description: Этапы в и г — установка и инвентаризация ПО (пока 501).
+  - name: scans
+    description: Этап д — скан сети (пока 501).
+  - name: files
+    description: Этап е — индекс файлов (пока 501).
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Процесс жив
+      description: Всегда `200`, зависимости не проверяются.
+      security: []
+      responses:
+        "200":
+          description: Процесс жив.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность обслуживать запросы
+      description: Проверяет локальную базу (реестр, аудит, ключи идемпотентности).
+      security: []
+      responses:
+        "200":
+          description: Готов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов; в `checks` — что именно не так.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      security: []
+      responses:
+        "200":
+          description: Метрики в текстовом формате Prometheus.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/machines:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [machines]
+      operationId: listMachines
+      summary: Список машин
+      description: |
+        Машины по возрастанию `id` (UUIDv7 — это порядок добавления). Курсорная пагинация: `next_cursor` из ответа
+        передаётся в `cursor`. Фильтр `online` сравнивает с последним известным состоянием; пока состояние не
+        опрашивается (этап а), у всех машин `online = null` и фильтр по `online` возвращает пустой список.
+      parameters:
+        - name: group
+          in: query
+          description: Только машины этой группы (точное совпадение).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: online
+          in: query
+          description: Только машины с известным состоянием «онлайн» или «офлайн».
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница списка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [machines]
+      operationId: createMachine
+      summary: Добавить машину
+      description: "IP-адрес уникален: машина с таким адресом уже есть — `409 conflict`."
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachineCreate"
+      responses:
+        "201":
+          description: Машина добавлена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/import:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [machines]
+      operationId: importMachines
+      summary: Импорт машин из CSV
+      description: |
+        Тело — CSV в UTF-8 (с BOM или без) с заголовком; разделитель `,` или `;` (определяется по заголовку).
+        Колонки: `name`, `ip` (обязательные), `group`, `assignee`, `read_only` (`true`/`false`, `1`/`0`,
+        `да`/`нет`). Другие колонки игнорируются. Строка с ошибкой или с уже известным IP пропускается и попадает
+        в `errors`/`skipped`; остальные строки применяются (при `dry_run=true` — только проверяются).
+        Существующие машины импорт не меняет. Размер тела ограничен настройкой сервиса.
+      parameters:
+        - name: dry_run
+          in: query
+          description: Только проверить файл и показать результат, ничего не записывая.
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Итог импорта.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [machines]
+      operationId: getMachine
+      summary: Машина
+      responses:
+        "200":
+          description: Машина.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+    patch:
+      tags: [machines]
+      operationId: updateMachine
+      summary: Изменить машину
+      description: |
+        Меняются только присланные поля. Чтобы сбросить `group` или `assignee`, пришлите пустую строку: в базе
+        станет `null`, в ответе — `null`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachinePatch"
+      responses:
+        "200":
+          description: Машина после изменения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+    delete:
+      tags: [machines]
+      operationId: deleteMachine
+      summary: Удалить машину из реестра
+      description: Машина удаляется только из реестра; на самой машине ничего не меняется. Записи аудита остаются.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "204":
+          description: Машина удалена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/audit:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Журнал аудита
+      description: |
+        Записи от новых к старым. Курсорная пагинация: `next_cursor` из ответа передаётся в `cursor`. В журнал
+        попадает каждое изменение реестра и (позже) каждое действие на машине: администратор, машина, действие,
+        результат. Секретов и содержимого файлов в журнале нет.
+      parameters:
+        - name: machine_id
+          in: query
+          description: Только записи об этой машине.
+          schema:
+            $ref: "#/components/schemas/MachineID"
+        - name: actor
+          in: query
+          description: Только записи этого администратора (точное совпадение).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница журнала.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/status:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [status]
+      operationId: getMachineStatus
+      summary: Состояние ПК (этап а)
+      description: "Онлайн, CPU, RAM, диски, uptime. **Заготовка: отвечает `501 not_implemented`.**"
+      responses:
+        "200":
+          description: Состояние.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/machines/{machine_id}/ports:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [firewall]
+      operationId: listMachinePorts
+      summary: Что слушает машина (этап б)
+      description: "Прослушиваемые порты с процессами. **Заготовка: отвечает `501 not_implemented`.**"
+      responses:
+        "200":
+          description: Список портов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/machines/{machine_id}/firewall:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [firewall]
+      operationId: listFirewallRules
+      summary: Правила брандмауэра (этап б)
+      description: "Правила Windows Defender Firewall. **Заготовка: отвечает `501 not_implemented`.**"
+      responses:
+        "200":
+          description: Правила.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FirewallRuleList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [firewall]
+      operationId: createFirewallRule
+      summary: Добавить правило брандмауэра (этап б)
+      description: |
+        Команда записи: в каталоге помечена как запись, требует `PC_ADMIN_WRITE_MODE=all`, подтверждения в панели и
+        машины без `read_only`. **Заготовка: отвечает `501 not_implemented`.**
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FirewallRuleSpec"
+      responses:
+        "201":
+          description: Правило добавлено.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FirewallRule"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/machines/{machine_id}/software:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [software]
+      operationId: listSoftware
+      summary: Установленное ПО (этап г)
+      description: "Инвентаризация ПО. **Заготовка: отвечает `501 not_implemented`.**"
+      responses:
+        "200":
+          description: Список ПО.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SoftwareList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [software]
+      operationId: installSoftware
+      summary: Установить ПО (этап в)
+      description: |
+        Установка через winget или своим установщиком с шары (MSI/EXE со сверкой sha256). Команда записи.
+        **Заготовка: отвечает `501 not_implemented`.**
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SoftwareInstallSpec"
+      responses:
+        "202":
+          description: Установка принята.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SoftwareInstall"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/machines/{machine_id}/files:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [files]
+      operationId: listMachineFiles
+      summary: Поиск по индексу файлов машины (этап е)
+      description: |
+        Поиск по имени файла в индексе. Только метаданные (путь, размер, время изменения), содержимое не читается.
+        **Заготовка: отвечает `501 not_implemented`.**
+      parameters:
+        - name: q
+          in: query
+          description: Часть имени файла.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница результатов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+  /v1/scans:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [scans]
+      operationId: listScans
+      summary: Сканирования сети (этап д)
+      description: "Запущенные сканы и найденные устройства. **Заготовка: отвечает `501 not_implemented`.**"
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница списка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+    post:
+      tags: [scans]
+      operationId: startScan
+      summary: Запустить скан сети (этап д)
+      description: |
+        Скан по кнопке; по расписанию — настройкой сервиса. Найденное попадает в список на подтверждение, в реестр
+        само не добавляется. **Заготовка: отвечает `501 not_implemented`.**
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScanSpec"
+      responses:
+        "202":
+          description: Скан запущен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Scan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Токен вызывающего сервиса (`PC_ADMIN_TOKEN_<CALLER>`), сравнение за постоянное время.
+
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+        не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+        тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 200
+        pattern: "^[a-z0-9-]+:[A-Za-z0-9_.:-]+$"
+      example: "panel:machine:new:create:1"
+    Actor:
+      name: X-Actor
+      in: header
+      required: true
+      description: |
+        Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+        вход и роль `pc_admin`; сервис записывает имя в аудит.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+        pattern: "^[A-Za-z0-9_.@-]+$"
+    MachineID:
+      name: machine_id
+      in: path
+      required: true
+      description: Идентификатор машины в реестре (UUIDv7).
+      schema:
+        $ref: "#/components/schemas/MachineID"
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Размер страницы (по умолчанию 50, не больше 500).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Непрозрачный курсор из `next_cursor` предыдущей страницы.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+
+  headers:
+    RequestID:
+      description: Сквозной идентификатор запроса (UUIDv7).
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    ValidationFailed:
+      description: Ошибка валидации запроса (`validation_failed`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Неверный запрос
+            status: 400
+            code: validation_failed
+            detail: "ip: ожидается адрес IPv4"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Unauthorized:
+      description: Нет или неверный токен (`unauthorized`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Требуется авторизация
+            status: 401
+            code: unauthorized
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    NotFound:
+      description: Машина не найдена (`machine_not_found`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Машина не найдена
+            status: 404
+            code: machine_not_found
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Conflict:
+      description: |
+        Конфликт состояния (`conflict`): машина с таким IP уже есть, ключ идемпотентности использован с другим телом
+        или первая попытка с этим ключом ещё выполняется.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Конфликт состояния
+            status: 409
+            code: conflict
+            detail: "машина с таким IP уже есть в реестре"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    PayloadTooLarge:
+      description: Тело запроса больше предела сервиса (`payload_too_large`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Тело запроса слишком большое
+            status: 413
+            code: payload_too_large
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Internal:
+      description: Внутренняя ошибка сервиса (`internal`), без деталей реализации.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Внутренняя ошибка
+            status: 500
+            code: internal
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    NotImplemented:
+      description: Эндпоинт описан в контракте, но ещё не реализован (`not_implemented`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Не реализовано
+            status: 501
+            code: not_implemented
+            detail: "состояние ПК появится на этапе а"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+
+  schemas:
+    ProblemDetails:
+      type: object
+      description: Ошибка по RFC 9457.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          enum: ["about:blank"]
+          description: Всегда `about:blank`.
+        title:
+          type: string
+          description: Короткое описание ситуации (для людей, на русском).
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: HTTP-статус ответа.
+        code:
+          type: string
+          pattern: "^[a-z][a-z0-9_]*$"
+          description: |
+            Стабильный код ошибки (стандарт §6.4): `validation_failed`, `unauthorized`, `forbidden_by_guard`,
+            `machine_not_found`, `conflict`, `payload_too_large`, `upstream_unavailable`, `outcome_unknown`,
+            `internal`, а также `not_implemented` (501) для заготовок.
+        detail:
+          type: string
+          description: Подробности для этого случая (без секретов).
+        request_id:
+          type: string
+          format: uuid
+          description: "`X-Request-ID` запроса."
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessCheck"
+    ReadinessCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          description: Что проверено (`db`).
+        ok:
+          type: boolean
+        detail:
+          type: string
+          description: Что не так (без адресов и секретов).
+
+    MachineID:
+      type: string
+      description: Идентификатор машины (UUIDv7).
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      example: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    Machine:
+      type: object
+      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, created_at, updated_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        name:
+          type: string
+          description: Имя машины (как её знают в офисе).
+        ip:
+          type: string
+          description: Адрес IPv4 в десятичной записи.
+          example: 11.100.0.171
+        group:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Группа (отдел, кабинет); `null` — не задана.
+        assignee:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Ответственный за машину; `null` — не задан. ФИО — ПДн, в логах сервиса не выводится.
+        read_only:
+          type: boolean
+          description: На машине с `read_only = true` сервис ничего не меняет.
+        online:
+          type: [boolean, "null"]
+          x-go-type: "*bool"
+          description: Последнее известное состояние; `null` — не опрашивалась (до этапа а — всегда).
+        last_seen_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда машина последний раз отвечала (RFC 3339 UTC); `null` — не опрашивалась.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    MachineCreate:
+      type: object
+      required: [name, ip]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        ip:
+          type: string
+          description: Адрес IPv4 в десятичной записи.
+          example: 11.100.0.171
+        group:
+          type: string
+          minLength: 1
+          maxLength: 100
+        assignee:
+          type: string
+          minLength: 1
+          maxLength: 200
+        read_only:
+          type: boolean
+          default: false
+    MachinePatch:
+      type: object
+      description: Присланные поля меняются, остальные остаются. Пустое тело `{}` — `400`.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        ip:
+          type: string
+          description: Адрес IPv4 в десятичной записи.
+        group:
+          type: string
+          maxLength: 100
+          description: Пустая строка сбрасывает группу.
+        assignee:
+          type: string
+          maxLength: 200
+          description: Пустая строка сбрасывает ответственного.
+        read_only:
+          type: boolean
+    MachineList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Machine"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Курсор следующей страницы; `null` — страниц больше нет.
+    ImportResult:
+      type: object
+      required: [dry_run, created, skipped, errors]
+      properties:
+        dry_run:
+          type: boolean
+        created:
+          type: integer
+          minimum: 0
+          description: Сколько машин добавлено (при `dry_run` — сколько было бы добавлено).
+        skipped:
+          type: integer
+          minimum: 0
+          description: Сколько строк пропущено, потому что IP уже есть в реестре.
+        errors:
+          type: array
+          description: Строки с ошибками (они не применяются).
+          items:
+            $ref: "#/components/schemas/ImportError"
+    ImportError:
+      type: object
+      required: [line, reason]
+      properties:
+        line:
+          type: integer
+          minimum: 1
+          description: Номер строки файла (заголовок — строка 1).
+        reason:
+          type: string
+          description: Что не так (без содержимого строки).
+
+    AuditEntry:
+      type: object
+      required: [id, at, actor, caller, action, machine_id, result, detail, request_id]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Возрастающий номер записи.
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+          description: Администратор (`X-Actor`).
+        caller:
+          type: string
+          description: Вызывающий сервис (`panel`).
+        action:
+          type: string
+          description: |
+            Действие: `machine.create`, `machine.update`, `machine.delete`, `machine.import`; на этапах а–е — имена
+            команд каталога.
+        machine_id:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Машина, к которой относится действие; `null` — действие над реестром целиком (импорт).
+        result:
+          type: string
+          enum: [ok, denied, error]
+        detail:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Пояснение (без секретов и содержимого файлов).
+        request_id:
+          type: string
+          description: "`X-Request-ID` запроса."
+    AuditList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+
+    Disk:
+      type: object
+      required: [name, total_gb, free_gb]
+      properties:
+        name:
+          type: string
+          example: "C:"
+        total_gb:
+          type: integer
+          minimum: 0
+        free_gb:
+          type: integer
+          minimum: 0
+    MachineStatus:
+      type: object
+      required: [online, checked_at, uptime_seconds, cpu_percent, memory_total_mb, memory_used_mb, disks]
+      properties:
+        online:
+          type: boolean
+        checked_at:
+          type: string
+          format: date-time
+        uptime_seconds:
+          type: [integer, "null"]
+          x-go-type: "*int64"
+        cpu_percent:
+          type: [integer, "null"]
+          x-go-type: "*int"
+          description: Загрузка процессора, целые проценты.
+        memory_total_mb:
+          type: [integer, "null"]
+          x-go-type: "*int64"
+        memory_used_mb:
+          type: [integer, "null"]
+          x-go-type: "*int64"
+        disks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Disk"
+
+    Port:
+      type: object
+      required: [protocol, address, port, process]
+      properties:
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        address:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        process:
+          type: string
+          description: Имя процесса, который слушает порт.
+    PortList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Port"
+
+    FirewallRuleSpec:
+      type: object
+      required: [name, direction, action, protocol]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        direction:
+          type: string
+          enum: [inbound, outbound]
+        action:
+          type: string
+          enum: [allow, block]
+        protocol:
+          type: string
+          enum: [tcp, udp, any]
+        local_port:
+          type: string
+          description: Порт или диапазон (`3389`, `8000-8010`).
+          maxLength: 50
+        remote_address:
+          type: string
+          description: Адрес или подсеть (`11.100.0.0/24`).
+          maxLength: 100
+    FirewallRule:
+      type: object
+      required: [name, direction, action, protocol, enabled]
+      properties:
+        name:
+          type: string
+        direction:
+          type: string
+          enum: [inbound, outbound]
+        action:
+          type: string
+          enum: [allow, block]
+        protocol:
+          type: string
+          enum: [tcp, udp, any]
+        local_port:
+          type: string
+        remote_address:
+          type: string
+        enabled:
+          type: boolean
+    FirewallRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FirewallRule"
+
+    SoftwareItem:
+      type: object
+      required: [name, version]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        publisher:
+          type: string
+    SoftwareList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SoftwareItem"
+    SoftwareInstallSpec:
+      type: object
+      required: [source, package]
+      properties:
+        source:
+          type: string
+          enum: [winget, share]
+          description: "`winget` — пакет из winget; `share` — установщик с шары из каталога (MSI/EXE)."
+        package:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Идентификатор пакета winget или имя записи каталога установщиков.
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: "Обязателен для `share`: сумма сверяется до запуска установщика."
+    SoftwareInstall:
+      type: object
+      required: [install_id, status]
+      properties:
+        install_id:
+          type: string
+        status:
+          type: string
+          enum: [accepted, running, succeeded, failed]
+
+    ScanSpec:
+      type: object
+      required: [cidr]
+      properties:
+        cidr:
+          type: string
+          description: Подсеть IPv4 (`11.100.0.0/24`).
+          maxLength: 18
+    Scan:
+      type: object
+      required: [scan_id, cidr, status, started_at]
+      properties:
+        scan_id:
+          type: string
+        cidr:
+          type: string
+        status:
+          type: string
+          enum: [running, done, failed]
+        started_at:
+          type: string
+          format: date-time
+    ScanList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Scan"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+
+    FileItem:
+      type: object
+      required: [path, size_bytes, modified_at]
+      properties:
+        path:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        modified_at:
+          type: string
+          format: date-time
+    FileList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileItem"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"

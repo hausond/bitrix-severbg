@@ -7,5 +7,6 @@ use (
 	./libs/go
 	./services/bitrix-gateway
 	./services/ipeye-gateway
+	./services/pc-admin
 	./services/video-access
 )

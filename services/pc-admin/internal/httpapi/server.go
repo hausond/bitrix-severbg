@@ -1,0 +1,212 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"bitrix-auto/libs/go/accesslog"
+	"bitrix-auto/libs/go/bearer"
+	"bitrix-auto/libs/go/problem"
+	"bitrix-auto/libs/go/reqid"
+	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
+	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/store"
+)
+
+// Store — база сервиса (реализация — store.Store).
+type Store interface {
+	Ping(ctx context.Context) error
+	Begin(ctx context.Context, caller, key, hash string, ttl time.Duration) (store.Begin, error)
+	Finish(ctx context.Context, caller, key string, r store.Response, ttl time.Duration) error
+	Release(ctx context.Context, caller, key string) error
+
+	CreateMachine(ctx context.Context, m domain.Machine, a domain.AuditRecord) error
+	GetMachine(ctx context.Context, id string) (domain.Machine, error)
+	ListMachines(ctx context.Context, f store.MachineFilter) ([]domain.Machine, error)
+	UpdateMachine(ctx context.Context, id string, p domain.MachinePatch, now time.Time, a domain.AuditRecord) (domain.Machine, error)
+	DeleteMachine(ctx context.Context, id string, now time.Time, a domain.AuditRecord) error
+	ImportMachines(ctx context.Context, ms []domain.Machine, dryRun bool, now time.Time, a domain.AuditRecord) (int, int, error)
+	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
+	ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, error)
+}
+
+// Options — зависимости и настройки HTTP API.
+type Options struct {
+	Store          Store
+	Auth           *bearer.Authenticator
+	MaxBodyBytes   int64
+	IdempotencyTTL time.Duration
+	// WriteTimeout — срок изменения; изменение доводится до конца, даже если
+	// вызывающий отключился (иначе исход стал бы неизвестным).
+	WriteTimeout time.Duration
+	// Now — часы; nil — time.Now.
+	Now     func() time.Time
+	Metrics *metrics.Registry
+	Logger  *slog.Logger
+}
+
+// Server — реализация gen.StrictServerInterface.
+type Server struct {
+	o   Options
+	log *slog.Logger
+}
+
+// Метрики HTTP API.
+const (
+	metricRequests = "pc_admin_http_requests_total"
+	metricDuration = "pc_admin_http_request_duration_seconds"
+	metricReplays  = "pc_admin_idempotent_replays_total"
+)
+
+// NewHandler собирает HTTP API: X-Request-ID → журнал запросов (без тел и query) →
+// метрики → Bearer (только /v1/*) → лимит тела → маршруты контракта.
+func NewHandler(o Options) (http.Handler, error) {
+	switch {
+	case o.Store == nil || o.Auth == nil || o.Metrics == nil || o.Logger == nil:
+		return nil, errors.New("httpapi: не заданы зависимости")
+	case o.IdempotencyTTL < domain.MinIdempotencyTTL:
+		return nil, errors.New("httpapi: ключи идемпотентности хранятся не меньше 24 ч")
+	case o.MaxBodyBytes <= 0:
+		return nil, errors.New("httpapi: не задан предел тела запроса")
+	}
+	if o.WriteTimeout <= 0 {
+		o.WriteTimeout = 30 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	o.Metrics.Counter(metricRequests, "Запросы к сервису по эндпоинтам и статусам.", "operation", "status")
+	o.Metrics.Histogram(metricDuration, "Длительность обработки запросов к сервису.", metrics.DurationBuckets, "operation")
+	o.Metrics.Counter(metricReplays, "Повторы изменений с тем же ключом идемпотентности (ответ из базы).", "operation")
+
+	s := &Server{o: o, log: o.Logger}
+	strict := gen.NewStrictHandlerWithOptions(s, []gen.StrictMiddlewareFunc{s.operationMiddleware},
+		gen.StrictHTTPServerOptions{
+			RequestErrorHandlerFunc:  s.requestError,
+			ResponseErrorHandlerFunc: s.writeError,
+		})
+	mux := http.NewServeMux()
+	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{
+		BaseRouter:       mux,
+		ErrorHandlerFunc: s.paramError,
+	})
+	var h http.Handler = mux
+	h = s.limitBody(h)
+	h = s.authV1(h)
+	h = s.observe(h)
+	h = accesslog.Middleware(o.Logger, accesslog.Options{})(h)
+	h = reqid.Middleware(h)
+	return h, nil
+}
+
+type ctxKey int
+
+const keyOperation ctxKey = iota + 1
+
+// opHolder — эндпоинт текущего запроса: его выставляет operationMiddleware, читает observe.
+type opHolder struct{ op string }
+
+// observe считает запросы и их длительность по эндпоинтам и статусам.
+func (s *Server) observe(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		holder := &opHolder{op: "unknown"}
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), keyOperation, holder)))
+		s.o.Metrics.Inc(metricRequests, holder.op, strconv.Itoa(rec.status))
+		s.o.Metrics.Observe(metricDuration, time.Since(start), holder.op)
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *statusRecorder) WriteHeader(status int) {
+	if !w.wroteHeader {
+		w.status, w.wroteHeader = status, true
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap даёт http.ResponseController доступ к исходному ResponseWriter.
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// authV1 — Bearer для /v1/*; служебные эндпоинты — без авторизации.
+func (s *Server) authV1(next http.Handler) http.Handler {
+	authed := s.o.Auth.Middleware(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			authed.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// limitBody ограничивает размер тела запроса (больше — 413 payload_too_large).
+func (s *Server) limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > s.o.MaxBodyBytes {
+			problem.PayloadTooLarge(w, r, "тело запроса больше предела сервиса")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, s.o.MaxBodyBytes)
+		next.ServeHTTP(w, r)
+	})
+}
+
+// operationMiddleware запоминает эндпоинт для метрик.
+func (s *Server) operationMiddleware(f gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
+	op := strings.ToLower(operationID[:1]) + operationID[1:]
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		if h, ok := ctx.Value(keyOperation).(*opHolder); ok {
+			h.op = op
+		}
+		return f(ctx, w, r, request)
+	}
+}
+
+// jsonResponse — ответ с готовым телом; реализует Visit*Response всех эндпоинтов
+// (см. visit.go), чтобы обработчики не собирали типы ответов по одному.
+type jsonResponse struct {
+	status int
+	body   []byte // nil — без тела (204)
+}
+
+func newJSON(status int, v any) (jsonResponse, error) {
+	if v == nil {
+		return jsonResponse{status: status}, nil
+	}
+	body, err := json.Marshal(v)
+	if err != nil {
+		return jsonResponse{}, err
+	}
+	return jsonResponse{status: status, body: body}, nil
+}
+
+func (j jsonResponse) visit(w http.ResponseWriter) error {
+	if j.body == nil {
+		w.WriteHeader(j.status)
+		return nil
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(j.body)))
+	w.WriteHeader(j.status)
+	_, err := w.Write(j.body)
+	return err
+}
