@@ -85,6 +85,9 @@ if (Test-Path -LiteralPath `$role -PathType Leaf) {
     'machine role: no file - dev'
 }
 
+`$keyf = Join-Path `$env:ProgramData 'bitrix-auto\pc-admin\service_key'
+if (Test-Path -LiteralPath `$keyf -PathType Leaf) { `$env:PC_ADMIN_KEY_HOST_FILE = `$keyf; 'pc-admin service key: file' } else { 'pc-admin service key: no file' }
+
 `$composeFiles = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
 if ($isProdParam) {
     if (`$roleContent -ne 'reference') {

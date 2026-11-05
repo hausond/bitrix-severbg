@@ -211,3 +211,20 @@ PaddleOCR — 38 вместо 18: в контейнере Tesseract чаще н�
 - Набор причин в контейнере отличается от Windows у 9 из 120 заявок архива (только причины по тексту ЕГРН,
   маршрут тот же) — сверять с выгрузкой из контейнера, а не с эталоном Windows (README `documents`).
 - Модели PaddleOCR при сборке скачиваются с CDN HuggingFace; при его сбоях сборка цели `paddle` идёт дольше.
+
+## pc-admin: служебный ключ SSH (боевой режим)
+
+В боевом выкате (`release.ps1 … -Prod`) `pc-admin` работает с `PC_ADMIN_WRITE_MODE=all` и
+`PC_ADMIN_AUTO_INSTALL_KEY=true`: при добавлении машины (вручную или импортом CSV) сервис по паролю
+(`PC_ADMIN_SSH_PASSWORD` в `services/pc-admin/.env`) кладёт на неё свой публичный ключ, проверяет вход по ключу и
+дальше ходит на машину только по ключу. Машины с `read_only` ключ не получают. Приватный ключ — файл на эталоне
+`%ProgramData%\bitrix-auto\pc-admin\service_key` (вне git и образа, права только у пользователя); без файла боевой
+выкат останавливается. Создаётся один раз (образ `pc-admin` уже собран релизом):
+
+```powershell
+$d = Join-Path $env:ProgramData 'bitrix-auto\pc-admin'; New-Item -ItemType Directory -Force $d | Out-Null
+docker run --rm --entrypoint /usr/local/bin/pc-admin -v "${d}:/out" bitrix-auto-ref-pc-admin:latest ssh-keygen -out /out/service_key
+icacls "$d\service_key" /inheritance:r /grant:r "$env:COMPUTERNAME\$env:USERNAME:F"
+```
+
+Публичную часть печатает команда (она же — `GET /v1/ssh/public-key` у `pc-admin`). Ротация ключа — открытый вопрос ADR 0002.

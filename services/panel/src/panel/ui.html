@@ -1285,7 +1285,8 @@ function pcRender(items){
     hint.innerHTML='Режим записи на машинах: <b>'+esc(PC_INFO.write_mode)+'</b>'
       +(PC_INFO.write_mode==='off'?' (установка ключа выключена)':'')
       +' · пользователь SSH: <b>'+esc(PC_INFO.ssh_user)+'</b> · служебный ключ сервиса: <b>'
-      +(PC_INFO.key_configured?'настроен':'не настроен')+'</b>. «Опросить» читает состояние и характеристики по SSH; '
+      +(PC_INFO.key_configured?'настроен':'не настроен')+'</b> · ключ при добавлении машины ставится сам: <b>'
+      +(PC_INFO.auto_install_key?'да':'нет')+'</b>. «Опросить» читает состояние и характеристики по SSH; '
       +'вошедшие пользователи, процессы и файлы не собираются.';
   }
   const tb=document.getElementById('pcRows');
@@ -1366,9 +1367,11 @@ async function pcOpenMachine(id){
       </div>
     </div>`;
   }
+  const autoNote=(PC_INFO&&PC_INFO.auto_install_key&&!m.read_only)
+    ?' <span class="mut" style="font-size:12px">автоустановка при добавлении не завершилась успехом или ещё идёт — причина в «Журнале»</span>':'';
   const keyBtn=m.ssh_key_installed
-    ?'<span class="mut">служебный ключ установлен</span>'
-    :`<button class="sm sec" onclick="pcInstallKey('${esc(m.id)}')">🔑 Установить служебный ключ</button>`;
+    ?'<span class="mut">служебный ключ установлен — вход только по ключу</span>'
+    :`<button class="sm sec" onclick="pcInstallKey('${esc(m.id)}')">🔑 Установить служебный ключ</button>${autoNote}`;
   pcShowModal(`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <h2 class="sec" style="margin:0">${esc(m.name)} <span class="num mut" style="font-size:13px">${esc(m.ip)}</span></h2>
@@ -1445,7 +1448,19 @@ async function pcSaveForm(btn,id){
   if(!body.name||!body.ip){alert('Укажите имя и IP-адрес');return}
   const opt={method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
   const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines'+(id?'/'+id:''),opt,false));
-  if(res){pcCloseModal();await pcLoad()}
+  if(res){
+    pcCloseModal();
+    await pcLoad();
+    if(!id)pcWatchAutoKey(body.read_only?0:1);
+  }
+}
+
+/* Сервис сам кладёт служебный ключ на добавленную машину (в фоне, до ~35 с на машину): подсказываем и обновляем список. */
+function pcWatchAutoKey(count){
+  if(!count||!PC_INFO||!PC_INFO.auto_install_key)return;
+  const info=document.getElementById('pcInfo');
+  if(info)info.textContent='служебный ключ устанавливается на добавленные машины…';
+  [4000,10000,20000,40000,70000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcLoad()},ms));
 }
 
 /* ---- импорт CSV: сначала проверка (dry_run), потом применение ---- */
@@ -1464,7 +1479,11 @@ async function pcImportFile(inp){
   if(chk.created===0){alert(msg.replace('\n\nПрименить?',''));return}
   if(!confirm(msg))return;
   const res=await pcCall('/api/v1/pcadmin/machines/import?dry_run=false',opt(false),false);
-  if(res){alert('Добавлено машин: '+res.created);await pcLoad()}
+  if(res){
+    alert('Добавлено машин: '+res.created+(PC_INFO&&PC_INFO.auto_install_key?'\n\nСлужебный ключ ставится на них автоматически (машины read-only пропускаются); состояние смотрите в списке и в журнале.':''));
+    await pcLoad();
+    pcWatchAutoKey(res.created);
+  }
 }
 
 /* ---- журнал ---- */
