@@ -71,3 +71,22 @@ def test_auth_manager_bearer(store: Store, monkeypatch: pytest.MonkeyPatch) -> N
 
     invalid_hdr = {"Authorization": "Bearer wrong-token"}
     assert mgr.get_session_from_headers(invalid_hdr) is None
+
+
+@pytest.mark.parametrize(
+    ("user_role", "required_role", "allowed"),
+    [
+        ("admin", "admin", True),
+        ("admin", "operator", True),
+        ("admin", "pc_admin", True),
+        ("operator", "operator", True),
+        ("operator", "admin", False),
+        ("operator", "pc_admin", False),
+        ("pc_admin", "pc_admin", True),
+        ("pc_admin", "operator", False),
+        ("pc_admin", "admin", False),
+        ("guest", "operator", False),
+    ],
+)
+def test_has_permission_roles(user_role: str, required_role: str, allowed: bool) -> None:
+    assert AuthManager.has_permission(user_role, required_role) is allowed

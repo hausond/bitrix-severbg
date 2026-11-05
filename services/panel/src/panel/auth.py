@@ -1,7 +1,7 @@
 """
 auth.py — Модуль аутентификации, авторизации и сессий панели управления.
 Соответствует docs/engineering-standards.md:
-- Разграничение ролей (admin, operator).
+- Разграничение ролей (admin, operator, pc_admin).
 - Сессионные токены (HttpOnly, SameSite=Lax).
 - Межсервисная авторизация по Bearer-токену (раздел 6.7).
 - Сверка паролей и токенов за константное время (hmac.compare_digest).
@@ -29,7 +29,7 @@ DEFAULT_SESSION_TTL = 8 * 3600  # 8 часов
 class UserSession:
     session_id: str
     user_login: str
-    role: str  # "admin" | "operator"
+    role: str  # "admin" | "operator" | "pc_admin"
     expires_at: int
     ip_address: str = ""
 
@@ -169,12 +169,14 @@ class AuthManager:
 
     @staticmethod
     def has_permission(user_role: str, required_role: str) -> bool:
-        """Проверяет достаточность прав роли: admin имеет доступ ко всему, operator — только к operator."""
+        """Проверяет достаточность прав роли.
+
+        admin имеет доступ ко всему, operator — только к operator, pc_admin (раздел
+        «Администрирование ПК») — только к pc_admin.
+        """
         if user_role == "admin":
             return True
-        if user_role == "operator" and required_role == "operator":
-            return True
-        return False
+        return user_role in ("operator", "pc_admin") and user_role == required_role
 
     @staticmethod
     def cookie_set_header(

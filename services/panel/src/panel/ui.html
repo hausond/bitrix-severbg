@@ -177,6 +177,7 @@ padding:10px 14px;min-width:120px}
   <div class="modtab" data-m="intercom" onclick="switchModule('intercom')">🚪 Домофония</div>
   <div class="modtab" data-m="sales" onclick="switchModule('sales')">📈 Продажи</div>
   <div class="modtab" data-m="system" onclick="switchModule('system')">⚙️ Система и Аудит</div>
+  <div class="modtab pcadmin-only" data-m="pcadmin" style="display:none" onclick="switchModule('pcadmin')">🖥️ Администрирование ПК</div>
 </div>
 
 <!-- ===================== МОДУЛЬ: ПАРКОВКИ ===================== -->
@@ -816,6 +817,28 @@ padding:10px 14px;min-width:120px}
 </div>
 <!-- ===================== /МОДУЛЬ: СИСТЕМА И АУДИТ ===================== -->
 
+<!-- ===================== МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
+<!-- Каркас (шаг 10.10): раздел пока пустой. Реестр машин, аудит и этапы а–е появятся вместе с сервисом pc-admin
+     (docs/adr/0002-pc-admin.md). Роль pc_admin и admin видят этот модуль, остальные — нет. -->
+<div class="module" id="m-pcadmin">
+
+<nav>
+  <div class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</div>
+</nav>
+
+<div class="wrap">
+  <section id="v-pmachines" class="view active">
+    <div class="panel">
+      <h2 class="sec">Администрирование ПК</h2>
+      <div class="hint">Раздел в разработке. Здесь будут реестр компьютеров офиса, их состояние, порты и фаервол,
+      установка программ и журнал действий администраторов.</div>
+    </div>
+  </section>
+</div>
+
+</div>
+<!-- ===================== /МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
+
 <script>
 let DETAILS=[];
 const API_BASE = '/api/v1/parking';
@@ -947,6 +970,10 @@ function renderUserBadge(){
     document.querySelectorAll('.admin-only').forEach(el => {
       el.style.display = isAdmin ? '' : 'none';
     });
+    const canPcAdmin = isAdmin || CURRENT_USER.role === 'pc_admin';
+    document.querySelectorAll('.pcadmin-only').forEach(el => {
+      el.style.display = canPcAdmin ? '' : 'none';
+    });
   } else {
     b.style.display = 'none';
   }
@@ -1034,12 +1061,14 @@ function switchModule(m){
     video: '📹 Центр управления — Видеонаблюдение',
     intercom: '🚪 Центр управления — Домофония',
     sales: '📈 Центр управления — Продажи услуг',
-    system: '⚙️ Центр управления — Система и Аудит'
+    system: '⚙️ Центр управления — Система и Аудит',
+    pcadmin: '🖥️ Центр управления — Администрирование ПК'
   };
   document.getElementById('brand').textContent = titles[m] || '🏢 Bitrix-Auto';
   document.getElementById('pills').style.opacity = (m==='parking'?'1':'.35');
   if(m==='video'){ vgo('voverview'); }
   if(m==='system'){ sgo('soverview'); }
+  if(m==='pcadmin'){ pgo('pmachines'); }
   if(m==='intercom'){ igo('doverview'); }
   if(m==='sales'){ slLoad(); }
 }
@@ -1117,6 +1146,11 @@ function sgo(v){
   switchView('system','sv',v);
   if(v==='soverview')loadSystemStatus();
   if(v==='saudit')loadSystemAudit();
+}
+
+/* Администрирование ПК: пока один пустой экран, данных с сервера нет (шаг 10.10). */
+function pgo(v){
+  switchView('pcadmin','pv',v);
 }
 
 /* ===================== ЛОГИКА: ВИДЕОНАБЛЮДЕНИЕ ===================== */

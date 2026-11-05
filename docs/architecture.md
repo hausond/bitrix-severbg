@@ -65,6 +65,7 @@
 | `ipeye-gateway` | Go | Видео | `internal/ipeye` (API + веб-ЛК) | 8084 | `ipeye-gateway.db` (ключи идемпотентности) |
 | `redline-gateway` | Python | Парковки | `services/redline-gateway` (на базе `redline_manager.py`, `redline_api.py`) | 8086 | `redline_gateway.db` (ключи идемпотентности) |
 | `documents` | Python | Видео | `ocrsvc/server.py` | 8010, 8011 (paddle) | нет (только память) |
+| `pc-admin` | Go | Видео | новый (шаг 10.10, ADR 0002) | 8087 | `pc-admin.db` (реестр машин, аудит, ключи идемпотентности) |
 | `KKT-Inventory` | PowerShell | — | без изменений, вне Docker | — | — |
 
 Уточнения:
@@ -224,11 +225,43 @@
 
 - **Остаётся вне шлюзов (шаг 10.7b):** домофония (`intercom/` в `services/panel`, воронки 3 и 7, перевод в `C3:WON`/`C7:WON`) — оставлена со своим доступом к порталу (будущий отдельный шаг).
 
+### 3.6. `pc-admin` — администрирование ПК
+
+Решение и этапы — `docs/adr/0002-pc-admin.md`; контракт — `api/pc-admin.v1.yaml`; README сервиса — запуск, переменные,
+защиты. Вызывающий: `panel` (раздел «Администрирование ПК», роль `pc_admin`). Сервис держит реестр машин (Windows,
+20–100, без домена) и журнал аудита, а действия на машинах (с этапа а) выполняет по SSH одним служебным ключом из
+каталога команд. Панель ключа не видит: она шлёт запросы с Bearer (`PC_ADMIN_TOKEN_PANEL`), `Idempotency-Key` и
+`X-Actor` (имя администратора для аудита).
+
+| Эндпоинт | Что делает | Состояние (10.10) |
+|---|---|---|
+| `GET /v1/machines?group=&online=&cursor=&limit=` | список машин | есть |
+| `POST /v1/machines` | добавить машину (IP уникален) | есть |
+| `GET/PATCH/DELETE /v1/machines/{machine_id}` | чтение, изменение (имя, IP, группа, ответственный, `read_only`), удаление из реестра | есть |
+| `POST /v1/machines/import` | импорт CSV (`dry_run`) | есть |
+| `GET /v1/audit?machine_id=&actor=&cursor=&limit=` | журнал аудита от новых записей к старым | есть |
+| `GET /v1/machines/{id}/status` | состояние ПК (этап а) | `501 not_implemented` |
+| `GET /v1/machines/{id}/ports`, `GET/POST /v1/machines/{id}/firewall` | порты и правила брандмауэра (этап б) | `501` |
+| `GET/POST /v1/machines/{id}/software` | инвентаризация (г) и установка ПО (в) | `501` |
+| `GET/POST /v1/scans` | скан сети (этап д) | `501` |
+| `GET /v1/machines/{id}/files?q=` | индекс файлов (этап е) | `501` |
+
+Защиты в сервисе:
+- режим записи `PC_ADMIN_WRITE_MODE=off|all` (по умолчанию `off`) управляет действиями на машинах; `all` — только при
+  роли машины `reference` или `production` (раздел 3.4, `libs/go/deployrole`); правки реестра режимом не ограничиваются;
+- флаг `read_only` у машины: сервис на ней ничего не меняет (`403 forbidden_by_guard`);
+- действия на машине — только из каталога команд (белый список PowerShell-скриптов с параметрами и типом «чтение» или
+  «запись»); произвольных команд из панели нет;
+- поиск по содержимому файлов не реализуется до отдельного решения (152-ФЗ, ADR 0002, открытый вопрос 1);
+- ответ `501 not_implemented` для заготовок — код вне таблицы стандарта §6.4 (добавить в стандарт отдельным изменением).
+
+В 10.10 сервис **не подключается ни к одной машине**: нет ключа SSH, нет сканов; реализованы реестр, импорт и аудит.
+
 ---
 
 ## 4. Межсервисные соглашения
 
-- **Токены.** Сервер: `<PREFIX>_TOKEN_<CALLER>` (например, `BITRIX_GW_TOKEN_VIDEO_ACCESS`, `BITRIX_GW_TOKEN_PARKING`). Клиент: `<PREFIX>_<TARGET>_URL` и `<PREFIX>_<TARGET>_TOKEN` (например, `VIDEO_ACCESS_BITRIX_GW_URL`). Префиксы: `BITRIX_GW_`, `IPEYE_GW_`, `DOCUMENTS_`, `VIDEO_ACCESS_`, `PARKING_`, `REDLINE_GW_`, `PANEL_`.
+- **Токены.** Сервер: `<PREFIX>_TOKEN_<CALLER>` (например, `BITRIX_GW_TOKEN_VIDEO_ACCESS`, `BITRIX_GW_TOKEN_PARKING`). Клиент: `<PREFIX>_<TARGET>_URL` и `<PREFIX>_<TARGET>_TOKEN` (например, `VIDEO_ACCESS_BITRIX_GW_URL`). Префиксы: `BITRIX_GW_`, `IPEYE_GW_`, `DOCUMENTS_`, `VIDEO_ACCESS_`, `PARKING_`, `REDLINE_GW_`, `PANEL_`, `PC_ADMIN_`.
 - **Ключ идемпотентности** — детерминированный: `<caller>:<entity>:<id>:<action>[:<attempt>]`, например `video-access:deal:8561:send-email:1`.
 - **Таймауты клиентов:** по умолчанию 10 с; `documents` — до 300 с (конфиг).
 - **`504 outcome_unknown`** — вызывающий не повторяет, а сверяет состояние (журнал автомата `video-access` уже так работает).
@@ -255,6 +288,7 @@ Bitrix-auto/                     # git: GitHub hausond/bitrix-auto (приват
 │   ├── ipeye-gateway/           # поток «Видео»
 │   ├── documents/               # поток «Видео»
 │   ├── video-access/            # поток «Видео»
+│   ├── pc-admin/                # поток «Видео»
 │   ├── parking/                 # поток «Парковки»
 │   ├── redline-gateway/         # поток «Парковки»
 │   └── panel/                   # поток «Парковки»
@@ -289,6 +323,7 @@ Bitrix-auto/                     # git: GitHub hausond/bitrix-auto (приват
 | **10.7** | Разделение `panel` и `parking`; `parking` → `bitrix-gateway`; `panel` → API `video-access` вместо чтения базы | Парковки | 10.2, 10.5b, 10.6 | панель показывает видео через API; лимит Битрикс24 общий; образы `panel` и `parking` собираются |
 | **10.8a** | Docker для разработки, часть «Видео»: `deploy/compose.yaml` + `deploy/compose.dev.yaml` — `bitrix-gateway`, `ipeye-gateway`, `documents` (обе цели), `video-access`, Portainer; та же сборка на эталонном компьютере (клон, перенос локальных файлов скриптом, выкат по git-тегу) | Видео | 10.5b | `docker compose up -d` поднимает часть «Видео», все контейнеры healthy, весь стек в теневом режиме; на компьютере разработчика и на эталоне |
 | **10.8b** | Полная сборка: в тот же compose добавляются `parking`, `panel`, `redline-gateway`, nginx с самоподписанным сертификатом | Видео (сервисы парковок — по образам потока «Парковки») | 10.7, 10.8a | `docker compose up -d` поднимает всё, все контейнеры healthy, панель открывается по HTTPS, весь стек в теневом режиме |
+| **10.10** | `pc-admin`: каркас раздела «Администрирование ПК» — сервис (Go, :8087), контракт `api/pc-admin.v1.yaml`, ADR 0002, пустой раздел в панели; без подключений к машинам | Видео (раздел панели — по потоку «Парковки») | 10.8b | контракт проходит линтер, сервис отдаёт реестр и аудит, этапы а–е отвечают 501, тесты проходят |
 
 Каждый сервис получает свой `Dockerfile` в подшаге, где его выносят (стандарт §14): образ собирается, контейнер стартует и проходит healthcheck. К концу шага 10 (подшаг 10.8b) вся система запускается в Docker одной командой — дальше разработка ведётся на этой сборке. Шаг 12 — перенос той же сборки на боевой сервер (раздел 9).
 
