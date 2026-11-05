@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,14 +28,66 @@ const (
 	EnvMaxBodyKB      = Prefix + "_MAX_BODY_KB"
 	EnvIdempotencyTTL = Prefix + "_IDEMPOTENCY_TTL"
 	EnvLogLevel       = Prefix + "_LOG_LEVEL"
+
+	EnvSSHUser        = Prefix + "_SSH_USER"
+	EnvSSHPassword    = Prefix + "_SSH_PASSWORD"
+	EnvSSHKeyFile     = Prefix + "_SSH_KEY_FILE"
+	EnvSSHPort        = Prefix + "_SSH_PORT"
+	EnvSSHDialTimeout = Prefix + "_SSH_DIAL_TIMEOUT"
+	EnvSSHCmdTimeout  = Prefix + "_SSH_CMD_TIMEOUT"
+	EnvSSHConcurrency = Prefix + "_SSH_CONCURRENCY"
 )
 
 // DefaultAddr — адрес HTTP API по умолчанию: только локальный запуск. В образе
 // Docker — PC_ADMIN_ADDR=0.0.0.0:8080 (ENV в Dockerfile).
 const DefaultAddr = "127.0.0.1:8087"
 
-// Config — настройки сервиса. Секретов в нём нет: токены вызывающих читает
-// bearer.FromEnv, а служебный ключ SSH появится на этапе а.
+// Secret — секрет из окружения (пароль SSH). При печати, логировании и разборе в
+// JSON показывает заглушку; значение отдаёт только Reveal — для подключения.
+type Secret string
+
+// String скрывает значение (fmt %v и %s).
+func (Secret) String() string { return "[скрыто]" }
+
+// GoString скрывает значение (fmt %#v).
+func (Secret) GoString() string { return `"[скрыто]"` }
+
+// LogValue скрывает значение в slog.
+func (Secret) LogValue() slog.Value { return slog.StringValue("[скрыто]") }
+
+// MarshalText скрывает значение в JSON и текстовых форматах.
+func (Secret) MarshalText() ([]byte, error) { return []byte("[скрыто]"), nil }
+
+// Reveal возвращает значение секрета.
+func (s Secret) Reveal() string { return string(s) }
+
+// SSH — настройки подключения к машинам по SSH.
+type SSH struct {
+	// User — пользователь на машинах (по умолчанию admin).
+	User string
+	// Password — пароль для машин, на которых служебный ключ ещё не установлен; пусто —
+	// вход по паролю невозможен.
+	Password Secret
+	// KeyFile — приватный ключ ed25519 вне репозитория (создаётся `pc-admin ssh-keygen`);
+	// пусто — служебный ключ не настроен.
+	KeyFile string
+	// Port — порт SSH на машинах.
+	Port int
+	// DialTimeout — срок установки соединения и рукопожатия.
+	DialTimeout time.Duration
+	// CmdTimeout — срок выполнения команды каталога.
+	CmdTimeout time.Duration
+	// Concurrency — сколько SSH-сессий одновременно (на все машины вместе).
+	Concurrency int
+}
+
+// MaxSSHConcurrency — верхняя граница PC_ADMIN_SSH_CONCURRENCY.
+const MaxSSHConcurrency = 50
+
+var sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// Config — настройки сервиса. Токены вызывающих читает bearer.FromEnv; пароль SSH
+// лежит в Config под типом Secret и в журнал не попадает.
 type Config struct {
 	Addr   string
 	DBPath string
@@ -44,6 +98,7 @@ type Config struct {
 	LogLevel       string
 	// DeployRole — роль машины (файл вне репозитория): в роли dev режим записи all запрещён.
 	DeployRole deployrole.Result
+	SSH        SSH
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -70,6 +125,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.Guard, err = domain.NewGuard(mode); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", EnvWriteMode, err)
 	}
+	if c.SSH, err = loadSSH(getenv); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -78,6 +136,44 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+func loadSSH(getenv func(string) string) (SSH, error) {
+	s := SSH{
+		User:     orDefault(getenv(EnvSSHUser), "admin"),
+		Password: Secret(strings.TrimSpace(getenv(EnvSSHPassword))),
+		KeyFile:  strings.TrimSpace(getenv(EnvSSHKeyFile)),
+	}
+	var err error
+	if s.Port, err = intEnv(getenv, EnvSSHPort, 22); err != nil {
+		return SSH{}, err
+	}
+	if s.DialTimeout, err = durationEnv(getenv, EnvSSHDialTimeout, 5*time.Second); err != nil {
+		return SSH{}, err
+	}
+	if s.CmdTimeout, err = durationEnv(getenv, EnvSSHCmdTimeout, 30*time.Second); err != nil {
+		return SSH{}, err
+	}
+	if s.Concurrency, err = intEnv(getenv, EnvSSHConcurrency, 5); err != nil {
+		return SSH{}, err
+	}
+	return s, nil
+}
+
+func (s SSH) validate() error {
+	switch {
+	case !sshUserRe.MatchString(s.User):
+		return fmt.Errorf("%s: ожидается имя пользователя: латинские буквы, цифры, «_», «.», «-», до 64 символов", EnvSSHUser)
+	case s.Port < 1 || s.Port > 65535:
+		return fmt.Errorf("%s: ожидается порт 1–65535", EnvSSHPort)
+	case s.DialTimeout <= 0:
+		return fmt.Errorf("%s: ожидается длительность больше 0", EnvSSHDialTimeout)
+	case s.CmdTimeout <= 0:
+		return fmt.Errorf("%s: ожидается длительность больше 0", EnvSSHCmdTimeout)
+	case s.Concurrency < 1 || s.Concurrency > MaxSSHConcurrency:
+		return fmt.Errorf("%s: ожидается число 1–%d", EnvSSHConcurrency, MaxSSHConcurrency)
+	}
+	return nil
 }
 
 // CheckDeployRole — защита «запись all только на эталоне и боевом сервере»: на
@@ -107,7 +203,7 @@ func (c Config) validate() error {
 	default:
 		return fmt.Errorf("%s: ожидается debug, info, warn или error", EnvLogLevel)
 	}
-	return nil
+	return c.SSH.validate()
 }
 
 // LoadDotEnv читает файл KEY=VALUE (строки # — комментарии) и выставляет

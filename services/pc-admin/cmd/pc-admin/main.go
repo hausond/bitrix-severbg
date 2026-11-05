@@ -1,11 +1,13 @@
-// Команда pc-admin — администрирование компьютеров офиса (реестр машин, аудит).
+// Команда pc-admin — администрирование компьютеров офиса (реестр машин, аудит, SSH).
 //
 //	pc-admin [-env-file .env]          запустить сервис
 //	pc-admin healthcheck [-env-file …] проверить /healthz (для HEALTHCHECK в Docker)
+//	pc-admin ssh-keygen -out <файл>    создать служебный ключ ed25519 и напечатать публичную часть
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,21 +20,27 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"bitrix-auto/services/pc-admin/internal/app"
 	"bitrix-auto/services/pc-admin/internal/config"
+	"bitrix-auto/services/pc-admin/internal/sshx"
 )
 
 // version — версия сборки (-ldflags "-X main.version=…").
 var version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stderr io.Writer) int {
+func run(args []string, stdout, stderr io.Writer) int {
 	cmd := "serve"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = args[0], args[1:]
+	}
+	if cmd == "ssh-keygen" {
+		return keygen(args, stdout, stderr)
 	}
 	fs := flag.NewFlagSet("pc-admin "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -50,8 +58,37 @@ func run(args []string, stderr io.Writer) int {
 	case "healthcheck":
 		return healthcheck(stderr)
 	}
-	fmt.Fprintf(stderr, "неизвестная команда %q (serve, healthcheck)\n", cmd)
+	fmt.Fprintf(stderr, "неизвестная команда %q (serve, healthcheck, ssh-keygen)\n", cmd)
 	return 2
+}
+
+// keygen создаёт служебный ключ ed25519: приватный — в файл (права только
+// владельцу, существующий не перезаписывается), публичная часть — в stdout. Файл
+// кладут вне репозитория и образа и указывают в PC_ADMIN_SSH_KEY_FILE.
+func keygen(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("pc-admin ssh-keygen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "файл для приватного ключа (обязателен; существующий файл не перезаписывается)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*out) == "" {
+		fmt.Fprintln(stderr, "ssh-keygen: укажите файл: -out <файл>")
+		return 2
+	}
+	pub, err := sshx.GenerateKeyFile(*out)
+	if errors.Is(err, sshx.ErrKeyExists) {
+		fmt.Fprintln(stderr, "ssh-keygen: файл уже существует, существующий ключ не перезаписывается")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "ssh-keygen:", err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "приватный ключ записан в файл; укажите его в %s\nпубличная часть (отпечаток %s):\n",
+		config.EnvSSHKeyFile, ssh.FingerprintSHA256(pub))
+	fmt.Fprintln(stdout, sshx.PublicKeyLine(pub))
+	return 0
 }
 
 func serve(stderr io.Writer) int {

@@ -8,12 +8,26 @@ import (
 	"bitrix-auto/libs/go/reqid"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
+	"bitrix-auto/services/pc-admin/internal/remote"
+	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
 // CodeNotImplemented — код ответа 501 для эндпоинтов-заготовок (в стандарте §6.4
 // его нет: добавляется вместе с этим сервисом).
 const CodeNotImplemented problem.Code = "not_implemented"
+
+// Коды ошибок SSH (в стандарте §6.4 их нет: добавлены вместе с этапом а).
+const (
+	// CodeSSHUnreachable — машина недоступна по SSH (502); запись не выполнена.
+	CodeSSHUnreachable problem.Code = "ssh_unreachable"
+	// CodeSSHAuthFailed — пароль или ключ не приняты (502).
+	CodeSSHAuthFailed problem.Code = "ssh_auth_failed"
+	// CodeHostKeyMismatch — отпечаток ключа хоста не совпал с запомненным (502).
+	CodeHostKeyMismatch problem.Code = "host_key_mismatch"
+	// CodeCommandTimeout — команда не уложилась в срок (504).
+	CodeCommandTimeout problem.Code = "command_timeout"
+)
 
 const entityMachine = "machine"
 
@@ -56,12 +70,18 @@ func classify(err error) spec {
 		ge *domain.GuardError
 		ni *notImplementedError
 	)
+	if sp, ok := classifyRemote(err); ok {
+		return sp
+	}
 	switch {
 	case errors.As(err, &fe):
 		return spec{status: http.StatusBadRequest, code: problem.CodeValidationFailed, title: "Неверный запрос", detail: fe.Error()}
 	case errors.Is(err, store.ErrNotFound):
 		return spec{status: http.StatusNotFound, code: problem.NotFoundCode(entityMachine), title: "Машина не найдена",
 			detail: "машины с таким id нет в реестре"}
+	case errors.Is(err, errKeyNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("ssh_key"), title: "Служебный ключ не настроен",
+			detail: "у сервиса нет служебного ключа SSH (PC_ADMIN_SSH_KEY_FILE)"}
 	case errors.Is(err, store.ErrIPTaken):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "машина с таким IP уже есть в реестре"}
@@ -75,6 +95,61 @@ func classify(err error) spec {
 		return spec{status: http.StatusNotImplemented, code: CodeNotImplemented, title: "Не реализовано", detail: ni.detail}
 	}
 	return spec{status: http.StatusInternalServerError, code: problem.CodeInternal, title: "Внутренняя ошибка"}
+}
+
+// classifyRemote сопоставляет ответам ошибки действий на машинах. Обёртки с
+// известным исходом проверяются раньше исходной ошибки SSH. Detail — без адресов
+// и текстов ошибок библиотеки ssh.
+func classifyRemote(err error) (spec, bool) {
+	var (
+		unknown *remote.OutcomeUnknownError
+		verify  *remote.VerifyError
+		script  *remote.ScriptError
+		se      *sshx.Error
+	)
+	switch {
+	case errors.As(err, &unknown):
+		return spec{status: http.StatusGatewayTimeout, code: problem.CodeOutcomeUnknown, title: "Исход неизвестен",
+			detail: "команда отправлена, ответа нет: проверьте состояние машины, прежде чем повторять запись"}, true
+	case errors.As(err, &verify):
+		return spec{status: http.StatusBadGateway, code: CodeSSHAuthFailed, title: "Проверочный вход по ключу не удался",
+			detail: "ключ записан на машину, но вход по ключу не прошёл; флаг не поставлен, повтор безопасен"}, true
+	case errors.As(err, &script):
+		return spec{status: http.StatusBadGateway, code: problem.CodeUpstreamUnavailable, title: "Скрипт завершился с ошибкой",
+			detail: "скрипт установки ключа завершился с ошибкой; запись не выполнена, повтор безопасен"}, true
+	case errors.Is(err, remote.ErrNotConfigured):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "SSH не настроен: для способа входа этой машины у сервиса нет пароля или ключа"}, true
+	case errors.Is(err, remote.ErrKeyNotConfigured):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "служебный ключ сервиса не настроен (PC_ADMIN_SSH_KEY_FILE)"}, true
+	case errors.Is(err, remote.ErrBulkRunning):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "опрос всех машин уже идёт"}, true
+	case errors.As(err, &se):
+		return sshSpec(se.Code), true
+	}
+	return spec{}, false
+}
+
+func sshSpec(c sshx.Code) spec {
+	switch c {
+	case sshx.CodeUnreachable:
+		return spec{status: http.StatusBadGateway, code: CodeSSHUnreachable, title: "Машина недоступна по SSH",
+			detail: "нет соединения с машиной"}
+	case sshx.CodeAuthFailed:
+		return spec{status: http.StatusBadGateway, code: CodeSSHAuthFailed, title: "Вход по SSH не удался",
+			detail: "пароль или ключ сервиса не приняты машиной"}
+	case sshx.CodeHostKeyMismatch:
+		return spec{status: http.StatusBadGateway, code: CodeHostKeyMismatch, title: "Отпечаток ключа хоста не совпал",
+			detail: "ключ хоста отличается от запомненного; если машину переустановили — сбросьте отпечаток"}
+	case sshx.CodeTimeout:
+		return spec{status: http.StatusGatewayTimeout, code: CodeCommandTimeout, title: "Команда не уложилась в срок"}
+	case sshx.CodeNotConfigured:
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "SSH не настроен: нет пароля или ключа"}
+	}
+	return spec{status: http.StatusBadGateway, code: problem.CodeUpstreamUnavailable, title: "Ошибка выполнения команды на машине"}
 }
 
 // writeError — ResponseErrorHandlerFunc strict-сервера: ошибка обработчика →

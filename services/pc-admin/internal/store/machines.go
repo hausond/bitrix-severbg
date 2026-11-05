@@ -24,7 +24,11 @@ var (
 // sqliteConstraintUnique — расширенный код SQLITE_CONSTRAINT_UNIQUE.
 const sqliteConstraintUnique = 2067
 
-const machineColumns = "id, name, ip, group_name, assignee, is_read_only, is_online, last_seen_at, created_at, updated_at"
+// machineSelect — машина вместе с состоянием из последнего снимка (machine_status):
+// online определяется снимком, а не столбцом machines.is_online (он не используется).
+const machineSelect = `SELECT m.id, m.name, m.ip, m.group_name, m.assignee, m.is_read_only, ms.online, m.last_seen_at,
+	m.ssh_key_installed, m.ssh_host_key_sha256, m.created_at, m.updated_at
+	FROM machines m LEFT JOIN machine_status ms ON ms.machine_id = m.id`
 
 // MachineFilter — условия списка машин. AfterID — курсор (машины с большим id).
 type MachineFilter struct {
@@ -51,7 +55,7 @@ func (s *Store) CreateMachine(ctx context.Context, m domain.Machine, a domain.Au
 
 // GetMachine возвращает машину; нет такой — ErrNotFound.
 func (s *Store) GetMachine(ctx context.Context, id string) (domain.Machine, error) {
-	return scanMachine(s.db.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = ?", id))
+	return scanMachine(s.db.QueryRowContext(ctx, machineSelect+" WHERE m.id = ?", id))
 }
 
 // ListMachines возвращает машины по возрастанию id (порядок добавления).
@@ -61,19 +65,19 @@ func (s *Store) ListMachines(ctx context.Context, f MachineFilter) ([]domain.Mac
 		args  []any
 	)
 	if f.AfterID != "" {
-		where, args = append(where, "id > ?"), append(args, f.AfterID)
+		where, args = append(where, "m.id > ?"), append(args, f.AfterID)
 	}
 	if f.Group != nil {
-		where, args = append(where, "group_name = ?"), append(args, *f.Group)
+		where, args = append(where, "m.group_name = ?"), append(args, *f.Group)
 	}
 	if f.Online != nil {
-		where, args = append(where, "is_online = ?"), append(args, boolInt(*f.Online))
+		where, args = append(where, "ms.online = ?"), append(args, boolInt(*f.Online))
 	}
-	q := "SELECT " + machineColumns + " FROM machines"
+	q := machineSelect
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	rows, err := s.db.QueryContext(ctx, q+" ORDER BY id LIMIT ?", append(args, f.Limit)...)
+	rows, err := s.db.QueryContext(ctx, q+" ORDER BY m.id LIMIT ?", append(args, f.Limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("список машин: %w", err)
 	}
@@ -99,7 +103,7 @@ func (s *Store) UpdateMachine(ctx context.Context, id string, p domain.MachinePa
 	a domain.AuditRecord) (domain.Machine, error) {
 	var out domain.Machine
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		m, err := scanMachine(tx.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = ?", id))
+		m, err := scanMachine(tx.QueryRowContext(ctx, machineSelect+" WHERE m.id = ?", id))
 		if err != nil {
 			return err
 		}
@@ -192,18 +196,20 @@ func scanMachine(r rowScanner) (domain.Machine, error) {
 	var (
 		m                     domain.Machine
 		group, assignee, seen sql.NullString
-		readOnly              int
+		hostKey               sql.NullString
+		readOnly, keyInstall  int
 		online                sql.NullInt64
 		createdAt, updatedAt  string
 	)
-	err := r.Scan(&m.ID, &m.Name, &m.IP, &group, &assignee, &readOnly, &online, &seen, &createdAt, &updatedAt)
+	err := r.Scan(&m.ID, &m.Name, &m.IP, &group, &assignee, &readOnly, &online, &seen, &keyInstall, &hostKey,
+		&createdAt, &updatedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.Machine{}, ErrNotFound
 	case err != nil:
 		return domain.Machine{}, fmt.Errorf("чтение машины: %w", err)
 	}
-	m.ReadOnly = readOnly == 1
+	m.ReadOnly, m.SSHKeyInstalled, m.SSHHostKeySHA256 = readOnly == 1, keyInstall == 1, hostKey.String
 	if group.Valid {
 		m.Group = &group.String
 	}

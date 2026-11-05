@@ -5,6 +5,7 @@ go 1.22
 require (
 	bitrix-auto/libs/go v0.0.0-00010101000000-000000000000
 	github.com/oapi-codegen/runtime v1.2.0
+	golang.org/x/crypto v0.33.0
 	modernc.org/sqlite v1.36.0
 )
 

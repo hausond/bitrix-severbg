@@ -1,0 +1,119 @@
+package catalog
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"regexp"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+)
+
+func newPublicKeyLine(t *testing.T) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+}
+
+func TestCatalog_Commands(t *testing.T) {
+	cmds := All()
+	if len(cmds) != 2 || cmds[0].Name != "install_service_key" || cmds[1].Name != "system_status" {
+		t.Fatalf("команды каталога: %+v", cmds)
+	}
+	if SystemStatus.Kind != Read || InstallServiceKey.Kind != Write {
+		t.Error("system_status — чтение, install_service_key — запись")
+	}
+	for _, c := range cmds {
+		if got, ok := Lookup(c.Name); !ok || got.Name != c.Name {
+			t.Errorf("Lookup(%q)", c.Name)
+		}
+		if !strings.HasPrefix(c.Script, "# catalog:"+c.Name) {
+			t.Errorf("%s: скрипт должен начинаться с метки «# catalog:%s»", c.Name, c.Name)
+		}
+		if !strings.Contains(c.Script, "param($P)") {
+			t.Errorf("%s: скрипт получает параметры аргументом param($P)", c.Name)
+		}
+		if c.Description == "" {
+			t.Errorf("%s: нет описания", c.Name)
+		}
+	}
+	if _, ok := Lookup("произвольная_команда"); ok {
+		t.Error("произвольной команды в каталоге быть не должно")
+	}
+}
+
+func TestCatalog_SystemStatusDoesNotCollectPersonalData(t *testing.T) {
+	// Скрипт чтения не должен собирать пользователей, процессы, файлы и переменные окружения.
+	banned := regexp.MustCompile(`Get-Process|Win32_Process\b|UserName|Get-ChildItem|Get-LocalUser|Win32_LoggedOnUser|` +
+		`Win32_UserAccount|quser|Get-Content|\$env:|Win32_Product`)
+	if m := banned.FindString(SystemStatus.Script); m != "" {
+		t.Errorf("system_status содержит %q", m)
+	}
+}
+
+func TestInvoke_Parameters(t *testing.T) {
+	good := newPublicKeyLine(t)
+	inv, err := InstallServiceKey.Invoke(map[string]string{ParamPublicKey: good + " чужой-комментарий"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ключ нормализуется: комментарий заменён на pc-admin.
+	if got := inv.Params[ParamPublicKey]; got != good+" pc-admin" {
+		t.Errorf("нормализованный ключ: %q", got)
+	}
+	if _, err := SystemStatus.Invoke(nil); err != nil {
+		t.Errorf("system_status без параметров: %v", err)
+	}
+	if _, err := SystemStatus.Invoke(map[string]string{"x": "y"}); err == nil {
+		t.Error("неизвестный параметр должен отклоняться")
+	}
+	if _, err := InstallServiceKey.Invoke(nil); err == nil {
+		t.Error("отсутствующий параметр должен отклоняться")
+	}
+}
+
+func TestValidatePublicKey_CommentIsDropped(t *testing.T) {
+	good := newPublicKeyLine(t)
+	inv, err := InstallServiceKey.Invoke(map[string]string{ParamPublicKey: good + ` "; Remove-Item C:\ ; "`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inv.Params[ParamPublicKey]; strings.Contains(got, "Remove-Item") || !strings.HasSuffix(got, " pc-admin") {
+		t.Errorf("комментарий должен заменяться на pc-admin: %q", got)
+	}
+}
+
+func TestValidatePublicKey_Rejects(t *testing.T) {
+	good := newPublicKeyLine(t)
+	blob := strings.Fields(good)[1]
+	tests := map[string]string{
+		"пусто":           "",
+		"мусор":           "not a key",
+		"другой_тип":      "ssh-rsa " + blob,
+		"опции":           `command="calc" ` + good,
+		"две_строки":      good + "\n" + good,
+		"перевод_строки":  good + "\r\nssh-ed25519 AAAA",
+		"битый_base64":    "ssh-ed25519 !!!!",
+		"подмена_типа":    "ssh-ed25519 " + strings.Replace(blob, "AAAAC3NzaC1lZDI1NTE5", "AAAAB3NzaC1yc2E", 1),
+		"слишком_длинный": good + " " + strings.Repeat("a", 300),
+	}
+	for name, v := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := InstallServiceKey.Invoke(map[string]string{ParamPublicKey: v})
+			if err == nil {
+				t.Fatalf("ключ %q должен быть отклонён", v)
+			}
+			if strings.Contains(err.Error(), "Remove-Item") {
+				t.Error("значение параметра в тексте ошибки")
+			}
+		})
+	}
+}

@@ -31,3 +31,28 @@ func (j jsonResponse) VisitListMachinesResponse(w http.ResponseWriter) error { r
 
 // VisitUpdateMachineResponse пишет ответ.
 func (j jsonResponse) VisitUpdateMachineResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetInfoResponse пишет ответ.
+func (j jsonResponse) VisitGetInfoResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetSSHPublicKeyResponse пишет ответ.
+func (j jsonResponse) VisitGetSSHPublicKeyResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetMachineStatusResponse пишет ответ.
+func (j jsonResponse) VisitGetMachineStatusResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRefreshMachineStatusResponse пишет ответ.
+func (j jsonResponse) VisitRefreshMachineStatusResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRefreshAllMachinesResponse пишет ответ.
+func (j jsonResponse) VisitRefreshAllMachinesResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitInstallMachineKeyResponse пишет ответ.
+func (j jsonResponse) VisitInstallMachineKeyResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitForgetMachineHostKeyResponse пишет ответ.
+func (j jsonResponse) VisitForgetMachineHostKeyResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
