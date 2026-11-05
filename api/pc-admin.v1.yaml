@@ -167,7 +167,11 @@ paths:
       tags: [machines]
       operationId: createMachine
       summary: Добавить машину
-      description: "IP-адрес уникален: машина с таким адресом уже есть — `409 conflict`."
+      description: |
+        IP-адрес уникален: машина с таким адресом уже есть — `409 conflict`. Если включена автоустановка ключа
+        (`auto_install_key` в `/v1/info`) и машина не `read_only`, сервис после добавления в фоне кладёт на неё
+        служебный ключ тем же путём, что `ssh/install-key` (защита, аудит, проверочный вход по ключу); ответ на
+        добавление этого не ждёт. Результат — в `ssh_key_installed` машины и в журнале; неудача машину не удаляет.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Actor"
@@ -210,7 +214,8 @@ paths:
         Колонки: `name`, `ip` (обязательные), `group`, `assignee`, `read_only` (`true`/`false`, `1`/`0`,
         `да`/`нет`). Другие колонки игнорируются. Строка с ошибкой или с уже известным IP пропускается и попадает
         в `errors`/`skipped`; остальные строки применяются (при `dry_run=true` — только проверяются).
-        Существующие машины импорт не меняет. Размер тела ограничен настройкой сервиса.
+        Существующие машины импорт не меняет. Размер тела ограничен настройкой сервиса. Для добавленных машин
+        действует автоустановка служебного ключа (см. `POST /v1/machines`).
       parameters:
         - name: dry_run
           in: query
@@ -1345,7 +1350,7 @@ components:
     Info:
       type: object
       description: Настройки сервиса без секретов.
-      required: [write_mode, deploy_role, ssh_user, key_configured]
+      required: [write_mode, deploy_role, ssh_user, key_configured, auto_install_key]
       properties:
         write_mode:
           type: string
@@ -1361,6 +1366,11 @@ components:
         key_configured:
           type: boolean
           description: Служебный ключ SSH сервиса загружен (`PC_ADMIN_SSH_KEY_FILE`).
+        auto_install_key:
+          type: boolean
+          description: |
+            Служебный ключ кладётся на машину автоматически при добавлении (`PC_ADMIN_AUTO_INSTALL_KEY`): вручную
+            через `POST /v1/machines` и импортом CSV. Требует режима записи `all` и служебного ключа.
     SSHPublicKey:
       type: object
       required: [public_key, fingerprint_sha256]

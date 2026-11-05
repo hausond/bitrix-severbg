@@ -11,6 +11,7 @@ import (
 	"bitrix-auto/libs/go/reqid"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
+	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -80,6 +81,7 @@ func (s *Server) CreateMachine(ctx context.Context, req gen.CreateMachineRequest
 		if err := s.o.Store.CreateMachine(ctx, machine, a); err != nil {
 			return jsonResponse{}, err
 		}
+		s.o.Remote.AutoInstall(remote.Who{Actor: a.Actor, Caller: a.Caller, RequestID: a.RequestID}, []domain.Machine{machine})
 		return newJSON(http.StatusCreated, toMachine(machine))
 	})
 }
@@ -164,8 +166,23 @@ func (s *Server) ImportMachines(ctx context.Context, req gen.ImportMachinesReque
 		for _, i := range issues {
 			out.Errors = append(out.Errors, gen.ImportError{Line: i.Line, Reason: i.Reason})
 		}
+		if !dryRun && created > 0 {
+			s.autoInstallImported(ctx, remote.Who{Actor: a.Actor, Caller: a.Caller, RequestID: a.RequestID}, machines)
+		}
 		return newJSON(http.StatusOK, out)
 	})
+}
+
+// autoInstallImported запускает установку служебного ключа на машины, которые импорт действительно
+// добавил: id новой машины — свежий UUIDv7, поэтому «есть в реестре» значит «создана этим импортом».
+func (s *Server) autoInstallImported(ctx context.Context, who remote.Who, candidates []domain.Machine) {
+	added := make([]domain.Machine, 0, len(candidates))
+	for _, m := range candidates {
+		if _, err := s.o.Store.GetMachine(ctx, m.ID); err == nil {
+			added = append(added, m)
+		}
+	}
+	s.o.Remote.AutoInstall(who, added)
 }
 
 // newMachine собирает машину из проверенных полей: id — UUIDv7, состояние не опрашивалось.

@@ -36,6 +36,9 @@ const (
 	EnvSSHDialTimeout = Prefix + "_SSH_DIAL_TIMEOUT"
 	EnvSSHCmdTimeout  = Prefix + "_SSH_CMD_TIMEOUT"
 	EnvSSHConcurrency = Prefix + "_SSH_CONCURRENCY"
+
+	// EnvAutoInstallKey — при добавлении машины (вручную или импортом CSV) сервис сам кладёт на неё служебный ключ.
+	EnvAutoInstallKey = Prefix + "_AUTO_INSTALL_KEY"
 )
 
 // DefaultAddr — адрес HTTP API по умолчанию: только локальный запуск. В образе
@@ -99,6 +102,9 @@ type Config struct {
 	// DeployRole — роль машины (файл вне репозитория): в роли dev режим записи all запрещён.
 	DeployRole deployrole.Result
 	SSH        SSH
+	// AutoInstallKey — автоматическая установка служебного ключа на добавленные машины. Требует
+	// PC_ADMIN_WRITE_MODE=all и PC_ADMIN_SSH_KEY_FILE (проверяется при старте).
+	AutoInstallKey bool
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -127,6 +133,19 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.SSH, err = loadSSH(getenv); err != nil {
 		return Config{}, err
+	}
+	if v := strings.TrimSpace(getenv(EnvAutoInstallKey)); v != "" {
+		if c.AutoInstallKey, err = strconv.ParseBool(v); err != nil {
+			return Config{}, fmt.Errorf("%s: ожидается true или false", EnvAutoInstallKey)
+		}
+	}
+	if c.AutoInstallKey {
+		switch {
+		case c.Guard.Mode() != domain.WriteAll:
+			return Config{}, fmt.Errorf("%s=true требует %s=all: установка ключа — команда записи", EnvAutoInstallKey, EnvWriteMode)
+		case c.SSH.KeyFile == "":
+			return Config{}, fmt.Errorf("%s=true требует %s: нужен служебный ключ", EnvAutoInstallKey, EnvSSHKeyFile)
+		}
 	}
 	if err := c.validate(); err != nil {
 		return Config{}, err

@@ -263,6 +263,10 @@ type ImportResult struct {
 
 // Info Настройки сервиса без секретов.
 type Info struct {
+	// AutoInstallKey Служебный ключ кладётся на машину автоматически при добавлении (`PC_ADMIN_AUTO_INSTALL_KEY`): вручную
+	// через `POST /v1/machines` и импортом CSV. Требует режима записи `all` и служебного ключа.
+	AutoInstallKey bool `json:"auto_install_key"`
+
 	// DeployRole Роль машины, на которой запущен сервис.
 	DeployRole InfoDeployRole `json:"deploy_role"`
 

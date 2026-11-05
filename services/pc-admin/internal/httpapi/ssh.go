@@ -28,7 +28,7 @@ func (s *Server) GetInfo(_ context.Context, _ gen.GetInfoRequestObject) (gen.Get
 	i := s.o.Info
 	return newJSON(http.StatusOK, gen.Info{
 		WriteMode: gen.InfoWriteMode(i.WriteMode), DeployRole: gen.InfoDeployRole(i.DeployRole),
-		SshUser: i.SSHUser, KeyConfigured: i.PublicKey != "",
+		SshUser: i.SSHUser, KeyConfigured: i.PublicKey != "", AutoInstallKey: i.AutoInstallKey,
 	})
 }
 

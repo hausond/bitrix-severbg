@@ -55,6 +55,8 @@ type Options struct {
 	Guard     domain.Guard
 	// PublicKey — публичный ключ сервиса («ssh-ed25519 … pc-admin»); пусто — не настроен.
 	PublicKey string
+	// AutoInstall — класть служебный ключ на добавленные машины сразу после добавления (AutoInstall).
+	AutoInstall bool
 	// Now — часы; nil — time.Now.
 	Now     func() time.Time
 	Metrics *metrics.Registry
@@ -91,11 +93,17 @@ func New(o Options) (*Service, error) {
 	return &Service{o: o, bg: bg, stop: stop}, nil
 }
 
+// Wait дожидается завершения текущих фоновых задач (опрос, автоустановка ключей), не останавливая сервис.
+func (s *Service) Wait() { s.wg.Wait() }
+
 // Close останавливает фоновый опрос и дожидается его завершения.
 func (s *Service) Close() {
 	s.stop()
 	s.wg.Wait()
 }
+
+// AutoInstallEnabled — установка служебного ключа на добавленные машины включена.
+func (s *Service) AutoInstallEnabled() bool { return s.o.AutoInstall }
 
 // KeyConfigured — служебный ключ сервиса настроен.
 func (s *Service) KeyConfigured() bool { return s.o.PublicKey != "" }

@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"bitrix-auto/libs/go/deployrole"
 )
 
 func TestLoad_SSHDefaults(t *testing.T) {
@@ -87,5 +91,32 @@ func TestSecret_NeverPrinted(t *testing.T) {
 	}
 	if c.SSH.Password.Reveal() != value {
 		t.Error("Reveal должен отдавать значение для подключения")
+	}
+}
+
+func TestLoad_AutoInstallKey(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.AutoInstallKey {
+		t.Fatalf("по умолчанию выключено: %v %v", c.AutoInstallKey, err)
+	}
+	roleFile := filepath.Join(t.TempDir(), "deploy-role")
+	if err := os.WriteFile(roleFile, []byte("reference\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Включена, но нет режима записи all или служебного ключа — сервис не стартует.
+	for name, vars := range map[string]map[string]string{
+		"без_режима_записи": {EnvAutoInstallKey: "true", EnvSSHKeyFile: "/keys/pc-admin"},
+		"без_ключа":         {EnvAutoInstallKey: "true", EnvWriteMode: "all", deployrole.EnvFile: roleFile},
+		"не_булево":         {EnvAutoInstallKey: "да"},
+	} {
+		_, err := Load(env(vars))
+		if err == nil || !strings.Contains(err.Error(), EnvAutoInstallKey) {
+			t.Errorf("%s: ожидалась ошибка с %s: %v", name, EnvAutoInstallKey, err)
+		}
+	}
+	ok, err := Load(env(map[string]string{EnvAutoInstallKey: "true", EnvWriteMode: "all", EnvSSHKeyFile: "/keys/pc-admin",
+		deployrole.EnvFile: roleFile}))
+	if err != nil || !ok.AutoInstallKey {
+		t.Errorf("все условия выполнены: %v %v", ok.AutoInstallKey, err)
 	}
 }
