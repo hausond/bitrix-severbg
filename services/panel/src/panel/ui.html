@@ -1048,6 +1048,7 @@ h2.sec .hintwrap{margin-left:auto}
 
 <nav>
   <button type="button" class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</button>
+  <button type="button" class="navb" data-pv="psoftware" onclick="pgo('psoftware')">Программы</button>
   <button type="button" class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</button>
 </nav>
 
@@ -1087,6 +1088,47 @@ h2.sec .hintwrap{margin-left:auto}
         </table>
       </div>
       <div class="hint" data-no-collapse="1" id="pcHint"></div>
+    </div>
+  </section>
+
+  <section id="v-psoftware" class="view">
+    <div class="panel">
+      <h2 class="sec">Установленное ПО</h2>
+      <div class="toolbar">
+        <input type="search" id="pcSwQuery" placeholder="Название или его часть" style="max-width:340px" onkeydown="if(event.key==='Enter')pcSoftwareSearch(true)">
+        <button class="sm" onclick="pcSoftwareSearch(true)"><svg class="i"><use href="#i-search"/></svg>Найти</button>
+        <span class="sp"></span>
+        <span class="mut" id="pcSwSearchInfo"></span>
+        <button class="sec sm" onclick="pcSoftwareRefreshAll(this)"><svg class="i"><use href="#i-pulse"/></svg>Обновить списки на всех машинах</button>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Название</th>
+              <th style="width:260px">Версии</th>
+              <th style="width:110px">Машин</th>
+            </tr>
+          </thead>
+          <tbody id="pcSwSearchRows"></tbody>
+        </table>
+      </div>
+      <div class="toolbar" style="margin:12px 0 0">
+        <button class="sec sm" id="pcSwMore" style="display:none" onclick="pcSoftwareSearch(false)">Показать ещё</button>
+      </div>
+      <div class="tablebox" id="pcSwMachinesBox" style="display:none;margin-top:14px">
+        <table>
+          <thead>
+            <tr>
+              <th>Машина</th>
+              <th style="width:130px">IP</th>
+              <th style="width:170px">Группа</th>
+              <th style="width:170px">Версия</th>
+            </tr>
+          </thead>
+          <tbody id="pcSwMachineRows"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -1766,6 +1808,7 @@ const PC_ERR_SHORT={
 function pgo(v){
   switchView('pcadmin','pv',v);
   if(v==='pmachines')pcLoad();
+  if(v==='psoftware')pcSoftwareSearch(true);
   if(v==='paudit')pcAuditLoad(true);
 }
 
@@ -1917,6 +1960,111 @@ async function pcRefreshAll(btn){
   [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcLoad()},ms));
 }
 
+/* ---- установленное ПО: карточка машины ---- */
+let PC_SW=[];
+async function pcSwForMachine(id){
+  const box=document.getElementById('pcSwRows');
+  if(!box)return; // карточку уже закрыли или сменили
+  const info=document.getElementById('pcSwInfo');
+  box.innerHTML='<tr><td colspan="4" class="empty">Загрузка…</td></tr>';
+  if(info)info.textContent='';
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id+'/software?limit=500',null,true);
+  if(!box.isConnected)return;
+  PC_SW=(res&&res.items)||[];
+  if(info&&res){
+    const bits=[];
+    if(res.collected_at)bits.push('обновлено: '+pcTime(res.collected_at)+', программ: '+(res.count!=null?res.count:PC_SW.length));
+    else bits.push('данных ещё нет — нажмите «Обновить список»');
+    if(res.error_code)bits.push('последний опрос не удался: '+(PC_ERR[res.error_code]||res.error_code));
+    if(res.truncated)bits.push('список обрезан пределом 5000 записей');
+    info.textContent=bits.join(' · ');
+  }
+  pcSwFilterRows();
+}
+function pcSwFilterRows(){
+  const box=document.getElementById('pcSwRows');
+  if(!box)return;
+  const f=((document.getElementById('pcSwFilter')||{}).value||'').trim().toLowerCase();
+  const rows=PC_SW.filter(it=>!f||(it.name||'').toLowerCase().includes(f));
+  if(!rows.length){
+    const msg=PC_SW.length?'ничего не найдено по фильтру':'данных ещё нет — нажмите «Обновить список»';
+    box.innerHTML='<tr><td colspan="4" class="empty">'+msg+'</td></tr>';
+    return;
+  }
+  box.innerHTML=rows.map(it=>`<tr>
+    <td>${esc(it.name)}</td>
+    <td class="num">${esc(it.version||'—')}${it.arch===32?' <span class="badge b-mut" title="запись из 32-разрядной ветки реестра">x32</span>':''}</td>
+    <td>${esc(it.publisher||'—')}</td>
+    <td class="num">${esc(it.install_date||'—')}</td>
+  </tr>`).join('');
+}
+async function pcSwRefresh(btn,id){
+  await btnLoad(btn,async()=>{
+    await pcCall('/api/v1/pcadmin/machines/'+id+'/software/refresh',{method:'POST'},false);
+  });
+  if(document.getElementById('pcSwRows'))pcSwForMachine(id);
+}
+
+/* ---- установленное ПО: поиск по всем машинам ---- */
+let PC_SW_ITEMS=[],PC_SW_CURSOR=null;
+async function pcSoftwareSearch(reset){
+  const tb=document.getElementById('pcSwSearchRows');
+  if(!tb)return;
+  if(reset){
+    PC_SW_ITEMS=[];PC_SW_CURSOR=null;
+    tb.innerHTML='<tr><td colspan="3" class="empty">Загрузка…</td></tr>';
+    const mb=document.getElementById('pcSwMachinesBox');
+    if(mb)mb.style.display='none';
+  }
+  const params=new URLSearchParams({limit:'50'});
+  const q=((document.getElementById('pcSwQuery')||{}).value||'').trim();
+  if(q)params.set('q',q);
+  if(PC_SW_CURSOR)params.set('cursor',PC_SW_CURSOR);
+  const res=await pcCall('/api/v1/pcadmin/software?'+params.toString(),null,true);
+  if(!tb.isConnected)return;
+  const info=document.getElementById('pcSwSearchInfo');
+  const more=document.getElementById('pcSwMore');
+  if(!res){tb.innerHTML='<tr><td colspan="3" class="empty">Не удалось получить список.</td></tr>';if(more)more.style.display='none';return}
+  const items=res.items||[];
+  PC_SW_ITEMS=PC_SW_ITEMS.concat(items);
+  PC_SW_CURSOR=res.next_cursor||null;
+  if(more)more.style.display=PC_SW_CURSOR?'':'none';
+  tb.innerHTML=PC_SW_ITEMS.map(it=>{
+    const vers=(it.versions||[]).map(v=>esc(v.version||'—')+' <span class="mut">('+v.machines+')</span>').join(', ');
+    return `<tr style="cursor:pointer" title="на каких машинах установлена" onclick="pcSwMachines(${jsArg(it.name)})">
+      <td>${esc(it.name)}</td>
+      <td>${vers||'—'}</td>
+      <td class="num">${it.machines}</td>
+    </tr>`;
+  }).join('')||'<tr><td colspan="3" class="empty">данных ещё нет — нажмите «Обновить списки на всех машинах» или измените запрос.</td></tr>';
+  if(info)info.textContent=PC_SW_ITEMS.length?'программ: '+PC_SW_ITEMS.length:'';
+}
+async function pcSwMachines(name){
+  const box=document.getElementById('pcSwMachinesBox'),tb=document.getElementById('pcSwMachineRows');
+  if(!box||!tb)return;
+  box.style.display='';
+  tb.innerHTML='<tr><td colspan="4" class="empty">Загрузка…</td></tr>';
+  const params=new URLSearchParams({name:name});
+  const res=await pcCall('/api/v1/pcadmin/software/machines?'+params.toString(),null,false);
+  if(!tb.isConnected)return;
+  const list=(res&&res.items)||[];
+  tb.innerHTML=list.map(m=>`<tr>
+    <td><a href="#" onclick="pcOpenMachine(${jsArg(m.id)});return false">${esc(m.name)}</a></td>
+    <td class="num">${esc(m.ip)}</td>
+    <td>${esc(m.group||'—')}</td>
+    <td class="num">${esc(m.version||'—')}</td>
+  </tr>`).join('');
+  box.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+async function pcSoftwareRefreshAll(btn){
+  if(!confirm('Обновить список установленного ПО на всех машинах? Опрос идёт в фоне и записывается в журнал.'))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/software/refresh',{method:'POST'},false));
+  if(!res)return;
+  const info=document.getElementById('pcSwSearchInfo');
+  if(info)info.textContent='опрос запущен: машин — '+res.machines+', списки появятся по мере готовности…';
+  [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcSoftwareSearch(true)},ms));
+}
+
 /* ---- карточка машины ---- */
 function pcShowModal(html){
   document.getElementById('pcModalBox').innerHTML=html;
@@ -1967,6 +2115,28 @@ async function pcOpenMachine(id){
     </div>
     <div class="modal-meta">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)}</div>
     ${body}
+    <div id="pc-sw-block" style="margin-top:14px">
+      <div class="toolbar">
+        <b>Программы</b>
+        <input type="search" id="pcSwFilter" placeholder="фильтр по названию" style="max-width:260px" oninput="pcSwFilterRows()">
+        <span class="sp"></span>
+        <span class="mut" id="pcSwInfo"></span>
+        <button class="sm sec" onclick="pcSwRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить список</button>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Название</th>
+              <th style="width:140px">Версия</th>
+              <th style="width:220px">Издатель</th>
+              <th style="width:130px">Дата установки</th>
+            </tr>
+          </thead>
+          <tbody id="pcSwRows"></tbody>
+        </table>
+      </div>
+    </div>
     <div class="toolbar" style="margin-top:14px">
       <button class="sm" onclick="pcRefreshFromModal(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Опросить сейчас</button>
       ${keyBtn}
@@ -1975,6 +2145,7 @@ async function pcOpenMachine(id){
       <button class="sm sec" onclick="pcOpenForm(${jsArg(m.id)})">Изменить</button>
       <button class="sm danger" onclick="pcDelete(${jsArg(m.id)})">Удалить из реестра</button>
     </div>`);
+  pcSwForMachine(id);
 }
 
 async function pcRefreshFromModal(btn,id){

@@ -326,3 +326,120 @@ def test_token_not_in_responses(env: tuple[TestClient, Store, Upstream, AuthMana
     login(client, "testadmin", "example-password")
     for path in ("/info", "/machines", "/audit"):
         assert PC_TOKEN not in client.get("/api/v1/pcadmin" + path).text
+
+
+# --- установленное ПО ----------------------------------------------------------------------------
+SOFTWARE_CASES = [
+    ("get", f"/machines/{MACHINE_ID}/software", "GET", f"/v1/machines/{MACHINE_ID}/software"),
+    ("post", f"/machines/{MACHINE_ID}/software/refresh", "POST", f"/v1/machines/{MACHINE_ID}/software/refresh"),
+    ("post", "/software/refresh", "POST", "/v1/software/refresh"),
+    ("get", "/software", "GET", "/v1/software"),
+    ("get", "/software/machines?name=Example", "GET", "/v1/software/machines"),
+]
+
+
+def test_software_endpoints_map_to_pc_admin_paths(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, _, upstream, _ = env
+    for user, password in (("testadmin", "example-password"), ("ivan.petrov", "example-pcadmin-password")):
+        login(client, user, password)
+        for method, path, up_method, up_path in SOFTWARE_CASES:
+            resp = getattr(client, method)("/api/v1/pcadmin" + path)
+            assert resp.status_code in (200, 202), (user, path, resp.text)
+            last = upstream.requests[-1]
+            assert (last.method, last.url.path) == (up_method, up_path), path
+            assert last.headers["authorization"] == f"Bearer {PC_TOKEN}"
+            assert last.headers["x-actor"] == user
+            # Опросы ПО, как и опрос состояния, ключа идемпотентности не требуют (контракт pc-admin).
+            assert "idempotency-key" not in last.headers
+    # Общий опрос отвечает 202, как pc-admin.
+    upstream.responses[("POST", "/v1/software/refresh")] = httpx.Response(202, json={"machines": 3})
+    resp = client.post("/api/v1/pcadmin/software/refresh")
+    assert resp.status_code == 202 and resp.json() == {"machines": 3}
+
+
+def test_software_roles(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, _, upstream, _ = env
+    for method, path, _, _ in SOFTWARE_CASES:
+        assert getattr(client, method)("/api/v1/pcadmin" + path).status_code == 401, path
+    login(client, "testoperator", "example-operator-password")
+    for method, path, _, _ in SOFTWARE_CASES:
+        assert getattr(client, method)("/api/v1/pcadmin" + path).status_code == 403, path
+    assert upstream.requests == []
+
+
+def test_software_query_params_are_passed(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, _, upstream, _ = env
+    login(client, "testadmin", "example-password")
+    client.get(
+        f"/api/v1/pcadmin/machines/{MACHINE_ID}/software", params={"q": "100% Free_Tool", "limit": 9999, "cursor": "50"}
+    )
+    q = upstream.requests[-1].url.params
+    assert q["q"] == "100% Free_Tool" and q["limit"] == "500" and q["cursor"] == "50"
+    client.get("/api/v1/pcadmin/software", params={"q": "офис"})
+    q = upstream.requests[-1].url.params
+    assert q["q"] == "офис" and q["limit"] == "50" and "cursor" not in q
+    client.get("/api/v1/pcadmin/software/machines", params={"name": "Пример Офис", "version": ""})
+    q = upstream.requests[-1].url.params
+    assert q["name"] == "Пример Офис" and q["version"] == ""
+    client.get("/api/v1/pcadmin/software/machines", params={"name": "Пример Офис"})
+    assert "version" not in upstream.requests[-1].url.params
+
+
+def test_software_invalid_machine_id_does_not_reach_upstream(
+    env: tuple[TestClient, Store, Upstream, AuthManager],
+) -> None:
+    client, _, upstream, _ = env
+    login(client, "testadmin", "example-password")
+    assert client.get("/api/v1/pcadmin/machines/zzz/software").status_code == 400
+    assert client.post("/api/v1/pcadmin/machines/zzz/software/refresh").status_code == 400
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize(("status", "code"), [(404, "not_found"), (409, "conflict"), (400, "validation_failed")])
+def test_software_upstream_problem_is_passed_through(
+    env: tuple[TestClient, Store, Upstream, AuthManager], status: int, code: str
+) -> None:
+    client, _, upstream, _ = env
+    login(client, "testadmin", "example-password")
+    upstream.responses[("POST", "/v1/software/refresh")] = problem(status, code, "подробности")
+    resp = client.post("/api/v1/pcadmin/software/refresh")
+    assert resp.status_code == status and resp.json()["code"] == code and resp.json()["detail"] == "подробности"
+
+
+def test_software_refresh_is_audited_without_values(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, store, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    upstream.responses[("POST", f"/v1/machines/{MACHINE_ID}/software/refresh")] = httpx.Response(
+        200, json={"machine_id": MACHINE_ID, "count": 1, "items": [{"name": "Секретная Программа"}]}
+    )
+    client.post(f"/api/v1/pcadmin/machines/{MACHINE_ID}/software/refresh")
+    client.post("/api/v1/pcadmin/software/refresh")
+    client.get(f"/api/v1/pcadmin/machines/{MACHINE_ID}/software", params={"q": "Секретная"})
+    client.get("/api/v1/pcadmin/software", params={"q": "Секретная"})
+    rows = store.db.execute(
+        "SELECT user_login, action, resource_id, details FROM audit_log WHERE action LIKE 'pcadmin_%'"
+    ).fetchall()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("ivan.petrov", "pcadmin_software_refresh", MACHINE_ID),
+        ("ivan.petrov", "pcadmin_software_refresh_all", ""),
+    ]
+    blob = " ".join(str(c) for r in rows for c in r)
+    assert "Секретная" not in blob and PC_TOKEN not in blob
+
+
+def test_ui_has_software_blocks() -> None:
+    from panel import main as panel_main
+
+    ui = (Path(panel_main.__file__).parent / "ui.html").read_text(encoding="utf-8")
+    for needle in (
+        'data-pv="psoftware"',
+        'id="v-psoftware"',
+        'id="pc-sw-block"',
+        "/api/v1/pcadmin/software",
+        "/api/v1/pcadmin/software/machines",
+        "/software/refresh",
+        "Обновить список",
+        "Обновить списки на всех машинах",
+        "данных ещё нет",
+    ):
+        assert needle in ui, needle

@@ -170,6 +170,62 @@ def forget_host_key(machine_id: str, req: Request, session: Session, pc: Pc, sto
     return _call(pc, session, "POST", f"/v1/machines/{mid}/ssh/forget-host-key", idempotency_action="forget-host-key")
 
 
+# --- установленное ПО (только чтение; опрос по SSH — по кнопке) -------------------------------------
+def _software_params(q: str | None, limit: int, cursor: str | None) -> dict[str, Any]:
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if q is not None:
+        params["q"] = q
+    if cursor:
+        params["cursor"] = cursor
+    return params
+
+
+@router.get("/machines/{machine_id}/software")
+def machine_software(
+    machine_id: str,
+    session: Session,
+    pc: Pc,
+    q: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> Any:
+    mid = _machine_id(machine_id)
+    return _call(pc, session, "GET", f"/v1/machines/{mid}/software", params=_software_params(q, limit, cursor))
+
+
+@router.post("/machines/{machine_id}/software/refresh")
+def refresh_machine_software(machine_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    mid = _machine_id(machine_id)
+    # В аудит панели — только действие и машина: списков и названий программ там нет.
+    _audit(store, session, req, "pcadmin_software_refresh", mid)
+    return _call(pc, session, "POST", f"/v1/machines/{mid}/software/refresh")
+
+
+@router.post("/software/refresh", status_code=202)
+def refresh_all_software(req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    _audit(store, session, req, "pcadmin_software_refresh_all")
+    return _call(pc, session, "POST", "/v1/software/refresh")
+
+
+@router.get("/software")
+def search_software(
+    session: Session,
+    pc: Pc,
+    q: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> Any:
+    return _call(pc, session, "GET", "/v1/software", params=_software_params(q, limit, cursor))
+
+
+@router.get("/software/machines")
+def software_machines(session: Session, pc: Pc, name: str, version: str | None = None) -> Any:
+    params: dict[str, Any] = {"name": name}
+    if version is not None:
+        params["version"] = version
+    return _call(pc, session, "GET", "/v1/software/machines", params=params)
+
+
 # --- журнал --------------------------------------------------------------------------------------
 @router.get("/audit")
 def audit(

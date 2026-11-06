@@ -1339,6 +1339,147 @@ paths:
         '404':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/machines/{machine_id}/software:
+    get:
+      tags: [PcAdmin]
+      summary: Последний сохранённый список установленного ПО машины (по SSH не ходит)
+      description: >
+        Проксирует GET /v1/machines/{id}/software сервиса pc-admin.
+        В ответе collected_at (когда был опрос), count и truncated (список обрезан пределом 5000 записей).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Фильтр по названию программы (подстрока без учёта регистра)
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/software/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить список установленного ПО одной машины по SSH
+      description: >
+        Проксирует POST /v1/machines/{id}/software/refresh. Чтение: режим записи pc-admin не ограничивает,
+        машина в read_only опрашивается. Каждый опрос пишется в аудит панели (действие и машина, без списков ПО).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/software/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить списки ПО на всех машинах в фоне
+      description: >
+        Проксирует POST /v1/software/refresh. Отвечает 202 сразу; повторный запуск, пока идёт опрос, — 409.
+        Офлайн-машины и машины с ошибкой пропускаются с записью причины.
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/software:
+    get:
+      tags: [PcAdmin]
+      summary: Поиск программ по всем машинам (сгруппировано по названию)
+      description: >
+        Проксирует GET /v1/software. Для каждой найденной программы — список версий и число машин.
+        Поиск по подстроке названия без учёта регистра.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока названия программы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/software/machines:
+    get:
+      tags: [PcAdmin]
+      summary: На каких машинах установлена программа
+      description: >
+        Проксирует GET /v1/software/machines. Название и, при необходимости, версия — параметры запроса.
+        Ответ — машины (id, name, ip, group) с указанием версии. Ответственного (assignee) в ответе нет.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Точное название программы (регистр учитывается)
+        - name: version
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Только машины с этой версией программы
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /pcadmin/audit:
     get:
       tags: [PcAdmin]
