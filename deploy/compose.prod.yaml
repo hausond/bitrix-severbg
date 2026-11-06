@@ -26,12 +26,23 @@ services:
   # Приватный ключ — файл на эталоне вне git и образа: %ProgramData%\bitrix-auto\pc-admin\service_key
   # (создаётся один раз командой pc-admin ssh-keygen, см. README); release.ps1 передаёт путь в
   # PC_ADMIN_KEY_HOST_FILE. Без файла боевой выкат остановится. Машины с read_only ключ не получают.
+  # Пароли машин в базе хранятся шифрованными (AES-256-GCM); ключ шифрования — тоже файл вне git и образа:
+  # %ProgramData%\bitrix-auto\pc-admin\secret_key (создаётся один раз командой pc-admin secret-keygen, см. README);
+  # release.ps1 передаёт путь в PC_ADMIN_SECRET_HOST_FILE. Без файла боевой выкат остановится: иначе пароль
+  # машине задать было бы нельзя, а уже сохранённые остались бы открытым текстом.
   pc-admin:
     environment:
       PC_ADMIN_WRITE_MODE: "all"
       PC_ADMIN_AUTO_INSTALL_KEY: "true"
       PC_ADMIN_SSH_KEY_FILE: /run/secrets/pc-admin-ssh-key
+      PC_ADMIN_SECRET_KEY_FILE: /run/secrets/pc-admin-secret-key
     volumes:
+      - type: bind
+        source: "${PC_ADMIN_SECRET_HOST_FILE:?encryption key file is missing - create it with pc-admin secret-keygen, see deploy/README.md}"
+        target: /run/secrets/pc-admin-secret-key
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: "${PC_ADMIN_KEY_HOST_FILE:?service key file is missing - create it with pc-admin ssh-keygen, see deploy/README.md}"
         target: /run/secrets/pc-admin-ssh-key

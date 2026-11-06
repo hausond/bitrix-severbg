@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // драйвер "sqlite"
+
+	"bitrix-auto/services/pc-admin/internal/secretbox"
 )
 
 //go:embed migrations/*.sql
@@ -22,11 +24,19 @@ var migrations embed.FS
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+	// box шифрует пароли машин; nil — ключ шифрования не задан (пароль машине не задать).
+	box *secretbox.Box
 }
+
+// Option — необязательная настройка Open.
+type Option func(*Store)
+
+// WithSecretBox включает шифрование паролей машин в базе.
+func WithSecretBox(b *secretbox.Box) Option { return func(s *Store) { s.box = b } }
 
 // Open открывает базу (создаёт файл при необходимости) и применяет миграции.
 // now — часы (для тестов); nil — time.Now.
-func Open(ctx context.Context, path string, now func() time.Time) (*Store, error) {
+func Open(ctx context.Context, path string, now func() time.Time, opts ...Option) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("не задан путь к базе")
 	}
@@ -45,6 +55,9 @@ func Open(ctx context.Context, path string, now func() time.Time) (*Store, error
 	// Одна запись за раз: SQLite всё равно сериализует запись, а так нет SQLITE_BUSY.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, now: now}
+	for _, o := range opts {
+		o(s)
+	}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err

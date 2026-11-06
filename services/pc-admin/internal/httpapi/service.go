@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strconv"
 
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
 )
@@ -25,6 +26,11 @@ func (s *Server) GetReadyz(ctx context.Context, _ gen.GetReadyzRequestObject) (g
 		out.Status, status = gen.Unavailable, http.StatusServiceUnavailable
 	}
 	out.Checks = []gen.ReadinessCheck{check}
+	// Старые пароли открытым текстом (ключа шифрования нет) — предупреждение, не ошибка.
+	if n, err := s.o.Store.CountLegacyPasswords(ctx); err == nil && n > 0 {
+		warn := "пароли машин хранятся открытым текстом: " + strconv.Itoa(n) + " шт.; задайте PC_ADMIN_SECRET_KEY"
+		out.Checks = append(out.Checks, gen.ReadinessCheck{Name: "secrets", Ok: true, Detail: &warn})
+	}
 	return newJSON(status, out)
 }
 

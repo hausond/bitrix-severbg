@@ -110,10 +110,20 @@ func (s *Store) ClearHostKey(ctx context.Context, machineID string, now time.Tim
 }
 
 // MarkKeyInstalled ставит ssh_key_installed = 1 (ключ установлен и проверен входом
-// по ключу) и пишет аудит в одной транзакции. Нет машины — ErrNotFound.
+// по ключу), стирает пароль машины (ssh_password = NULL: вход дальше идёт по ключу) и
+// пишет аудит в одной транзакции. Если пароль был — вторая запись аудита фиксирует
+// только факт стирания, без значения. Нет машины — ErrNotFound.
 func (s *Store) MarkKeyInstalled(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, "UPDATE machines SET ssh_key_installed = 1, updated_at = ? WHERE id = ?",
+		var hadPassword int
+		err := tx.QueryRowContext(ctx, "SELECT ssh_password IS NOT NULL FROM machines WHERE id = ?", machineID).Scan(&hadPassword)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("отметка об установке ключа: %w", err)
+		}
+		res, err := tx.ExecContext(ctx, "UPDATE machines SET ssh_key_installed = 1, ssh_password = NULL, updated_at = ? WHERE id = ?",
 			formatTime(now), machineID)
 		if err != nil {
 			return fmt.Errorf("отметка об установке ключа: %w", err)
@@ -121,6 +131,14 @@ func (s *Store) MarkKeyInstalled(ctx context.Context, machineID string, now time
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrNotFound
 		}
-		return appendAudit(ctx, tx, a, machineID, now)
+		if err := appendAudit(ctx, tx, a, machineID, now); err != nil {
+			return err
+		}
+		if hadPassword == 0 {
+			return nil
+		}
+		erased := a
+		erased.Detail = "пароль машины стёрт после установки ключа"
+		return appendAudit(ctx, tx, erased, machineID, now)
 	})
 }

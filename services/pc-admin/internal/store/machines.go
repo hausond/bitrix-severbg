@@ -43,11 +43,15 @@ type MachineFilter struct {
 // CreateMachine добавляет машину и пишет запись аудита в одной транзакции.
 // Занятый IP — ErrIPTaken.
 func (s *Store) CreateMachine(ctx context.Context, m domain.Machine, a domain.AuditRecord) error {
+	pw, err := s.sealPassword(m.SSHPassword)
+	if err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO machines
 			(id, name, ip, group_name, assignee, is_read_only, ssh_password, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), secretOrNil(m.SSHPassword),
+			m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), nullString(pw),
 			formatTime(m.CreatedAt), formatTime(m.UpdatedAt)); err != nil {
 			return mapWriteError(err)
 		}
@@ -110,6 +114,15 @@ func (s *Store) UpdateMachine(ctx context.Context, id string, p domain.MachinePa
 			return err
 		}
 		applyPatch(&m, p)
+		// Столбец пароля: из PATCH — шифруем новое значение (пустое сбрасывает), иначе
+		// остаётся прочитанное из базы значение как есть (повторно не шифруется).
+		if p.Password != nil {
+			pw, err := s.sealPassword(m.SSHPassword)
+			if err != nil {
+				return err
+			}
+			m.SSHPassword = domain.Secret(pw)
+		}
 		m.UpdatedAt = now.UTC()
 		if _, err := tx.ExecContext(ctx, `UPDATE machines
 			SET name = ?, ip = ?, group_name = ?, assignee = ?, is_read_only = ?, ssh_password = ?, updated_at = ? WHERE id = ?`,
@@ -158,10 +171,14 @@ func (s *Store) ImportMachines(ctx context.Context, ms []domain.Machine, dryRun 
 			if dryRun {
 				continue
 			}
+			pw, err := s.sealPassword(m.SSHPassword)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO machines
 				(id, name, ip, group_name, assignee, is_read_only, ssh_password, created_at, updated_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), secretOrNil(m.SSHPassword),
+				m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), nullString(pw),
 				formatTime(m.CreatedAt), formatTime(m.UpdatedAt)); err != nil {
 				return mapWriteError(err)
 			}

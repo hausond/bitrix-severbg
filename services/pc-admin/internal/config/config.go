@@ -14,6 +14,7 @@ import (
 
 	"bitrix-auto/libs/go/deployrole"
 	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/secretbox"
 )
 
 // Prefix — префикс переменных окружения сервиса.
@@ -35,6 +36,11 @@ const (
 	EnvSSHDialTimeout = Prefix + "_SSH_DIAL_TIMEOUT"
 	EnvSSHCmdTimeout  = Prefix + "_SSH_CMD_TIMEOUT"
 	EnvSSHConcurrency = Prefix + "_SSH_CONCURRENCY"
+
+	// EnvSecretKey и EnvSecretKeyFile — ключ шифрования паролей машин в базе (32 байта в base64): значением
+	// или файлом. Задают одно из двух; нет ни того ни другого — пароль машине задать нельзя.
+	EnvSecretKey     = Prefix + "_SECRET_KEY"
+	EnvSecretKeyFile = Prefix + "_SECRET_KEY_FILE"
 
 	// EnvAutoInstallKey — при добавлении машины (вручную или импортом CSV) сервис сам кладёт на неё служебный ключ.
 	EnvAutoInstallKey = Prefix + "_AUTO_INSTALL_KEY"
@@ -85,6 +91,8 @@ type Config struct {
 	// AutoInstallKey — автоматическая установка служебного ключа на добавленные машины. Требует
 	// PC_ADMIN_WRITE_MODE=all и PC_ADMIN_SSH_KEY_FILE (проверяется при старте).
 	AutoInstallKey bool
+	// Secrets — шифрование паролей машин в базе; nil — ключ не задан. Значение ключа в Config не хранится.
+	Secrets *secretbox.Box
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -127,6 +135,9 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%s=true требует %s: нужен служебный ключ", EnvAutoInstallKey, EnvSSHKeyFile)
 		}
 	}
+	if c.Secrets, err = loadSecrets(getenv); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -135,6 +146,29 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// loadSecrets читает ключ шифрования паролей машин. Ошибка называет параметр, но не значение.
+func loadSecrets(getenv func(string) string) (*secretbox.Box, error) {
+	val := strings.TrimSpace(getenv(EnvSecretKey))
+	file := strings.TrimSpace(getenv(EnvSecretKeyFile))
+	switch {
+	case val != "" && file != "":
+		return nil, fmt.Errorf("%s и %s заданы вместе: нужно одно из двух", EnvSecretKey, EnvSecretKeyFile)
+	case val != "":
+		b, err := secretbox.ParseKey(val)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", EnvSecretKey, err)
+		}
+		return b, nil
+	case file != "":
+		b, err := secretbox.LoadKeyFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", EnvSecretKeyFile, err)
+		}
+		return b, nil
+	}
+	return nil, nil
 }
 
 func loadSSH(getenv func(string) string) (SSH, error) {

@@ -67,7 +67,7 @@ func (s *Service) InstallKey(ctx context.Context, who Who, m domain.Machine) (do
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "служебный ключ сервиса не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrKeyNotConfigured}
 	}
-	auth, ok := s.authFor(m)
+	auth, pw, ok := s.authFor(m)
 	if !ok {
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "SSH не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrNotConfigured}
@@ -81,7 +81,7 @@ func (s *Service) InstallKey(ctx context.Context, who Who, m domain.Machine) (do
 	s.auditResult(ctx, who, m.ID, domain.ResultOK, "начато")
 
 	start := s.o.Now()
-	res, err := s.o.Transport.Run(ctx, target(m, auth, m.SSHHostKeySHA256), inv.Command.Script, inv.Params)
+	res, err := s.o.Transport.Run(ctx, target(m, auth, pw, m.SSHHostKeySHA256), inv.Command.Script, inv.Params)
 	s.pinHostKey(ctx, m, res)
 	if err != nil {
 		code := codeOf(err)
@@ -129,7 +129,7 @@ func (s *Service) verifyAndMark(ctx context.Context, who Who, m domain.Machine, 
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "проверочный вход невозможен: ключ не загружен")
 		return &VerifyError{Err: &sshx.Error{Code: sshx.CodeNotConfigured}}
 	}
-	res, err := s.o.Transport.Run(ctx, target(m, sshx.AuthKey, hostKey), catalog.SystemStatus.Script, nil)
+	res, err := s.o.Transport.Run(ctx, target(m, sshx.AuthKey, "", hostKey), catalog.SystemStatus.Script, nil)
 	if err != nil {
 		code := codeOf(err)
 		s.observe(catalog.SystemStatus.Name, code, start)

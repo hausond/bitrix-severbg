@@ -108,14 +108,22 @@ padding:10px 14px;min-width:120px}
   border:1px solid var(--line);background:var(--card2)}
 .faceimg:hover{border-color:#4a6fa5}
 
-/* прогресс загрузки данных (верхняя полоса) */
-.progress{position:fixed;top:0;left:0;height:3px;width:100%;z-index:100000;
-  pointer-events:none;opacity:0;transition:opacity .2s ease}
-.progress.active{opacity:1}
-.progress .bar{height:100%;width:35%;border-radius:0 3px 3px 0;
-  background:linear-gradient(90deg,var(--acc),#8fc0ff)}
-.progress.active .bar{animation:pgslide 1s linear infinite}
-@keyframes pgslide{0%{margin-left:-35%}100%{margin-left:100%}}
+/* прогресс загрузки — инлайн, рядом с кнопкой (в стиле панели) */
+.pg{display:none;align-items:center;gap:8px;vertical-align:middle;
+  background:var(--card2);border:1px solid var(--line);border-radius:9px;
+  padding:5px 10px;margin-left:9px}
+.pg.on{display:inline-flex}
+.pgtrack{width:120px;height:8px;background:#0d141e;border:1px solid var(--line);
+  border-radius:6px;overflow:hidden}
+.pgbar{height:100%;width:0;border-radius:6px;
+  background:linear-gradient(90deg,var(--acc),#8fc0ff);
+  transition:width .12s linear}
+.pgpct{font-size:12px;color:var(--mut);min-width:40px;
+  font-variant-numeric:tabular-nums;text-align:right}
+.pg.done .pgbar{background:linear-gradient(90deg,#1f8f52,var(--ok))}
+.pg.done .pgpct{color:var(--ok)}
+.pg.err .pgbar{background:linear-gradient(90deg,#8f2020,var(--err))}
+.pg.err .pgpct{color:var(--err)}
 
 /* подсказки: иконка «?» с всплывающим текстом */
 .hintwrap{position:relative;display:inline-flex;align-items:center;margin-top:8px}
@@ -131,8 +139,6 @@ padding:10px 14px;min-width:120px}
 .hintpop b{color:#fff}
 .hintwrap:hover .hintpop,.hinticon:focus+.hintpop{display:block}
 </style></head><body>
-
-<div class="progress" id="progress"><div class="bar"></div></div>
 
 <header>
   <div class="brand" id="brand">🅿️ Центр управления</div>
@@ -921,32 +927,81 @@ function apiUrl(u){
   }
   return u;
 }
-/* ---- прогресс загрузки данных ---- */
-let _pgCount = 0;
-function progressStart(){
-  _pgCount++;
-  const el = document.getElementById('progress');
-  if (el) el.classList.add('active');
-}
-function progressStop(){
-  _pgCount = Math.max(0, _pgCount - 1);
-  if (_pgCount === 0){
-    const el = document.getElementById('progress');
-    if (el) el.classList.remove('active');
+/* ---- прогресс загрузки: инлайн-индикатор рядом с кнопкой ---- */
+function _pgEl(btn){
+  if(!btn) return null;
+  let el = btn.nextElementSibling;
+  if(!el || !el.classList || !el.classList.contains('pg')){
+    el = document.createElement('span');
+    el.className = 'pg';
+    el.innerHTML = '<span class="pgtrack"><span class="pgbar"></span></span>'
+                 + '<span class="pgpct">0%</span>';
+    btn.insertAdjacentElement('afterend', el);
   }
+  return el;
 }
-/* кнопка с локальным прогрессом: btnLoad(btn, fn) — блокирует кнопку и
-   показывает «загрузка…», пока выполняется асинхронная fn(). */
+function pgSet(el, pct, state){
+  if(!el) return;
+  el.classList.add('on');
+  el.classList.remove('done','err');
+  if(state) el.classList.add(state);
+  const bar = el.querySelector('.pgbar'), p = el.querySelector('.pgpct');
+  if(bar) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  if(p) p.textContent = Math.round(pct) + '%';
+}
+function pgHide(el){ if(el) el.classList.remove('on','done','err'); }
+
+/* запрос через XHR — даёт реальный процент получения данных */
+function xhrJson(url, opts, onPct){
+  return new Promise((resolve, reject)=>{
+    const x = new XMLHttpRequest();
+    x.open((opts&&opts.method)||'GET', url, true);
+    const headers = (opts&&opts.headers)||{};
+    Object.keys(headers).forEach(k=>{ try{ x.setRequestHeader(k, headers[k]); }catch(e){} });
+    let body = (opts&&opts.body!=null)?opts.body:null;
+    if(body && !(typeof FormData!=='undefined' && body instanceof FormData)
+            && typeof body!=='string'){
+      try{ x.setRequestHeader('Content-Type','application/json'); }catch(e){}
+      body = JSON.stringify(body);
+    }
+    if(onPct) x.onprogress = e => {
+      if(e.lengthComputable && e.total) onPct(100 * e.loaded / e.total); else onPct(50);
+    };
+    x.onload = ()=>{
+      if(onPct) onPct(100);
+      let data=null; try{ data = x.responseText?JSON.parse(x.responseText):null; }catch(e){ data=null; }
+      resolve({status:x.status, data});
+    };
+    x.onerror = ()=>reject(new Error('network_error'));
+    x.send(body);
+  });
+}
+
+/* _pgActive — индикатор кнопки, для которой сейчас идёт запрос (ставит btnLoad). */
+let _pgActive = null;
+/* кнопка с локальным прогрессом рядом с ней (как в установщиках, но в стиле панели) */
 async function btnLoad(btn, fn){
   const b = (typeof btn === 'string') ? document.getElementById(btn) : btn;
-  const prev = b ? b.dataset.prev || b.textContent : '';
-  if (b){ b.dataset.prev = b.textContent; b.disabled = true; b.textContent = '⏳ загрузка…'; }
-  progressStart();
+  const el = _pgEl(b);
+  const prev = b ? b.textContent : '';
+  if (b) b.disabled = true;
+  pgSet(el, 0);
+  const saved = _pgActive;
+  _pgActive = el;
   try {
-    return await fn();
+    const res = await fn();
+    pgSet(el, 100, 'done');
+    if (b) b.textContent = prev;
+    setTimeout(()=>pgHide(el), 1200);
+    return res;
+  } catch(e){
+    pgSet(el, 100, 'err');
+    if (b) b.textContent = prev;
+    setTimeout(()=>pgHide(el), 2500);
+    throw e;
   } finally {
-    progressStop();
-    if (b){ b.disabled = false; b.textContent = prev; }
+    _pgActive = saved;
+    if (b) b.disabled = false;
   }
 }
 async function j(u,opt){
@@ -955,25 +1010,21 @@ async function j(u,opt){
     headers['X-Request-ID'] = 'ui-' + Math.random().toString(36).substring(2, 10);
   }
   const opts = Object.assign({}, opt, { headers });
-  progressStart();
-  let r;
-  try {
-    r = await fetch(apiUrl(u), opts);
-  } finally {
-    progressStop();
-  }
-  if (r.status === 401 && !u.includes('/auth/')) {
+  const holder = _pgActive;
+  if (holder) pgSet(holder, 0);
+  const resp = await xhrJson(apiUrl(u), opts, holder ? (p=>pgSet(holder, p)) : null);
+  if (resp.status === 401 && !u.includes('/auth/')) {
     CURRENT_USER = null;
     renderUserBadge();
     showLoginModal('Сессия истекла или требуется авторизация');
     throw new Error('Unauthorized');
   }
-  if (r.status === 403) {
-    const errData = await r.json().catch(() => ({}));
-    alert('⛔ Доступ ограничен: ' + (errData.detail || 'Недостаточно прав для выполнения действия'));
+  if (resp.status === 403) {
+    const detail = (resp.data && resp.data.detail) || 'Недостаточно прав для выполнения действия';
+    alert('⛔ Доступ ограничен: ' + detail);
     throw new Error('Forbidden');
   }
-  return r.json();
+  return resp.data;
 }
 
 /* ---- сворачивание статических подсказок в иконку «?» ---- */

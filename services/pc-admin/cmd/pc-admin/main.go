@@ -3,6 +3,7 @@
 //	pc-admin [-env-file .env]          запустить сервис
 //	pc-admin healthcheck [-env-file …] проверить /healthz (для HEALTHCHECK в Docker)
 //	pc-admin ssh-keygen -out <файл>    создать служебный ключ ed25519 и напечатать публичную часть
+//	pc-admin secret-keygen -out <файл> создать ключ шифрования паролей машин (PC_ADMIN_SECRET_KEY_FILE)
 package main
 
 import (
@@ -24,6 +25,7 @@ import (
 
 	"bitrix-auto/services/pc-admin/internal/app"
 	"bitrix-auto/services/pc-admin/internal/config"
+	"bitrix-auto/services/pc-admin/internal/secretbox"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 )
 
@@ -39,8 +41,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = args[0], args[1:]
 	}
-	if cmd == "ssh-keygen" {
+	switch cmd {
+	case "ssh-keygen":
 		return keygen(args, stdout, stderr)
+	case "secret-keygen":
+		return secretKeygen(args, stderr)
 	}
 	fs := flag.NewFlagSet("pc-admin "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -58,7 +63,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "healthcheck":
 		return healthcheck(stderr)
 	}
-	fmt.Fprintf(stderr, "неизвестная команда %q (serve, healthcheck, ssh-keygen)\n", cmd)
+	fmt.Fprintf(stderr, "неизвестная команда %q (serve, healthcheck, ssh-keygen, secret-keygen)\n", cmd)
 	return 2
 }
 
@@ -88,6 +93,34 @@ func keygen(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "приватный ключ записан в файл; укажите его в %s\nпубличная часть (отпечаток %s):\n",
 		config.EnvSSHKeyFile, ssh.FingerprintSHA256(pub))
 	fmt.Fprintln(stdout, sshx.PublicKeyLine(pub))
+	return 0
+}
+
+// secretKeygen создаёт ключ шифрования паролей машин (AES-256, base64) в файле: права только
+// владельцу, существующий файл не перезаписывается. Ключ в вывод не попадает. Файл кладут вне
+// репозитория и образа и указывают в PC_ADMIN_SECRET_KEY_FILE.
+func secretKeygen(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("pc-admin secret-keygen", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "файл для ключа шифрования (обязателен; существующий файл не перезаписывается)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*out) == "" {
+		fmt.Fprintln(stderr, "secret-keygen: укажите файл: -out <файл>")
+		return 2
+	}
+	err := secretbox.GenerateKeyFile(*out)
+	if errors.Is(err, secretbox.ErrKeyExists) {
+		fmt.Fprintln(stderr, "secret-keygen: файл уже существует, существующий ключ не перезаписывается")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "secret-keygen:", err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "ключ шифрования записан в файл; укажите его в %s и сохраните копию отдельно от базы:"+
+		" без ключа зашифрованные пароли машин не восстановить\n", config.EnvSecretKeyFile)
 	return 0
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"bitrix-auto/services/pc-admin/internal/secretbox"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 )
 
@@ -54,5 +55,33 @@ func TestKeygen_RequiresOut(t *testing.T) {
 	}
 	if code := run([]string{"неизвестная"}, &stdout, &stderr); code != 2 {
 		t.Errorf("неизвестная команда: код %d", code)
+	}
+}
+
+func TestSecretKeygen_CreatesKeyAndDoesNotOverwrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret_key")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"secret-keygen", "-out", path}, &stdout, &stderr); code != 0 {
+		t.Fatalf("код %d, stderr: %s", code, stderr.String())
+	}
+	key, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretbox.ParseKey(string(key)); err != nil {
+		t.Fatalf("файл не содержит корректный ключ: %v", err)
+	}
+	if all := stdout.String() + stderr.String(); strings.Contains(all, strings.TrimSpace(string(key))) {
+		t.Error("ключ не должен попадать в вывод")
+	}
+	stderr.Reset()
+	if code := run([]string{"secret-keygen", "-out", path}, &stdout, &stderr); code != 1 {
+		t.Errorf("повторный запуск: код %d", code)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(key, after) {
+		t.Error("существующий ключ перезаписан")
+	}
+	if code := run([]string{"secret-keygen"}, &stdout, &stderr); code != 2 {
+		t.Errorf("без -out: код %d", code)
 	}
 }

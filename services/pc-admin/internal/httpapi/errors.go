@@ -82,6 +82,9 @@ func classify(err error) spec {
 	case errors.Is(err, errKeyNotFound):
 		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("ssh_key"), title: "Служебный ключ не настроен",
 			detail: "у сервиса нет служебного ключа SSH (PC_ADMIN_SSH_KEY_FILE)"}
+	case errors.Is(err, store.ErrSecretsDisabled):
+		return spec{status: http.StatusBadRequest, code: problem.CodeValidationFailed, title: "Неверный запрос",
+			detail: "password: " + store.ErrSecretsDisabled.Error()}
 	case errors.Is(err, store.ErrIPTaken):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "машина с таким IP уже есть в реестре"}

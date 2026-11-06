@@ -19,6 +19,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/remote"
+	"bitrix-auto/services/pc-admin/internal/secretbox"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/sshx/sshxtest"
 	"bitrix-auto/services/pc-admin/internal/store"
@@ -46,6 +47,7 @@ type fixtureOpts struct {
 	cmdTimeout   time.Duration    // по умолчанию 3 с
 	serverPasswd string           // пароль, который принимает поддельный сервер; пусто — sshPassword
 	autoInstall  bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
+	noSecretKey  bool             // ключ шифрования паролей машин не задан
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -125,7 +127,16 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 
 func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "pc-admin.db"), nil)
+	dbPath := filepath.Join(t.TempDir(), "pc-admin.db")
+	var storeOpts []store.Option
+	if !o.noSecretKey {
+		box, berr := secretbox.New(make([]byte, secretbox.KeySize))
+		if berr != nil {
+			t.Fatal(berr)
+		}
+		storeOpts = append(storeOpts, store.WithSecretBox(box))
+	}
+	st, err := store.Open(context.Background(), dbPath, nil, storeOpts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +202,7 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, logs: logs, st: st, ssh: sf}
+	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath}
 }
 
 func orDuration(v, def time.Duration) time.Duration {

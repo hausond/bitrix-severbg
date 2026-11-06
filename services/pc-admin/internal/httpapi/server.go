@@ -38,6 +38,8 @@ type Store interface {
 	ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, error)
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
 	ClearHostKey(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
+	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
+	CountLegacyPasswords(ctx context.Context) (int, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).

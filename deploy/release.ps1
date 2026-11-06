@@ -88,6 +88,9 @@ if (Test-Path -LiteralPath `$role -PathType Leaf) {
 `$keyf = Join-Path `$env:ProgramData 'bitrix-auto\pc-admin\service_key'
 if (Test-Path -LiteralPath `$keyf -PathType Leaf) { `$env:PC_ADMIN_KEY_HOST_FILE = `$keyf; 'pc-admin service key: file' } else { 'pc-admin service key: no file' }
 
+`$secf = Join-Path `$env:ProgramData 'bitrix-auto\pc-admin\secret_key'
+if (Test-Path -LiteralPath `$secf -PathType Leaf) { `$env:PC_ADMIN_SECRET_HOST_FILE = `$secf; 'pc-admin encryption key: file' } else { 'pc-admin encryption key: no file' }
+
 `$composeFiles = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
 if ($isProdParam) {
     if (`$roleContent -ne 'reference') {

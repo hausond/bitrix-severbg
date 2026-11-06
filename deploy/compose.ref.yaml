@@ -66,7 +66,9 @@ services:
       - *role-file
     environment:
       PARKING_DRY_RUN: "true"
-      PARKING_CHECK_WITH_PLATES: "false"
+      # Читать номера с камер фоновым монитором: иначе карточки камер и
+      # страница «Номера» пусты до ручного обновления.
+      PARKING_CHECK_WITH_PLATES: "true"
       PARKING_MONITOR_INTERVAL: 60
       B24_TRANSPORT: gateway
       REDLINE_TRANSPORT: gateway
