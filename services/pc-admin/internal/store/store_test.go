@@ -4,22 +4,43 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/secretbox"
 )
 
 var t0 = time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 
+// open — база с ключом шифрования паролей (как в рабочей установке).
 func open(t *testing.T) *Store {
+	return openAt(t, filepath.Join(t.TempDir(), "pc-admin.db"), testBox(t))
+}
+
+// openAt открывает базу по пути; box == nil — без ключа шифрования.
+func openAt(t *testing.T, path string, box *secretbox.Box) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "pc-admin.db"), func() time.Time { return t0 })
+	var opts []Option
+	if box != nil {
+		opts = append(opts, WithSecretBox(box))
+	}
+	s, err := Open(context.Background(), path, func() time.Time { return t0 }, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+func testBox(t *testing.T) *secretbox.Box {
+	t.Helper()
+	b, err := secretbox.New(make([]byte, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func machine(id, ip string) domain.Machine {
@@ -285,8 +306,11 @@ func TestStore_MachinePassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SSHPassword.Reveal() != "example-store-machine-pw" || got.LastErrorCode != nil {
-		t.Errorf("пароль машины: %+v", got)
+	if plain, err := s.RevealPassword(got.SSHPassword); err != nil || plain != "example-store-machine-pw" || got.LastErrorCode != nil {
+		t.Errorf("пароль машины: %+v, %v", got, err)
+	}
+	if strings.Contains(got.SSHPassword.Reveal(), "example-store-machine-pw") {
+		t.Error("из базы пароль пришёл открытым текстом")
 	}
 
 	// Смена пароля патчем, потом сброс пустым значением — видно как пустой Secret.
@@ -294,8 +318,9 @@ func TestStore_MachinePassword(t *testing.T) {
 	if _, err := s.UpdateMachine(ctx, "0001", domain.MachinePatch{Password: &pw}, t0, rec(domain.ActionMachineUpdate)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = s.GetMachine(ctx, "0001"); got.SSHPassword.Reveal() != "example-own-pw-2" {
-		t.Errorf("после смены: %+v", got.SSHPassword)
+	got, _ = s.GetMachine(ctx, "0001")
+	if plain, err := s.RevealPassword(got.SSHPassword); err != nil || plain != "example-own-pw-2" {
+		t.Errorf("после смены: %v", err)
 	}
 	clear := domain.Secret("")
 	if _, err := s.UpdateMachine(ctx, "0001", domain.MachinePatch{Password: &clear}, t0, rec(domain.ActionMachineUpdate)); err != nil {

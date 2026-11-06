@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ type fixture struct {
 	logs *syncBuffer
 	st   *store.Store
 	ssh  *sshFixture
+	// dbPath — файл базы: тесты смотрят в столбец ssh_password напрямую.
+	dbPath string
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }
@@ -366,12 +369,22 @@ func TestStubs_NotImplemented(t *testing.T) {
 
 func TestLogs_NoPersonalData(t *testing.T) {
 	f := newFixture(t)
-	f.create(t, "panel:m:1", `{"name":"PC-01","ip":"11.100.0.10","assignee":"Выдуманов Выдуман Выдуманович"}`)
+	const machinePw = "example-machine-pw-log-check"
+	r := f.create(t, "panel:m:1", fmt.Sprintf(`{"name":"PC-01","ip":"11.100.0.10","assignee":"Выдуманов Выдуман Выдуманович","%s":"%s"}`, pwName, machinePw))
+	if r.status != 201 {
+		t.Fatalf("создание: %d %s", r.status, r.body)
+	}
+	id, _ := r.json(t)["id"].(string)
+	sealed, _ := f.rawPassword(t, id)
 	f.do(t, call{method: "GET", path: "/v1/machines"})
+	audit := f.do(t, call{method: "GET", path: "/v1/audit?limit=200"})
 	logs := f.logs.String()
-	for _, secret := range []string{"Выдуманов", testBearer} {
-		if strings.Contains(logs, secret) {
-			t.Errorf("в журнале есть %q", secret)
+	// Пароль, его шифртекст и ФИО не попадают ни в журнал, ни в аудит.
+	for name, text := range map[string]string{"журнал": logs, "аудит": string(audit.body)} {
+		for _, secret := range []string{"Выдуманов", testBearer, machinePw, sealed} {
+			if strings.Contains(text, secret) {
+				t.Errorf("в %s есть %q", name, secret[:min(len(secret), 4)]+"…")
+			}
 		}
 	}
 	if !strings.Contains(logs, `"actor":"admin.test"`) {

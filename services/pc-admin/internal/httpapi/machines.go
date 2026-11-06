@@ -82,7 +82,10 @@ func (s *Server) CreateMachine(ctx context.Context, req gen.CreateMachineRequest
 		if err := s.o.Store.CreateMachine(ctx, machine, a); err != nil {
 			return jsonResponse{}, err
 		}
-		s.o.Remote.AutoInstall(remote.Who{Actor: a.Actor, Caller: a.Caller, RequestID: a.RequestID}, []domain.Machine{machine})
+		// В автоустановку уходит машина из базы: пароль в ней в хранимом (шифрованном) виде.
+		if stored, err := s.o.Store.GetMachine(ctx, machine.ID); err == nil {
+			s.o.Remote.AutoInstall(remote.Who{Actor: a.Actor, Caller: a.Caller, RequestID: a.RequestID}, []domain.Machine{stored})
+		}
 		return newJSON(http.StatusCreated, toMachine(machine))
 	})
 }
@@ -180,8 +183,8 @@ func (s *Server) ImportMachines(ctx context.Context, req gen.ImportMachinesReque
 func (s *Server) autoInstallImported(ctx context.Context, who remote.Who, candidates []domain.Machine) {
 	added := make([]domain.Machine, 0, len(candidates))
 	for _, m := range candidates {
-		if _, err := s.o.Store.GetMachine(ctx, m.ID); err == nil {
-			added = append(added, m)
+		if stored, err := s.o.Store.GetMachine(ctx, m.ID); err == nil {
+			added = append(added, stored)
 		}
 	}
 	s.o.Remote.AutoInstall(who, added)

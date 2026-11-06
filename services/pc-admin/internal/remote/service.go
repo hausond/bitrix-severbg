@@ -38,7 +38,10 @@ type Store interface {
 	SaveStatus(ctx context.Context, st domain.MachineStatus) error
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
 	PinHostKey(ctx context.Context, machineID, fingerprint string) (bool, error)
+	// MarkKeyInstalled ставит флаг установки ключа и стирает пароль машины (в одной транзакции).
 	MarkKeyInstalled(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
+	// RevealPassword расшифровывает пароль машины (Machine.SSHPassword) в момент SSH-входа.
+	RevealPassword(stored domain.Secret) (string, error)
 	GetMachine(ctx context.Context, id string) (domain.Machine, error)
 	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
 }
@@ -112,28 +115,44 @@ func (s *Service) KeyConfigured() bool { return s.o.PublicKey != "" }
 
 // authFor выбирает способ входа: ключ, если он установлен на машине, иначе пароль
 // (свой пароль машины, эталонный пароль конфигурации — резерв). Перехода между
-// способами при отказе нет. ok — есть учётные данные для этого способа.
-func (s *Service) authFor(m domain.Machine) (sshx.Auth, bool) {
-	a := sshx.AuthPassword
+// способами при отказе нет. ok — есть учётные данные для этого способа. Для входа по
+// паролю возвращает расшифрованный пароль машины (пусто — своего пароля нет): он
+// живёт только до конца SSH-входа. Пароль не расшифровался (нет ключа шифрования,
+// повреждение) — ok == false; в журнал идёт только id машины и код причины.
+func (s *Service) authFor(m domain.Machine) (a sshx.Auth, password string, ok bool) {
+	a = sshx.AuthPassword
 	if m.SSHKeyInstalled {
-		a = sshx.AuthKey
+		return sshx.AuthKey, "", s.o.Transport.CanAuth(sshx.AuthKey, "")
 	}
-	return a, s.o.Transport.CanAuth(a, m.SSHPassword.Reveal())
+	pw, err := s.o.Store.RevealPassword(m.SSHPassword)
+	if err != nil {
+		s.o.Logger.WarnContext(s.bg, "пароль машины не расшифровался", "machine_id", m.ID, "error_code", secretErrorCode(err))
+		return a, "", false
+	}
+	return a, pw, s.o.Transport.CanAuth(a, pw)
 }
 
-func target(m domain.Machine, a sshx.Auth, hostKey string) sshx.Target {
-	return sshx.Target{Host: m.IP, Auth: a, Password: m.SSHPassword.Reveal(), HostKeySHA256: hostKey}
+// secretErrorCode — короткий код причины, почему пароль машины недоступен (без значений).
+func secretErrorCode(err error) string {
+	if errors.Is(err, store.ErrSecretsDisabled) {
+		return "secrets_disabled"
+	}
+	return "secret_invalid"
+}
+
+func target(m domain.Machine, a sshx.Auth, password, hostKey string) sshx.Target {
+	return sshx.Target{Host: m.IP, Auth: a, Password: password, HostKeySHA256: hostKey}
 }
 
 // Refresh опрашивает машину по SSH (команда system_status) и обновляет снимок.
 // Недоступная машина — не ошибка: в снимке online = false и код причины. Ошибка —
 // когда опрос невозможен (ErrNotConfigured) или не сохранился снимок.
 func (s *Service) Refresh(ctx context.Context, who Who, m domain.Machine) (domain.MachineStatus, error) {
-	auth, ok := s.authFor(m)
+	auth, pw, ok := s.authFor(m)
 	if !ok {
 		return domain.MachineStatus{}, ErrNotConfigured
 	}
-	st, ok := s.poll(ctx, who, m, auth)
+	st, ok := s.poll(ctx, who, m, auth, pw)
 	if !ok {
 		return domain.MachineStatus{}, context.Cause(ctx)
 	}
@@ -149,10 +168,10 @@ func (s *Service) Refresh(ctx context.Context, who Who, m domain.Machine) (domai
 
 // poll выполняет system_status и собирает снимок. ok == false — опрос прерван
 // отменой контекста, снимок не меняется.
-func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth) (domain.MachineStatus, bool) {
+func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth, password string) (domain.MachineStatus, bool) {
 	start := s.o.Now()
 	st := domain.MachineStatus{MachineID: m.ID, CollectedAt: start.UTC()}
-	res, err := s.o.Transport.Run(ctx, target(m, auth, m.SSHHostKeySHA256), catalog.SystemStatus.Script, nil)
+	res, err := s.o.Transport.Run(ctx, target(m, auth, password, m.SSHHostKeySHA256), catalog.SystemStatus.Script, nil)
 	s.pinHostKey(ctx, m, res)
 	code := ""
 	if err == nil {
@@ -233,7 +252,7 @@ func (s *Service) RefreshAll(who Who) (int, error) {
 	}
 	pollable := make([]domain.Machine, 0, len(machines))
 	for _, m := range machines {
-		if _, ok := s.authFor(m); ok {
+		if _, _, ok := s.authFor(m); ok {
 			pollable = append(pollable, m)
 		}
 	}
@@ -278,14 +297,14 @@ func (s *Service) pollAll(who Who, machines []domain.Machine) {
 		online atomic.Int64
 	)
 	for _, m := range machines {
-		auth, ok := s.authFor(m)
+		auth, pw, ok := s.authFor(m)
 		if !ok {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			st, ok := s.poll(s.bg, who, m, auth)
+			st, ok := s.poll(s.bg, who, m, auth, pw)
 			if !ok {
 				return
 			}

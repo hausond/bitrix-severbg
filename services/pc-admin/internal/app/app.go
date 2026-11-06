@@ -34,11 +34,18 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(ctx, cfg.DBPath, nil)
+	var storeOpts []store.Option
+	if cfg.Secrets != nil {
+		storeOpts = append(storeOpts, store.WithSecretBox(cfg.Secrets))
+	}
+	st, err := store.Open(ctx, cfg.DBPath, nil, storeOpts...)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	if err := migrateLegacyPasswords(ctx, st, log); err != nil {
+		return err
+	}
 
 	reg := metrics.New()
 	rs, info, err := newRemote(cfg, st, reg, log)
@@ -61,6 +68,29 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	logStart(log, cfg, auth.Callers())
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
 	return serve(ctx, srv, ln)
+}
+
+// migrateLegacyPasswords при наличии ключа шифрования один раз шифрует старые пароли машин
+// открытым текстом; без ключа оставляет их рабочими и предупреждает числом записей (без значений).
+func migrateLegacyPasswords(ctx context.Context, st *store.Store, log *slog.Logger) error {
+	if st.SecretsEnabled() {
+		n, err := st.EncryptLegacyPasswords(ctx)
+		if err != nil {
+			return fmt.Errorf("шифрование старых паролей машин: %w", err)
+		}
+		if n > 0 {
+			log.Info("старые пароли машин зашифрованы", "count", n)
+		}
+		return nil
+	}
+	n, err := st.CountLegacyPasswords(ctx)
+	if err != nil {
+		return fmt.Errorf("проверка паролей машин: %w", err)
+	}
+	if n > 0 {
+		log.Warn("пароли машин хранятся открытым текстом: ключ шифрования не задан", "count", n, "env", config.EnvSecretKey)
+	}
+	return nil
 }
 
 // newRemote собирает SSH-клиент и сервис действий на машинах. Служебный ключ
@@ -118,7 +148,7 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 	}
 	log.Info("сервис запущен", "addr", cfg.Addr, "callers", callers, "write_mode", string(cfg.Guard.Mode()),
 		"deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath, "ssh_user", cfg.SSH.User,
-		"ssh_password_configured", cfg.SSH.Password != "", "ssh_key_configured", cfg.SSH.KeyFile != "",
+		"ssh_password_configured", cfg.SSH.Password != "", "ssh_key_configured", cfg.SSH.KeyFile != "", "secrets_enabled", cfg.Secrets != nil,
 		"ssh_concurrency", cfg.SSH.Concurrency, "auto_install_key", cfg.AutoInstallKey)
 	if cfg.Guard.Mode() != domain.WriteOff {
 		log.Warn("действия на машинах включены", "write_mode", string(cfg.Guard.Mode()))
