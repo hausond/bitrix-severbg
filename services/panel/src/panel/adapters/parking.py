@@ -137,13 +137,24 @@ class ParkingAdapter:
     def get_autosync(self) -> dict[str, Any]:
         return dict(self._request("GET", "/v1/autosync", "get_autosync"))
 
-    def start_autosync(self, dry_run: bool | None = None, interval: int | None = None) -> dict[str, Any]:
+    def update_autosync(self, dry_run: bool | None = None, interval: int | None = None) -> dict[str, Any]:
+        """Меняет настройки автодобавления (режим/интервал) без запуска движка.
+
+        parking меняет dry_run только через PATCH /v1/autosync; POST /v1/autosync/start
+        тело не принимает и режим не трогает — иначе чекбокс «отскакивает».
+        """
         body: dict[str, Any] = {}
         if dry_run is not None:
             body["dry_run"] = dry_run
         if interval is not None:
             body["interval"] = interval
-        return dict(self._request("POST", "/v1/autosync/start", "start_autosync", json_body=body))
+        return dict(self._request("PATCH", "/v1/autosync", "update_autosync", json_body=body))
+
+    def start_autosync(self, dry_run: bool | None = None, interval: int | None = None) -> dict[str, Any]:
+        # Сначала применяем настройки (режим/интервал), затем запускаем движок.
+        if dry_run is not None or interval is not None:
+            self.update_autosync(dry_run=dry_run, interval=interval)
+        return dict(self._request("POST", "/v1/autosync/start", "start_autosync"))
 
     def stop_autosync(self) -> dict[str, Any]:
         return dict(self._request("POST", "/v1/autosync/stop", "stop_autosync"))
@@ -157,6 +168,10 @@ class ParkingAdapter:
         key = idempotency_key or f"panel:autosync:run:{uuid.uuid4().hex}"
         body = {"limit": limit, "stage": stage}
         return dict(self._request("POST", "/v1/autosync/runs", "trigger_autosync", json_body=body, idempotency_key=key))
+
+    def read_all_deals(self) -> dict[str, Any]:
+        """Читает все заявки воронки в историю (кнопка «Прочитать старые заявки»)."""
+        return dict(self._request("POST", "/v1/autosync/reads", "read_all_deals"))
 
     # ---------- Ручные операции с номерами ----------
     def apply_plate_op(

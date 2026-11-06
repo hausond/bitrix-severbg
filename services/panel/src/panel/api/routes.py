@@ -574,7 +574,15 @@ def parking_autosync_control(
     elif action == "stop":
         res = parking.stop_autosync()
     elif action == "set":
-        res = parking.start_autosync(dry_run=dry_bool, interval=interval)
+        # Только меняем настройки (режим/интервал), движок не запускаем.
+        res = parking.update_autosync(dry_run=dry_bool, interval=interval)
+    elif action == "once":
+        # Разовый прогон очереди C1:NEW (кнопка «Прогнать очередь»).
+        # UI ждёт результат в ключе «result».
+        res = {"result": parking.trigger_autosync(limit=50, stage="C1:NEW")}
+    elif action == "read-old":
+        # Прочитать все заявки воронки в историю (кнопка «Прочитать старые заявки»).
+        res = parking.read_all_deals()
     elif action == "clear_halt":
         res = parking.clear_halt()
     else:
@@ -766,7 +774,11 @@ def parking_backup_imports(
     _: Annotated[UserSession, Depends(require_admin)],
     parking: Annotated[ParkingAdapter, Depends(parking_dep)],
 ) -> dict[str, Any]:
-    return parking.get_import_files()
+    data = parking.get_import_files()
+    # parking отдаёт список в «items», UI панели ждёт «files».
+    if "files" not in data and "items" in data:
+        data = {**data, "files": data.get("items") or []}
+    return data
 
 
 @router.get("/api/v1/parking/import-download")
