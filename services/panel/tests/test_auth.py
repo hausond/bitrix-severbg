@@ -4,6 +4,7 @@ test_auth.py — тесты авторизации и аутентификаци
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -21,10 +22,18 @@ def store(tmp_path: Path) -> Store:
 def test_hash_and_verify_password() -> None:
     raw = "secret123"
     hashed = hash_password(raw)
-    assert hashed.startswith("pbkdf2_sha256$100000$")
+    assert hashed.startswith("pbkdf2_sha256$600000$")
     assert verify_password(raw, hashed)
     assert not verify_password("wrong_password", hashed)
     assert not verify_password("", hashed)
+
+
+def test_old_hash_with_100000_iterations_still_verifies() -> None:
+    salt = bytes.fromhex("00112233445566778899aabbccddeeff")
+    dk = hashlib.pbkdf2_hmac("sha256", b"old-password", salt, 100_000)
+    old = f"pbkdf2_sha256$100000${salt.hex()}${dk.hex()}"
+    assert verify_password("old-password", old)
+    assert not verify_password("other-password", old)
 
 
 def test_plain_password_fallback() -> None:

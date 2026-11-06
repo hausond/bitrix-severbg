@@ -13,7 +13,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
+from panel.accounts import AccountService
 from panel.adapters.parking import ParkingAdapter
 from panel.adapters.video_source import VideoApiSource
 from panel.api.errors import APIProblem, problem_response
@@ -187,19 +189,44 @@ async def auth_login(
     if not password:
         password = str(req.query_params.get("password") or "").strip()
 
-    auth_res = auth.authenticate_credentials(login, password)
-    if not auth_res:
-        store.add_audit(
-            login or "anonymous",
-            "none",
-            client_ip,
-            "login_failed",
-            details="Неверный логин или пароль",
-            request_id=req_id,
+    accounts: AccountService = req.app.state.accounts
+    result = await run_in_threadpool(accounts.authenticate, login, password, client_ip)
+    name = login or "anonymous"
+    if result.status == "blocked":
+        raise APIProblem(
+            429,
+            "rate_limited",
+            "Вход временно заблокирован",
+            "Слишком много неудачных попыток входа. Повторите позже",
+            headers={"Retry-After": str(result.retry_after)},
         )
+    if result.status == "bad_credentials":
+        store.add_audit(name, "none", client_ip, "login_failed", details="Неверный логин или пароль", request_id=req_id)
+        if result.newly_blocked:
+            store.add_audit(
+                name,
+                "none",
+                client_ip,
+                "user_login_blocked",
+                details="Вход заблокирован на 15 минут",
+                request_id=req_id,
+            )
         raise APIProblem(401, "unauthorized", "Ошибка авторизации", "Неверный логин или пароль")
+    if result.status == "pending":
+        store.add_audit(
+            result.user_login, "none", client_ip, "login_denied", details="Ожидает назначения роли", request_id=req_id
+        )
+        raise APIProblem(
+            403,
+            "account_pending",
+            "Доступ не назначен",
+            "Учётная запись ожидает назначения роли администратором",
+        )
+    if result.status == "disabled":
+        store.add_audit(result.user_login, "none", client_ip, "login_denied", details="Отключена", request_id=req_id)
+        raise APIProblem(403, "account_disabled", "Учётная запись отключена", "Учётная запись отключена")
 
-    user_login, role = auth_res
+    user_login, role = result.user_login, result.role
     session = auth.create_session(user_login, role, client_ip)
     store.add_audit(
         user_login, role, client_ip, "login_success", details=f"Вход в систему с ролью {role}", request_id=req_id
@@ -213,6 +240,7 @@ async def auth_login(
             "user": user_login,
             "role": role,
             "expires_at": session.expires_at,
+            "can_manage_users": accounts.can_manage_users(session),
         }
     )
     resp.headers["Set-Cookie"] = cookie_val
@@ -243,18 +271,20 @@ def auth_logout(
 @router.get("/api/v1/auth/me")
 @router.get("/api/auth/me")
 @router.get("/auth/me")
-def auth_me(session: Annotated[UserSession | None, Depends(get_session)]) -> dict[str, Any]:
+def auth_me(req: Request, session: Annotated[UserSession | None, Depends(get_session)]) -> dict[str, Any]:
     if session:
         return {
             "authenticated": True,
             "user": session.user_login,
             "role": session.role,
             "expires_at": session.expires_at,
+            "can_manage_users": req.app.state.accounts.can_manage_users(session),
         }
     return {
         "authenticated": False,
         "user": None,
         "role": None,
+        "can_manage_users": False,
     }
 
 

@@ -53,6 +53,17 @@ def require_admin(session: Annotated[UserSession | None, Depends(get_session)]) 
     return session
 
 
+def require_builtin_admin(
+    request: Request, session: Annotated[UserSession | None, Depends(get_session)]
+) -> UserSession:
+    """Управление учётными записями: только встроенный администратор из окружения (не admin из таблицы, не Bearer)."""
+    if not session:
+        raise APIProblem(401, "unauthorized", "Требуется вход в систему")
+    if not request.app.state.accounts.can_manage_users(session):
+        raise APIProblem(403, "forbidden", "Управлять учётными записями может только встроенный администратор")
+    return session
+
+
 def require_pc_admin(session: Annotated[UserSession | None, Depends(get_session)]) -> UserSession:
     """Раздел «Администрирование ПК»: роли pc_admin и admin (admin имеет доступ ко всему)."""
     if not session:

@@ -161,7 +161,32 @@ padding:10px 14px;min-width:120px}
   <div style="background:#161f2c; border:1px solid #303e50; border-radius:10px; width:360px; padding:28px 24px; box-shadow:0 16px 40px rgba(0,0,0,0.6);">
     <div style="font-size:22px; font-weight:700; color:#58a6ff; margin-bottom:6px; text-align:center;">🅿️ Вход в систему</div>
     <div style="font-size:12px; color:#8b949e; text-align:center; margin-bottom:18px;">Автоматизация УК «Северный Берег»</div>
+    <div style="display:flex; gap:6px; margin-bottom:16px;">
+      <button type="button" id="authTabLogin" onclick="authTab('login')" style="flex:1; border-radius:6px; padding:7px; font-size:13px; font-weight:600; cursor:pointer;">Вход</button>
+      <button type="button" id="authTabReg" onclick="authTab('register')" style="flex:1; border-radius:6px; padding:7px; font-size:13px; font-weight:600; cursor:pointer;">Регистрация</button>
+    </div>
     <div id="loginError" style="display:none; background:rgba(248,81,73,0.15); border:1px solid #f85149; color:#f85149; border-radius:6px; padding:8px 12px; font-size:12px; margin-bottom:14px;"></div>
+    <div id="loginInfo" style="display:none; background:rgba(46,160,67,0.15); border:1px solid #2ea043; color:#3fb950; border-radius:6px; padding:8px 12px; font-size:12px; margin-bottom:14px;"></div>
+    <form id="registerForm" style="display:none;" onsubmit="event.preventDefault(); submitRegister();">
+      <div style="margin-bottom:12px;">
+        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">ФИО</label>
+        <input id="regFullName" type="text" autocomplete="name" required minlength="5" maxlength="120" placeholder="Фамилия Имя Отчество" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Логин</label>
+        <input id="regLogin" type="text" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]+" placeholder="латиница, цифры, _ . -" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Пароль</label>
+        <input id="regPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="не короче 10 символов" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
+      </div>
+      <div style="margin-bottom:16px;">
+        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Повторите пароль</label>
+        <input id="regPassword2" type="password" autocomplete="new-password" required maxlength="128" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
+      </div>
+      <button type="submit" id="regBtn" style="width:100%; background:#1f6feb; border:1px solid #388bfd; color:#fff; border-radius:6px; padding:10px; font-size:14px; font-weight:600; cursor:pointer;">Отправить заявку</button>
+      <div style="font-size:11px; color:#8b949e; margin-top:10px;">Доступ появится после того, как администратор назначит роль.</div>
+    </form>
     <form id="loginForm" onsubmit="event.preventDefault(); submitLogin();">
       <div style="margin-bottom:14px;">
         <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Логин</label>
@@ -781,6 +806,7 @@ padding:10px 14px;min-width:120px}
 <nav>
   <div class="navb active" data-sv="soverview" onclick="sgo('soverview')">Здоровье сервисов</div>
   <div class="navb" data-sv="saudit" onclick="sgo('saudit')">Сквозной аудит-лог</div>
+  <div class="navb users-admin-only" data-sv="susers" onclick="sgo('susers')" style="display:none">Учётные записи <span id="usersPendingNav" class="badge b-rev" style="display:none"></span></div>
 </nav>
 
 <div class="wrap">
@@ -817,6 +843,24 @@ padding:10px 14px;min-width:120px}
         <thead><tr><th style="width:160px">Время</th><th style="width:80px">Уровень</th><th style="width:110px">Источник</th><th>Событие</th></tr></thead>
         <tbody id="systemAuditRows"></tbody>
       </table>
+    </div>
+  </section>
+
+  <!-- СИСТЕМА: УЧЁТНЫЕ ЗАПИСИ (только встроенный администратор; сервер проверяет право сам) -->
+  <section id="v-susers" class="view">
+    <div class="panel">
+      <h2 class="sec">Учётные записи <span id="usersPendingHead" class="badge b-rev" style="display:none"></span></h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>loadUsers())">Обновить</button>
+        <span class="sp"></span>
+        <span class="mut">Роль сохраняется кнопкой в строке. Смена роли и отключение завершают сеансы пользователя.</span>
+      </div>
+      <div class="tablebox" style="max-height:540px">
+        <table>
+          <thead><tr><th>ФИО</th><th style="width:100px">Подана</th><th style="width:190px">Роль</th><th style="width:330px">Действия</th></tr></thead>
+          <tbody id="usersRows"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 </div>
@@ -1085,9 +1129,200 @@ function renderUserBadge(){
     document.querySelectorAll('.pcadmin-only').forEach(el => {
       el.style.display = canPcAdmin ? '' : 'none';
     });
+    /* «Учётные записи» — только встроенный администратор; сервер проверяет право при каждом вызове. */
+    const canUsers = CURRENT_USER.can_manage_users === true;
+    document.querySelectorAll('.users-admin-only').forEach(el => {
+      el.style.display = canUsers ? '' : 'none';
+    });
+    if (!canUsers) usersClear();
   } else {
     b.style.display = 'none';
+    usersClear();
   }
+}
+
+/* ---- вкладки окна входа: «Вход» / «Регистрация» ---- */
+function authTab(name){
+  const reg = name === 'register';
+  document.getElementById('registerForm').style.display = reg ? 'block' : 'none';
+  document.getElementById('loginForm').style.display = reg ? 'none' : 'block';
+  [['authTabLogin', !reg], ['authTabReg', reg]].forEach(([id, on]) => {
+    const t = document.getElementById(id);
+    t.style.background = on ? '#238636' : '#212e3e';
+    t.style.border = '1px solid ' + (on ? '#2ea043' : '#303e50');
+    t.style.color = on ? '#fff' : '#c9d1d9';
+  });
+  document.getElementById('loginError').style.display = 'none';
+  document.getElementById('loginInfo').style.display = 'none';
+}
+
+async function submitRegister(){
+  const err = document.getElementById('loginError');
+  const info = document.getElementById('loginInfo');
+  const btn = document.getElementById('regBtn');
+  err.style.display = 'none';
+  info.style.display = 'none';
+  const fullName = document.getElementById('regFullName').value;
+  const login = document.getElementById('regLogin').value;
+  const pwd = document.getElementById('regPassword').value;
+  /* «Повторите пароль» проверяется только здесь и на сервер не уходит. */
+  if (pwd !== document.getElementById('regPassword2').value) {
+    err.textContent = 'Пароли не совпадают';
+    err.style.display = 'block';
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Отправка...';
+  try {
+    const res = await fetch('/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ full_name: fullName, login: login, password: pwd })
+    });
+    let data = null;
+    try { data = await res.json(); } catch(e) {}
+    if (res.ok && data && data.ok) {
+      ['regFullName', 'regLogin', 'regPassword', 'regPassword2'].forEach(id => { document.getElementById(id).value = ''; });
+      authTab('login');
+      info.textContent = data.message || 'Заявка отправлена, доступ даст администратор';
+      info.style.display = 'block';
+    } else {
+      err.textContent = (data && (data.detail || data.title)) || 'Не удалось отправить заявку';
+      err.style.display = 'block';
+    }
+  } catch(e) {
+    err.textContent = 'Ошибка сети: ' + e.message;
+    err.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Отправить заявку';
+  }
+}
+
+/* ===================== УЧЁТНЫЕ ЗАПИСИ (шаг 10.12b) =====================
+   ФИО — персональные данные: в DOM попадают только через textContent, в журнал браузера не пишутся. */
+const USER_ROLE_LABELS = [['', 'Нет доступа'], ['operator', 'Оператор'], ['pc_admin', 'Администратор ПК'], ['admin', 'Администратор']];
+
+function usersClear(){
+  const body = document.getElementById('usersRows');
+  if (body) body.textContent = '';
+  usersPending(0);
+}
+function usersPending(n){
+  ['usersPendingHead', 'usersPendingNav'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = n ? 'ожидают: ' + n : '';
+    el.style.display = n ? '' : 'none';
+  });
+}
+function usersCellText(tr, text, cls){
+  const td = document.createElement('td');
+  if (cls) td.className = cls;
+  td.textContent = text;
+  tr.appendChild(td);
+  return td;
+}
+function usersButton(label, cls, handler){
+  const b = document.createElement('button');
+  b.className = cls;
+  b.textContent = label;
+  b.onclick = () => btnLoad(b, handler);
+  return b;
+}
+function usersApiError(res){
+  if (res && res.status >= 400 && res.code) {
+    alert('⚠️ ' + (res.title || 'Ошибка') + (res.detail && res.detail !== res.title ? '\n\n' + res.detail : ''));
+    return true;
+  }
+  return false;
+}
+
+async function loadUsers(){
+  let data;
+  try { data = await j('/api/v1/admin/users'); } catch(e) { return; }
+  if (!data || !Array.isArray(data.items)) { usersApiError(data); return; }
+  usersPending(data.pending_count || 0);
+  const body = document.getElementById('usersRows');
+  body.textContent = '';
+  if (!data.items.length) {
+    const tr = document.createElement('tr');
+    const td = usersCellText(tr, 'Учётных записей пока нет', 'empty');
+    td.colSpan = 4;
+    body.appendChild(tr);
+    return;
+  }
+  data.items.forEach(u => {
+    const tr = document.createElement('tr');
+    if (u.role === null) tr.style.background = 'rgba(255,193,7,.12)';
+    const nameTd = usersCellText(tr, u.full_name);
+    if (u.role === null) {
+      const b = document.createElement('span');
+      b.className = 'badge b-rev';
+      b.textContent = 'ожидает назначения';
+      b.style.marginLeft = '8px';
+      nameTd.appendChild(b);
+    }
+    if (u.disabled) {
+      const b = document.createElement('span');
+      b.className = 'badge b-err';
+      b.textContent = 'отключена';
+      b.style.marginLeft = '8px';
+      nameTd.appendChild(b);
+    }
+    const created = new Date(u.created_at);
+    usersCellText(tr, isNaN(created) ? '—' : created.toLocaleDateString('ru-RU'), 'mut');
+
+    const sel = document.createElement('select');
+    USER_ROLE_LABELS.forEach(([value, label]) => {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = label;
+      sel.appendChild(o);
+    });
+    sel.value = u.role || '';
+    const roleTd = document.createElement('td');
+    roleTd.appendChild(sel);
+    tr.appendChild(roleTd);
+
+    const act = document.createElement('td');
+    act.appendChild(usersButton('Сохранить', 'sm', () => userSaveRole(u, sel)));
+    act.appendChild(document.createTextNode(' '));
+    act.appendChild(usersButton(u.disabled ? 'Включить' : 'Отключить', 'sm sec', () => userSetDisabled(u, !u.disabled)));
+    act.appendChild(document.createTextNode(' '));
+    act.appendChild(usersButton('Удалить', 'sm danger', () => userDelete(u)));
+    tr.appendChild(act);
+    body.appendChild(tr);
+  });
+}
+
+async function userPatch(u, patch){
+  const res = await j('/api/v1/admin/users/' + encodeURIComponent(u.id), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch)
+  });
+  if (usersApiError(res)) return false;
+  await loadUsers();
+  return true;
+}
+async function userSaveRole(u, sel){
+  const role = sel.value || null;
+  if (role === (u.role || null)) { alert('Роль не изменилась'); return; }
+  if (role === 'admin' && !confirm('Выдать роль «Администратор» пользователю ' + u.full_name + '?\nЭто полный доступ ко всем разделам панели.')) return;
+  if (role === null && !confirm('Снять доступ у пользователя ' + u.full_name + '? Его сеансы будут завершены.')) return;
+  await userPatch(u, { role: role });
+}
+async function userSetDisabled(u, disabled){
+  const q = disabled ? 'Отключить учётную запись ' + u.full_name + '? Его сеансы будут завершены.' : 'Включить учётную запись ' + u.full_name + '?';
+  if (!confirm(q)) return;
+  await userPatch(u, { disabled: disabled });
+}
+async function userDelete(u){
+  if (!confirm('Удалить учётную запись ' + u.full_name + '?\nЕё сеансы будут завершены, действие необратимо.')) return;
+  const res = await j('/api/v1/admin/users/' + encodeURIComponent(u.id), { method: 'DELETE' });
+  if (usersApiError(res)) return;
+  await loadUsers();
 }
 
 function showLoginModal(msg){
@@ -1115,6 +1350,7 @@ async function submitLogin(){
   const err = document.getElementById('loginError');
   const btn = document.getElementById('loginBtn');
   err.style.display = 'none';
+  document.getElementById('loginInfo').style.display = 'none';
   btn.disabled = true;
   btn.textContent = 'Вход...';
 
@@ -1126,7 +1362,7 @@ async function submitLogin(){
     });
     const data = await res.json();
     if(res.ok && data.ok){
-      CURRENT_USER = { authenticated: true, user: data.user, role: data.role };
+      CURRENT_USER = { authenticated: true, user: data.user, role: data.role, can_manage_users: data.can_manage_users === true };
       renderUserBadge();
       hideLoginModal();
       passwordInput.value = '';
@@ -1257,6 +1493,7 @@ function sgo(v){
   switchView('system','sv',v);
   if(v==='soverview')loadSystemStatus();
   if(v==='saudit')loadSystemAudit();
+  if(v==='susers')loadUsers();
 }
 
 /* ===================== ЛОГИКА: АДМИНИСТРИРОВАНИЕ ПК (шаг 10.11а) ===================== */
@@ -2295,6 +2532,7 @@ async function restoreBk(file,dry){
 
 /* ---- старт ---- */
 collapseHints();
+authTab('login');
 /* После входа: у роли pc_admin есть только «Администрирование ПК» — остальные модули скрыты, парковки не опрашиваются. */
 function bootAfterAuth(){
   if (CURRENT_USER && CURRENT_USER.role === 'pc_admin') {

@@ -3,6 +3,7 @@ store.py — база панели (SQLite, стандартная библио�
 
 Таблицы — store/migrations/*.sql (применяются при открытии, стандарт §11):
   sessions      — сессии пользователей панели;
+  users         — учётные записи, зарегистрированные самостоятельно (ФИО — ПДн, логин, хэш пароля, роль);
   audit_log     — журнал действий операторов и безопасности;
   app_log       — журнал панели (действия в интерфейсе, вход, домофония);
   settings      — настройки панели и домофонии;
@@ -72,6 +73,14 @@ def connect(path: str | Path) -> sqlite3.Connection:
     db.execute("PRAGMA busy_timeout=5000;")
     db.execute("PRAGMA foreign_keys=ON;")
     return db
+
+
+class UserExistsError(Exception):
+    """Логин или ФИО уже заняты. Значение не хранится (ФИО — ПДн): field — «login» или «full_name»."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
 
 
 class Store:
@@ -248,6 +257,81 @@ class Store:
         cur = self.db.execute("DELETE FROM sessions WHERE expires_at <= ?", (int(time.time()),))
         self.db.commit()
         return cur.rowcount
+
+    # ---------- пользователи, зарегистрированные самостоятельно (10.12b) ----------
+    # full_name — ПДн: наружу отдаёт только list_users() (для встроенного администратора), логин и хэш
+    # в список не попадают; get_user_by_login() нужен входу и отдаёт хэш только внутрь процесса.
+    def create_user(self, full_name: str, full_name_key: str, login: str, password_hash: str) -> int:
+        """Создаёт учётную запись без роли. Повтор логина или ФИО — UserExistsError (какое поле — в .field)."""
+        try:
+            cur = self.db.execute(
+                "INSERT INTO users(full_name, full_name_key, login, password_hash, role, disabled, created_at) "
+                "VALUES(?,?,?,?,NULL,0,?)",
+                (full_name, full_name_key, login, password_hash, int(time.time())),
+            )
+            self.db.commit()
+        except sqlite3.IntegrityError as exc:
+            self.db.rollback()
+            text = str(exc)
+            if "users.login" in text:
+                raise UserExistsError("login") from None
+            if "users.full_name_key" in text:
+                raise UserExistsError("full_name") from None
+            raise
+        return int(cur.lastrowid or 0)
+
+    def get_user_by_login(self, login: str) -> dict[str, Any] | None:
+        row = self.db.execute(
+            "SELECT id, login, password_hash, role, disabled FROM users WHERE login=?", (login,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def get_user(self, user_id: int) -> dict[str, Any] | None:
+        """Учётная запись без логина и хэша: id, full_name, role, disabled, created_at."""
+        row = self.db.execute(
+            "SELECT id, full_name, role, disabled, created_at FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def full_name_taken(self, full_name_key: str) -> bool:
+        return self.db.execute("SELECT 1 FROM users WHERE full_name_key=?", (full_name_key,)).fetchone() is not None
+
+    def login_taken(self, login: str) -> bool:
+        return self.db.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone() is not None
+
+    def list_users(self) -> list[dict[str, Any]]:
+        """Все учётные записи без логина и хэша; порядок задаёт вызывающий (сортировка кириллицы — в коде)."""
+        rows = self.db.execute("SELECT id, full_name, role, disabled, created_at FROM users").fetchall()
+        return [dict(r) for r in rows]
+
+    def count_pending_users(self) -> int:
+        row = self.db.execute("SELECT COUNT(*) AS n FROM users WHERE role IS NULL").fetchone()
+        return int(row["n"])
+
+    def update_user_access(self, user_id: int, role: str | None, disabled: bool, drop_sessions: bool) -> bool:
+        """Задаёт роль и признак отключения; при drop_sessions в той же транзакции удаляет сессии пользователя."""
+        user = self.db.execute("SELECT login FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            return False
+        self.db.execute("UPDATE users SET role=?, disabled=? WHERE id=?", (role, 1 if disabled else 0, user_id))
+        if drop_sessions:
+            self.db.execute("DELETE FROM sessions WHERE user_login=?", (user["login"],))
+        self.db.commit()
+        return True
+
+    def delete_user(self, user_id: int) -> bool:
+        """Удаляет учётную запись и её сессии."""
+        user = self.db.execute("SELECT login FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            return False
+        self.db.execute("DELETE FROM sessions WHERE user_login=?", (user["login"],))
+        self.db.execute("DELETE FROM users WHERE id=?", (user_id,))
+        self.db.commit()
+        return True
+
+    def count_sessions_of(self, login: str) -> int:
+        row = self.db.execute("SELECT COUNT(*) AS n FROM sessions WHERE user_login=?", (login,)).fetchone()
+        return int(row["n"])
 
     # ---------- заявки домофонии (автодобавление лиц) ----------
     def upsert_ic_deal(self, d: dict[str, Any]) -> None:
