@@ -1215,12 +1215,18 @@ let PC_AUDIT_CURSOR=null;
 
 const PC_ERR={
   ssh_unreachable:'нет соединения по SSH',
-  ssh_auth_failed:'пароль или ключ не приняты',
+  ssh_auth_failed:'проблема пароля: пароль или ключ не приняты (связь с машиной есть — проверьте пароль машины в форме «Изменить» или установите служебный ключ)',
   host_key_mismatch:'ключ хоста сменился',
   command_timeout:'команда не уложилась в срок',
   script_failed:'скрипт вернул ошибку',
   output_too_large:'слишком большой ответ',
   bad_output:'ответ не разобран'
+};
+const PC_ERR_SHORT={
+  ssh_auth_failed:'пароль не принят',
+  ssh_unreachable:'нет соединения',
+  host_key_mismatch:'ключ хоста сменился',
+  command_timeout:'таймаут'
 };
 
 function pgo(v){
@@ -1291,14 +1297,21 @@ function pcRender(items){
   }
   const tb=document.getElementById('pcRows');
   if(!items.length){
-    tb.innerHTML='<tr><td colspan="7" class="empty">Машин нет. Добавьте машину или загрузите CSV (колонки name, ip; необязательно group, assignee, read_only).</td></tr>';
+    tb.innerHTML='<tr><td colspan="7" class="empty">Машин нет. Добавьте машину или загрузите CSV (колонки name, ip; необязательно group, assignee, read_only; пароль машины в CSV не передавать — задайте его потом в форме изменения).</td></tr>';
     return;
   }
   tb.innerHTML=items.map(m=>{
     let st='<span class="badge b-mut">не опрашивалась</span>';
     if(m.online===true)st='<span class="badge b-ok">онлайн</span>';
-    if(m.online===false)st='<span class="badge b-err">офлайн</span>';
+    if(m.online===false){
+      // Причина последнего неудачного опроса — рядом с «офлайн», чтобы проблема пароля
+      // не выглядела просто «машину не видно».
+      const why=m.last_error_code?(PC_ERR_SHORT[m.last_error_code]||m.last_error_code):null;
+      st='<span class="badge b-err">офлайн</span>'+(why?' <span class="mut" title="'+esc(PC_ERR[m.last_error_code]||why)+'">причина: '+esc(why)+'</span>':'');
+    }
+    const ownPw=!m.ssh_key_installed&&m.ssh_password_set?' <span class="badge b-mut" title="у машины свой пароль SSH">свой пароль</span>':'';
     const ssh=(m.ssh_key_installed?'<span class="badge b-ok">ключ</span>':'<span class="badge b-mut">пароль</span>')
+      +ownPw
       +(m.ssh_host_key_pinned?' <span class="mut" title="отпечаток ключа хоста запомнен">🔒</span>':'');
     return `<tr>
       <td><a href="#" style="color:var(--acc)" onclick="pcOpenMachine('${esc(m.id)}');return false">${esc(m.name)}</a>${m.read_only?' <span class="badge b-rev" title="сервис на этой машине ничего не меняет">read-only</span>':''}</td>
@@ -1430,7 +1443,11 @@ function pcOpenForm(id){
       <label>Группа</label><input id="pcfGroup" maxlength="100" value="${v('group')}" placeholder="отдел или кабинет">
       <label>Ответственный</label><input id="pcfAssignee" maxlength="200" value="${v('assignee')}">
       <label>Только чтение</label><label><input type="checkbox" id="pcfRo" ${m&&m.read_only?'checked':''}> сервис на этой машине ничего не меняет</label>
+      <label>Пароль SSH<br><span class="mut" style="font-size:11px">необязательно</span></label>
+      <input id="pcfPw" type="password" maxlength="128" autocomplete="new-password" placeholder="${m&&m.ssh_password_set?'оставьте пустым, чтобы не менять':'пусто — эталонный пароль сервиса'}">
+      ${m&&m.ssh_password_set?'<label></label><label><input type="checkbox" id="pcfPwReset"> сбросить пароль машины — входить эталонным паролем сервиса</label>':''}
     </div>
+    <div class="hint" data-no-collapse="1" style="margin-top:10px">Заполните пароль, если машина не принимает эталонный пароль сервиса (в списке это видно как «офлайн · пароль не принят»). После установки служебного ключа пароль для входа не нужен.</div>
     <div class="toolbar" style="margin-top:16px">
       <button class="sm" onclick="pcSaveForm(this,'${m?esc(m.id):''}')">Сохранить</button>
       <button class="sm sec" onclick="${m?`pcOpenMachine('${esc(m.id)}')`:'pcCloseModal()'}">Отмена</button>
@@ -1446,6 +1463,13 @@ async function pcSaveForm(btn,id){
     read_only:document.getElementById('pcfRo').checked
   };
   if(!body.name||!body.ip){alert('Укажите имя и IP-адрес');return}
+  // Пароль: при создании пусто — эталонный (поле не отправляем); при изменении пусто — не менять,
+  // галочка сброса отправляет пустой пароль (вход снова эталонным).
+  const pwEl=document.getElementById('pcfPw');
+  const resetEl=document.getElementById('pcfPwReset');
+  const pw=pwEl?pwEl.value:'';
+  if(!id&&pw)body.password=pw;
+  if(id&&(pw||(resetEl&&resetEl.checked)))body.password=pw;
   const opt={method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
   const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines'+(id?'/'+id:''),opt,false));
   if(res){
