@@ -54,3 +54,19 @@ func TestBootstrap_CatalogScriptsFit(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptMessage(t *testing.T) {
+	long := strings.Repeat("я", 300)
+	cases := []struct{ name, in, want string }{
+		{"нет метки", "какой-то вывод\n", ""},
+		{"пусто", "", ""},
+		{"сообщение", "script_error: Invalid class \r\nстрока 2", "Invalid class"},
+		{"управляющие", "script_error: a\x00b\x07c", "abc"},
+		{"длинное", "script_error: " + long, strings.Repeat("я", 200)},
+	}
+	for _, c := range cases {
+		if got := sshx.ScriptMessage([]byte(c.in)); got != c.want {
+			t.Errorf("%s: %q, ожидалось %q", c.name, got, c.want)
+		}
+	}
+}

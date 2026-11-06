@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -180,7 +181,7 @@ func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx
 	st := domain.MachineStatus{MachineID: m.ID, CollectedAt: start.UTC()}
 	res, err := s.o.Transport.Run(ctx, target(m, auth, password, m.SSHHostKeySHA256), catalog.SystemStatus.Script, nil)
 	s.pinHostKey(ctx, m, res)
-	code := ""
+	code, detail, scriptMsg := "", "опрос состояния", ""
 	if err == nil {
 		sys, perr := domain.ParseSystemStatus(res.Stdout)
 		if perr == nil {
@@ -190,15 +191,21 @@ func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx
 		}
 	} else {
 		code = codeOf(err)
+		if code == string(sshx.CodeScriptFailed) {
+			// Причина падения скрипта на машине — для диагностики: сообщение исключения, не вывод скрипта.
+			if scriptMsg = sshx.ScriptMessage(res.Stderr); scriptMsg != "" {
+				detail = code + ": " + scriptMsg
+			}
+		}
 	}
 	if code == string(sshx.CodeCanceled) {
 		return st, false
 	}
 	st.ErrorCode = code
 	s.observe(catalog.SystemStatus.Name, code, start)
-	s.audit(ctx, who, m.ID, domain.ActionStatusRefresh, st.Online, code, "опрос состояния")
+	s.audit(ctx, who, m.ID, domain.ActionStatusRefresh, st.Online, code, detail)
 	s.o.Logger.InfoContext(ctx, "опрос машины", "machine_id", m.ID, "online", st.Online, "error_code", code,
-		"request_id", who.RequestID)
+		"script_error", scriptMsg, "request_id", who.RequestID)
 	return st, true
 }
 
@@ -238,7 +245,7 @@ func (s *Service) audit(ctx context.Context, who Who, machineID, action string, 
 		RequestID: who.RequestID, Result: domain.ResultOK, Detail: detail}
 	if !ok {
 		rec.Result = domain.ResultError
-		if code != "" {
+		if code != "" && !strings.HasPrefix(detail, code) {
 			rec.Detail = code
 		}
 	}

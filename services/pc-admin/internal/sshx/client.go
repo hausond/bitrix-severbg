@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -391,3 +392,34 @@ func (b *capBuffer) Bytes() []byte {
 
 // String скрывает содержимое: вывод скриптов в журнал не попадает.
 func (b *capBuffer) String() string { return "[вывод скрыт]" }
+
+// scriptMessageMax — предел длины сообщения скрипта в символах.
+const scriptMessageMax = 200
+
+// ScriptMessage возвращает причину падения скрипта каталога: первая строка stderr после
+// метки «script_error: » (её печатает обёртка bootstrap). Текст — сообщение исключения
+// PowerShell на машине, без вывода самого скрипта; управляющие символы убраны, длина
+// ограничена. Нет метки — пустая строка: чужой вывод в журнал не попадает.
+func ScriptMessage(stderr []byte) string {
+	const label = "script_error:"
+	s := string(stderr)
+	i := strings.Index(s, label)
+	if i < 0 {
+		return ""
+	}
+	s = strings.TrimSpace(s[i+len(label):])
+	if j := strings.IndexAny(s, "\r\n"); j >= 0 {
+		s = s[:j]
+	}
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > scriptMessageMax {
+		s = string(r[:scriptMessageMax])
+	}
+	return strings.TrimSpace(s)
+}

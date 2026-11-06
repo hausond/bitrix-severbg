@@ -4,12 +4,29 @@
 param($P)
 $ErrorActionPreference = 'Stop'
 
-$os = Get-CimInstance -ClassName Win32_OperatingSystem
-$cs = Get-CimInstance -ClassName Win32_ComputerSystem
-$bios = Get-CimInstance -ClassName Win32_BIOS
-$cpus = @(Get-CimInstance -ClassName Win32_Processor)
-$disks = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3')
-$nics = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=true')
+# Каждый запрос к WMI независим: сбой одного класса (повреждённый репозиторий WMI, отказ провайдера на
+# отдельной машине) не должен ронять весь опрос. Недоступное поле остаётся пустым, а не обрывает скрипт.
+function Get-Wmi([string] $Class, [string] $Filter) {
+    try {
+        if ($Filter) { return @(Get-CimInstance -ClassName $Class -Filter $Filter -ErrorAction Stop) }
+        return @(Get-CimInstance -ClassName $Class -ErrorAction Stop)
+    } catch {
+        return @()
+    }
+}
+
+$os = $null
+$osList = Get-Wmi 'Win32_OperatingSystem' ''
+if ($osList.Count -gt 0) { $os = $osList[0] }
+$cs = $null
+$csList = Get-Wmi 'Win32_ComputerSystem' ''
+if ($csList.Count -gt 0) { $cs = $csList[0] }
+$bios = $null
+$biosList = Get-Wmi 'Win32_BIOS' ''
+if ($biosList.Count -gt 0) { $bios = $biosList[0] }
+$cpus = Get-Wmi 'Win32_Processor' ''
+$disks = Get-Wmi 'Win32_LogicalDisk' 'DriveType=3'
+$nics = Get-Wmi 'Win32_NetworkAdapterConfiguration' 'IPEnabled=true'
 
 $cores = 0
 $threads = 0
@@ -22,8 +39,10 @@ foreach ($c in $cpus) {
 $load = $null
 if ($loads.Count -gt 0) { $load = [int][math]::Round(($loads | Measure-Object -Average).Average) }
 
-$bootUtc = $os.LastBootUpTime.ToUniversalTime()
-$uptime = [int64][math]::Floor(((Get-Date).ToUniversalTime() - $bootUtc).TotalSeconds)
+$nowUtc = (Get-Date).ToUniversalTime()
+$bootUtc = $nowUtc
+if ($null -ne $os -and $null -ne $os.LastBootUpTime) { $bootUtc = ([datetime]$os.LastBootUpTime).ToUniversalTime() }
+$uptime = [int64][math]::Floor(($nowUtc - $bootUtc).TotalSeconds)
 if ($uptime -lt 0) { $uptime = 0 }
 
 $diskList = @()
@@ -43,8 +62,12 @@ foreach ($n in $nics) {
 $cpuModel = ''
 if ($cpus.Count -gt 0) { $cpuModel = ([string]$cpus[0].Name).Trim() }
 
+$hostName = ''
+if ($null -ne $cs) { $hostName = [string]$cs.Name }
+if ([string]::IsNullOrWhiteSpace($hostName)) { $hostName = [Environment]::MachineName }
+
 [ordered]@{
-    hostname       = [string]$cs.Name
+    hostname       = $hostName
     os             = [ordered]@{ name = [string]$os.Caption; version = [string]$os.Version; build = [string]$os.BuildNumber }
     hardware       = [ordered]@{ manufacturer = [string]$cs.Manufacturer; model = [string]$cs.Model; bios_serial = [string]$bios.SerialNumber }
     cpu            = [ordered]@{ model = $cpuModel; cores = $cores; threads = $threads; load_percent = $load }

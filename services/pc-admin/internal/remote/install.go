@@ -133,7 +133,13 @@ func (s *Service) verifyAndMark(ctx context.Context, who Who, m domain.Machine, 
 	if err != nil {
 		code := codeOf(err)
 		s.observe(catalog.SystemStatus.Name, code, start)
-		s.auditResult(ctx, who, m.ID, domain.ResultError, "ключ записан, проверочный вход по ключу не удался: "+code)
+		reason := code
+		if code == string(sshx.CodeScriptFailed) {
+			if msg := sshx.ScriptMessage(res.Stderr); msg != "" {
+				reason += " (" + msg + ")"
+			}
+		}
+		s.auditResult(ctx, who, m.ID, domain.ResultError, "ключ записан, проверочный вход по ключу не удался: "+reason)
 		return &VerifyError{Err: err}
 	}
 	s.observe(catalog.SystemStatus.Name, "", start)
