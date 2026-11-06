@@ -882,7 +882,7 @@ padding:10px 14px;min-width:120px}
   <section id="v-pmachines" class="view active">
     <div class="kpi" id="pcKpi" style="margin-bottom:12px"></div>
     <div class="toolbar">
-      <input id="pcGroup" placeholder="группа" style="width:150px" onchange="pcLoad()">
+      <select id="pcGroup" title="Группа" style="max-width:220px" onchange="pcLoad()"><option value="">все группы</option></select>
       <select id="pcOnline" onchange="pcLoad()">
         <option value="">все машины</option>
         <option value="true">онлайн</option>
@@ -1546,9 +1546,46 @@ async function pcCall(url,opt,silent){
   return res;
 }
 
+/* Предустановленные группы машин: по ним фильтруется список и выбирается группа в форме. Группы вне списка
+   (заданные раньше вручную или через CSV) остаются у машин и показываются отдельным блоком. */
+const PC_GROUPS=['Белый Яр, офис','Нефтеюганск, офис','Торговый Град','30 лет победы, офис','Солнечный, офис','Пыть-ях, офис'];
+let PC_OTHER_GROUPS=[];
+
+function pcOption(value,label){
+  const o=document.createElement('option');
+  o.value=value;
+  o.textContent=label;
+  return o;
+}
+
+/* Заполняет выпадающий список групп; allLabel — подпись пустого значения. Значения только через textContent. */
+function pcFillGroups(sel,allLabel,extra){
+  const cur=sel.value;
+  sel.textContent='';
+  sel.appendChild(pcOption('',allLabel));
+  PC_GROUPS.forEach(g=>sel.appendChild(pcOption(g,g)));
+  const others=(extra||[]).filter(g=>g&&!PC_GROUPS.includes(g));
+  if(others.length){
+    const og=document.createElement('optgroup');
+    og.label='Другие (не из списка)';
+    others.forEach(g=>og.appendChild(pcOption(g,g)));
+    sel.appendChild(og);
+  }
+  sel.value=cur;
+  if(sel.value!==cur)sel.value='';
+}
+
+function pcFillGroupFilter(){
+  const sel=document.getElementById('pcGroup');
+  if(!sel)return;
+  const cur=sel.value;
+  pcFillGroups(sel,'все группы',cur&&!PC_OTHER_GROUPS.includes(cur)?PC_OTHER_GROUPS.concat([cur]):PC_OTHER_GROUPS);
+}
+
 async function pcLoad(){
   const info=document.getElementById('pcInfo');
   if(info)info.textContent='загрузка…';
+  pcFillGroupFilter();
   const q=new URLSearchParams();
   const g=(document.getElementById('pcGroup')?.value||'').trim();
   const o=document.getElementById('pcOnline')?.value||'';
@@ -1561,6 +1598,10 @@ async function pcLoad(){
   if(inf)PC_INFO=inf;
   if(!list){if(info)info.textContent='не удалось загрузить';pcRender([]);return}
   PC_MACHINES=list.items||[];
+  if(!g&&!o){
+    PC_OTHER_GROUPS=[...new Set(PC_MACHINES.map(m=>m.group).filter(x=>x&&!PC_GROUPS.includes(x)))].sort();
+    pcFillGroupFilter();
+  }
   if(info)info.textContent='машин: '+PC_MACHINES.length+(list.next_cursor?' (показаны первые 500)':'');
   pcRender(PC_MACHINES);
 }
@@ -1728,7 +1769,7 @@ function pcOpenForm(id){
     <div style="display:grid;grid-template-columns:140px 1fr;gap:10px;align-items:center">
       <label>Имя</label><input id="pcfName" maxlength="100" value="${v('name')}">
       <label>IP-адрес (IPv4)</label><input id="pcfIp" maxlength="15" value="${v('ip')}" placeholder="11.100.0.10">
-      <label>Группа</label><input id="pcfGroup" maxlength="100" value="${v('group')}" placeholder="отдел или кабинет">
+      <label>Группа</label><select id="pcfGroup"></select>
       <label>Ответственный</label><input id="pcfAssignee" maxlength="200" value="${v('assignee')}">
       <label>Только чтение</label><label><input type="checkbox" id="pcfRo" ${m&&m.read_only?'checked':''}> сервис на этой машине ничего не меняет</label>
       <label>Пароль SSH<br><span class="mut" style="font-size:11px">необязательно</span></label>
@@ -1740,6 +1781,14 @@ function pcOpenForm(id){
       <button class="sm" onclick="pcSaveForm(this,'${m?esc(m.id):''}')">Сохранить</button>
       <button class="sm sec" onclick="${m?`pcOpenMachine('${esc(m.id)}')`:'pcCloseModal()'}">Отмена</button>
     </div>`);
+  const gsel=document.getElementById('pcfGroup');
+  if(gsel){
+    const cur=m&&m.group?m.group:'';
+    const extra=PC_OTHER_GROUPS.slice();
+    if(cur&&!PC_GROUPS.includes(cur)&&!extra.includes(cur))extra.push(cur);
+    pcFillGroups(gsel,'— без группы —',extra);
+    gsel.value=cur;
+  }
 }
 
 async function pcSaveForm(btn,id){
