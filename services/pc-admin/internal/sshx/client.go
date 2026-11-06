@@ -70,6 +70,9 @@ type Target struct {
 	Host string
 	// Auth — способ входа; решает вызывающий (у машины установлен ключ — AuthKey).
 	Auth Auth
+	// Password — свой пароль машины для AuthPassword; важнее пароля из Config
+	// (эталонного). Пусто — эталонный пароль. Для AuthKey не используется.
+	Password string
 	// HostKeySHA256 — запомненный отпечаток ключа хоста («SHA256:…»); пусто — ещё не
 	// запомнен, подключение запомнит его (TOFU).
 	HostKeySHA256 string
@@ -139,11 +142,13 @@ func New(cfg Config) (*Client, error) {
 	return &Client{cfg: cfg, sem: make(chan struct{}, cfg.Concurrency)}, nil
 }
 
-// CanAuth сообщает, есть ли у клиента всё нужное для входа способом a.
-func (c *Client) CanAuth(a Auth) bool {
+// CanAuth сообщает, есть ли у клиента всё нужное для входа способом a на машине
+// с собственным паролем machinePassword (для AuthPassword: пусто — нужен пароль
+// из конфигурации клиента).
+func (c *Client) CanAuth(a Auth, machinePassword string) bool {
 	switch a {
 	case AuthPassword:
-		return c.cfg.Password != ""
+		return machinePassword != "" || c.cfg.Password != ""
 	case AuthKey:
 		return c.cfg.Signer != nil
 	}
@@ -153,7 +158,7 @@ func (c *Client) CanAuth(a Auth) bool {
 // Run запускает script с params на машине t: соединение, вход, выполнение, закрытие.
 // Одновременно выполняется не больше Concurrency запусков. Ошибка — всегда *Error.
 func (c *Client) Run(ctx context.Context, t Target, script string, params any) (Result, error) {
-	if !c.CanAuth(t.Auth) {
+	if !c.CanAuth(t.Auth, t.Password) {
 		return Result{}, &Error{Code: CodeNotConfigured}
 	}
 	cmdline, stdin, err := Bootstrap(script, params)
@@ -222,7 +227,12 @@ func (c *Client) connect(ctx context.Context, t Target, res *Result) (*ssh.Clien
 	}
 	switch t.Auth {
 	case AuthPassword:
-		cfg.Auth = []ssh.AuthMethod{ssh.Password(c.cfg.Password)}
+		// Свой пароль машины важнее эталонного пароля конфигурации.
+		pass := t.Password
+		if pass == "" {
+			pass = c.cfg.Password
+		}
+		cfg.Auth = []ssh.AuthMethod{ssh.Password(pass)}
 	case AuthKey:
 		cfg.Auth = []ssh.AuthMethod{ssh.PublicKeys(c.cfg.Signer)}
 	}

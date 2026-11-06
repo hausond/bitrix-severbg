@@ -57,7 +57,6 @@ func TestStore_MachineLifecycle(t *testing.T) {
 	if upd.Name != newName || upd.Group != nil || *upd.Assignee != assignee || !upd.UpdatedAt.Equal(later) {
 		t.Errorf("после изменения: %+v", upd)
 	}
-
 	if err := s.DeleteMachine(ctx, "0001", later, rec(domain.ActionMachineDelete)); err != nil {
 		t.Fatal(err)
 	}
@@ -271,5 +270,38 @@ func TestStore_Ping(t *testing.T) {
 	_ = s.Close()
 	if err := s.Ping(context.Background()); err == nil {
 		t.Error("Ping закрытой базы должен вернуть ошибку")
+	}
+}
+
+func TestStore_MachinePassword(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	m := machine("0001", "11.100.0.1")
+	m.SSHPassword = domain.Secret("example-store-machine-pw")
+	if err := s.CreateMachine(ctx, m, rec(domain.ActionMachineCreate)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetMachine(ctx, "0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SSHPassword.Reveal() != "example-store-machine-pw" || got.LastErrorCode != nil {
+		t.Errorf("пароль машины: %+v", got)
+	}
+
+	// Смена пароля патчем, потом сброс пустым значением — видно как пустой Secret.
+	pw := domain.Secret("example-own-pw-2")
+	if _, err := s.UpdateMachine(ctx, "0001", domain.MachinePatch{Password: &pw}, t0, rec(domain.ActionMachineUpdate)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetMachine(ctx, "0001"); got.SSHPassword.Reveal() != "example-own-pw-2" {
+		t.Errorf("после смены: %+v", got.SSHPassword)
+	}
+	clear := domain.Secret("")
+	if _, err := s.UpdateMachine(ctx, "0001", domain.MachinePatch{Password: &clear}, t0, rec(domain.ActionMachineUpdate)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetMachine(ctx, "0001"); got.SSHPassword != "" {
+		t.Errorf("после сброса: %+v", got.SSHPassword)
 	}
 }

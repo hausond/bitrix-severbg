@@ -67,8 +67,8 @@ func (s *Service) InstallKey(ctx context.Context, who Who, m domain.Machine) (do
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "служебный ключ сервиса не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrKeyNotConfigured}
 	}
-	auth := authFor(m)
-	if !s.o.Transport.CanAuth(auth) {
+	auth, ok := s.authFor(m)
+	if !ok {
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "SSH не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrNotConfigured}
 	}
@@ -125,7 +125,7 @@ func (s *Service) installFailure(ctx context.Context, who Who, machineID string,
 // ставит ssh_key_installed и пишет результат в аудит (в одной транзакции с флагом).
 func (s *Service) verifyAndMark(ctx context.Context, who Who, m domain.Machine, hostKey string) error {
 	start := s.o.Now()
-	if !s.o.Transport.CanAuth(sshx.AuthKey) {
+	if !s.o.Transport.CanAuth(sshx.AuthKey, "") {
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "проверочный вход невозможен: ключ не загружен")
 		return &VerifyError{Err: &sshx.Error{Code: sshx.CodeNotConfigured}}
 	}

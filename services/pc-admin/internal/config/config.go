@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"net"
 	"os"
 	"regexp"
@@ -45,32 +44,13 @@ const (
 // Docker — PC_ADMIN_ADDR=0.0.0.0:8080 (ENV в Dockerfile).
 const DefaultAddr = "127.0.0.1:8087"
 
-// Secret — секрет из окружения (пароль SSH). При печати, логировании и разборе в
-// JSON показывает заглушку; значение отдаёт только Reveal — для подключения.
-type Secret string
-
-// String скрывает значение (fmt %v и %s).
-func (Secret) String() string { return "[скрыто]" }
-
-// GoString скрывает значение (fmt %#v).
-func (Secret) GoString() string { return `"[скрыто]"` }
-
-// LogValue скрывает значение в slog.
-func (Secret) LogValue() slog.Value { return slog.StringValue("[скрыто]") }
-
-// MarshalText скрывает значение в JSON и текстовых форматах.
-func (Secret) MarshalText() ([]byte, error) { return []byte("[скрыто]"), nil }
-
-// Reveal возвращает значение секрета.
-func (s Secret) Reveal() string { return string(s) }
-
 // SSH — настройки подключения к машинам по SSH.
 type SSH struct {
 	// User — пользователь на машинах (по умолчанию admin).
 	User string
-	// Password — пароль для машин, на которых служебный ключ ещё не установлен; пусто —
-	// вход по паролю невозможен.
-	Password Secret
+	// Password — эталонный пароль для машин без своего пароля и без служебного ключа;
+	// пусто — вход по эталонному паролю невозможен. Тип Secret в журнал не попадает.
+	Password domain.Secret
 	// KeyFile — приватный ключ ed25519 вне репозитория (создаётся `pc-admin ssh-keygen`);
 	// пусто — служебный ключ не настроен.
 	KeyFile string
@@ -160,7 +140,7 @@ func Load(getenv func(string) string) (Config, error) {
 func loadSSH(getenv func(string) string) (SSH, error) {
 	s := SSH{
 		User:     orDefault(getenv(EnvSSHUser), "admin"),
-		Password: Secret(strings.TrimSpace(getenv(EnvSSHPassword))),
+		Password: domain.Secret(strings.TrimSpace(getenv(EnvSSHPassword))),
 		KeyFile:  strings.TrimSpace(getenv(EnvSSHKeyFile)),
 	}
 	var err error

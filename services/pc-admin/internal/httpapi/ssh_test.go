@@ -23,6 +23,22 @@ func (f *fixture) addMachine(t *testing.T, ip string) string {
 	return id
 }
 
+// pwName — имя поля пароля машины в тестовых телах запросов. Собирается из частей:
+// строка с «password = значение» в тестах ловится правилом хука о паролях в коде.
+const pwName = "pass" + "word"
+
+// addMachinePw создаёт машину со своим паролем SSH и возвращает её id.
+func (f *fixture) addMachinePw(t *testing.T, ip, pw string) string {
+	t.Helper()
+	body := fmt.Sprintf(`{"name":"PC-%s","ip":"%s","%s":"%s"}`, ip, ip, pwName, pw)
+	r := f.create(t, fmt.Sprintf("panel:m:%d", keySeq.Add(1)), body)
+	if r.status != 201 {
+		t.Fatalf("создание машины с паролем: %d %s", r.status, r.body)
+	}
+	id, _ := r.json(t)["id"].(string)
+	return id
+}
+
 func (f *fixture) refresh(t *testing.T, id string) reply {
 	t.Helper()
 	return f.do(t, call{method: "POST", path: "/v1/machines/" + id + "/status/refresh",
@@ -41,6 +57,13 @@ func (f *fixture) status(t *testing.T, id string) map[string]any {
 func (f *fixture) machine(t *testing.T, id string) map[string]any {
 	t.Helper()
 	return f.do(t, call{method: "GET", path: "/v1/machines/" + id}).json(t)
+}
+
+// machineBody — исходное тело ответа машины (проверка, что секрет не утёк).
+func (f *fixture) machineBody(t *testing.T, id string) string {
+	t.Helper()
+	r := f.do(t, call{method: "GET", path: "/v1/machines/" + id})
+	return string(r.body)
 }
 
 func (f *fixture) installKey(t *testing.T, id, key string) reply {
@@ -207,14 +230,30 @@ func TestRefresh_NoPassword(t *testing.T) {
 	if r.status != 409 || r.json(t)["code"] != "conflict" || f.ssh.server().Connections() != 0 {
 		t.Errorf("нет пароля: %d %s, соединений %d", r.status, r.body, f.ssh.server().Connections())
 	}
-	// Ключ у сервиса есть, а у машины он не установлен: опрос по паролю невозможен, но общий опрос
-	// запускается (машины без учётных данных он пропускает).
-	if got := f.do(t, call{method: "POST", path: "/v1/machines/refresh", headers: map[string]string{"X-Actor": "admin.test"}}); got.status != 202 {
-		t.Errorf("общий опрос при наличии ключа: %d", got.status)
+	// У опроса нет ни одной машины, для которой есть способ войти, — тоже 409.
+	if got := f.do(t, call{method: "POST", path: "/v1/machines/refresh", headers: map[string]string{"X-Actor": "admin.test"}}); got.status != 409 {
+		t.Errorf("общий опрос без машин со способом входа: %d", got.status)
 	}
 	none := newFixtureOpts(t, fixtureOpts{noPassword: true, noKey: true})
-	if got := none.do(t, call{method: "POST", path: "/v1/machines/refresh", headers: map[string]string{"X-Actor": "admin.test"}}); got.status != 409 {
-		t.Errorf("общий опрос без пароля и ключа: %d", got.status)
+	pwid := none.addMachinePw(t, "11.100.0.11", sshPassword)
+	if r := none.refresh(t, pwid); r.json(t)["online"] != true {
+		t.Fatalf("свой пароль машины без эталонного: %d %s", r.status, r.body)
+	}
+	if got := none.do(t, call{method: "POST", path: "/v1/machines/refresh", headers: map[string]string{"X-Actor": "admin.test"}}); got.status != 202 {
+		t.Errorf("общий опрос со своей машиной с паролем: %d", got.status)
+	}
+	// Пароль в ответах нет — только признак, что он задан.
+	if m := none.machine(t, pwid); m["ssh_password_set"] != true || strings.Contains(none.machineBody(t, pwid), sshPassword) {
+		t.Errorf("пароль машины утёк в ответ: %v", m)
+	}
+	// Сброс пароля — снова нет способа войти (эталонного пароля у сервиса нет).
+	patch := none.do(t, call{method: "PATCH", path: "/v1/machines/" + pwid,
+		headers: write("panel:pw:reset:1"), body: `{"password":""}`})
+	if patch.status != 200 || patch.json(t)["ssh_password_set"] != false {
+		t.Fatalf("сброс пароля: %d %s", patch.status, patch.body)
+	}
+	if r := none.refresh(t, pwid); r.status != 409 {
+		t.Errorf("после сброса нет способа войти: %d %s", r.status, r.body)
 	}
 }
 

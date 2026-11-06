@@ -68,7 +68,8 @@ func (s *Server) CreateMachine(ctx context.Context, req gen.CreateMachineRequest
 	if b == nil {
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
-	spec, err := domain.NewSpec(b.Name, b.Ip, b.Group, b.Assignee, b.ReadOnly != nil && *b.ReadOnly)
+	spec, err := domain.NewSpec(b.Name, b.Ip, b.Group, b.Assignee, b.ReadOnly != nil && *b.ReadOnly,
+		machinePassword(b.Password))
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +99,8 @@ func (s *Server) UpdateMachine(ctx context.Context, req gen.UpdateMachineRequest
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
 	patch, err := domain.NormalizePatch(domain.MachinePatch{Name: req.Body.Name, IP: req.Body.Ip,
-		Group: req.Body.Group, Assignee: req.Body.Assignee, ReadOnly: req.Body.ReadOnly})
+		Group: req.Body.Group, Assignee: req.Body.Assignee, ReadOnly: req.Body.ReadOnly,
+		Password: patchPassword(req.Body.Password)})
 	if err != nil {
 		return nil, err
 	}
@@ -189,12 +191,30 @@ func (s *Server) autoInstallImported(ctx context.Context, who remote.Who, candid
 func newMachine(spec domain.MachineSpec, now time.Time) domain.Machine {
 	return domain.Machine{
 		ID: reqid.New(), Name: spec.Name, IP: spec.IP, Group: spec.Group, Assignee: spec.Assignee,
-		ReadOnly: spec.ReadOnly, CreatedAt: now, UpdatedAt: now,
+		ReadOnly: spec.ReadOnly, SSHPassword: spec.Password, CreatedAt: now, UpdatedAt: now,
 	}
 }
 
+// machinePassword — пароль машины из запроса создания: nil — пароль не задан (эталонный).
+func machinePassword(p *string) domain.Secret {
+	if p == nil {
+		return ""
+	}
+	return domain.Secret(*p)
+}
+
+// patchPassword — пароль машины из PATCH: nil — не меняется, существующее значение
+// (может быть пустым) — задать или сбросить на эталонный.
+func patchPassword(p *string) *domain.Secret {
+	if p == nil {
+		return nil
+	}
+	v := domain.Secret(*p)
+	return &v
+}
+
 // patchedFields — имена изменённых полей для аудита (значения, в том числе ФИО
-// ответственного, в журнал не попадают).
+// ответственного и пароль машины, в журнал не попадают).
 func patchedFields(p domain.MachinePatch) string {
 	var names []string
 	for _, f := range []struct {
@@ -202,7 +222,7 @@ func patchedFields(p domain.MachinePatch) string {
 		name string
 	}{
 		{p.Name != nil, "name"}, {p.IP != nil, "ip"}, {p.Group != nil, "group"},
-		{p.Assignee != nil, "assignee"}, {p.ReadOnly != nil, "read_only"},
+		{p.Assignee != nil, "assignee"}, {p.ReadOnly != nil, "read_only"}, {p.Password != nil, "password"},
 	} {
 		if f.set {
 			names = append(names, f.name)
