@@ -10,8 +10,8 @@ $script:wmiDown = $false
 function Get-Wmi([string] $Class, [string] $Filter) {
     if ($script:wmiDown) { return @() }
     try {
-        if ($Filter) { return @(Get-CimInstance -ClassName $Class -Filter $Filter -ErrorAction Stop) }
-        return @(Get-CimInstance -ClassName $Class -ErrorAction Stop)
+        if ($Filter) { return @(Get-CimInstance -ClassName $Class -Filter $Filter -OperationTimeoutSec 3 -ErrorAction Stop) }
+        return @(Get-CimInstance -ClassName $Class -OperationTimeoutSec 3 -ErrorAction Stop)
     } catch {
         # Отказ в доступе (вход по SSH без прав администратора) или сбой провайдера: каждая попытка
         # занимает секунды, поэтому после первой остальные запросы к WMI пропускаются.
