@@ -25,11 +25,6 @@ func (s *Server) CreateFirewallRule(_ context.Context, _ gen.CreateFirewallRuleR
 	return nil, notImplemented("изменение правил брандмауэра появится на этапе б")
 }
 
-// ListSoftware — установленное ПО (этап г).
-func (s *Server) ListSoftware(_ context.Context, _ gen.ListSoftwareRequestObject) (gen.ListSoftwareResponseObject, error) {
-	return nil, notImplemented("инвентаризация ПО появится на этапе г")
-}
-
 // InstallSoftware — установка ПО (этап в).
 func (s *Server) InstallSoftware(_ context.Context, _ gen.InstallSoftwareRequestObject) (gen.InstallSoftwareResponseObject, error) {
 	return nil, notImplemented("установка ПО появится на этапе в")

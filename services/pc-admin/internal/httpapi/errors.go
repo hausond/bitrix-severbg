@@ -129,6 +129,9 @@ func classifyRemote(err error) (spec, bool) {
 	case errors.Is(err, remote.ErrBulkRunning):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "опрос всех машин уже идёт"}, true
+	case errors.Is(err, remote.ErrSoftwareBulkRunning):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "опрос ПО всех машин уже идёт"}, true
 	case errors.As(err, &se):
 		return sshSpec(se.Code), true
 	}

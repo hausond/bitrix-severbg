@@ -56,3 +56,22 @@ func (j jsonResponse) VisitInstallMachineKeyResponse(w http.ResponseWriter) erro
 func (j jsonResponse) VisitForgetMachineHostKeyResponse(w http.ResponseWriter) error {
 	return j.visit(w)
 }
+
+// VisitListSoftwareResponse пишет ответ.
+func (j jsonResponse) VisitListSoftwareResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRefreshMachineSoftwareResponse пишет ответ.
+func (j jsonResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRefreshAllSoftwareResponse пишет ответ.
+func (j jsonResponse) VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitSearchSoftwareResponse пишет ответ.
+func (j jsonResponse) VisitSearchSoftwareResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListSoftwareMachinesResponse пишет ответ.
+func (j jsonResponse) VisitListSoftwareMachinesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}

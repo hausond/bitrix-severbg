@@ -59,6 +59,25 @@ type sshFixture struct {
 	install string        // поведение install_service_key: "" — норма, "noauth" — ключ не разрешается, "drop" — обрыв
 	remote  *remote.Service
 	pubLine string
+	// Опрос ПО: sw — ответ скрипта (nil — softwareDefault), swGate — не nil: ждёт закрытия,
+	// swRuns — сколько раз скрипт запускали.
+	sw     []byte
+	swGate chan struct{}
+	swRuns atomic.Int64
+}
+
+// softwareDefault — вывод скрипта инвентаризации по умолчанию: выдуманные программы.
+const softwareDefault = `{"items":[{"name":"Example Office","version":"16.0.1","publisher":"Example Corp","install_date":"2026-03-04","arch":64},` +
+	`{"name":"Пример Архиватор","version":"2.5","publisher":"ООО Пример","arch":32},` +
+	`{"name":"100% Free_Tool","version":"1","publisher":"","arch":64}]}`
+
+func (s *sshFixture) setSoftware(out string, gate chan struct{}) {
+	s.mu.Lock()
+	s.sw, s.swGate = nil, gate
+	if out != "" {
+		s.sw = []byte(out)
+	}
+	s.mu.Unlock()
 }
 
 func (s *sshFixture) server() *sshxtest.Server {
@@ -103,9 +122,18 @@ func (s *sshFixture) newServer(t *testing.T, password string, hostKey ssh.Signer
 
 func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[string]string) sshxtest.Reply {
 	s.mu.Lock()
-	gate, install := s.gate, s.install
+	gate, install, sw, swGate := s.gate, s.install, s.sw, s.swGate
 	s.mu.Unlock()
 	switch {
+	case strings.Contains(script, "# catalog:software_inventory"):
+		s.swRuns.Add(1)
+		if swGate != nil {
+			<-swGate
+		}
+		if sw == nil {
+			sw = []byte(softwareDefault)
+		}
+		return sshxtest.Reply{Stdout: append([]byte("noise before\n"), append(sw, '\n')...)}
 	case strings.Contains(script, "# catalog:system_status"):
 		if gate != nil {
 			<-gate

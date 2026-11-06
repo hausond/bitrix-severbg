@@ -37,6 +37,11 @@ type Store interface {
 	ListMachines(ctx context.Context, f store.MachineFilter) ([]domain.Machine, error)
 	SaveStatus(ctx context.Context, st domain.MachineStatus) error
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
+	// ReplaceSoftware атомарно заменяет список ПО машины; MarkSoftwareError записывает причину неудачи,
+	// не трогая список (этап г).
+	ReplaceSoftware(ctx context.Context, machineID string, at time.Time, inv domain.SoftwareInventory) error
+	MarkSoftwareError(ctx context.Context, machineID, code string) error
+	GetSoftwareState(ctx context.Context, machineID string) (domain.SoftwareState, error)
 	PinHostKey(ctx context.Context, machineID, fingerprint string) (bool, error)
 	// MarkKeyInstalled ставит флаг установки ключа и стирает пароль машины (в одной транзакции).
 	MarkKeyInstalled(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
@@ -82,6 +87,8 @@ type Service struct {
 	stop    context.CancelFunc
 	wg      sync.WaitGroup
 	running atomic.Bool
+	// swRunning — идёт фоновый опрос ПО всех машин (отдельный от опроса состояния).
+	swRunning atomic.Bool
 }
 
 // New создаёт сервис. Фоновые задачи живут, пока не вызван Close.

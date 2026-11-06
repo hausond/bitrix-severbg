@@ -350,7 +350,6 @@ func TestStubs_NotImplemented(t *testing.T) {
 		{method: "GET", path: "/v1/machines/" + id + "/ports"},
 		{method: "GET", path: "/v1/machines/" + id + "/firewall"},
 		{method: "POST", path: "/v1/machines/" + id + "/firewall", body: `{"name":"r","direction":"inbound","action":"allow","protocol":"tcp"}`, headers: write("panel:fw:1")},
-		{method: "GET", path: "/v1/machines/" + id + "/software"},
 		{method: "POST", path: "/v1/machines/" + id + "/software", body: `{"source":"winget","package":"Git.Git"}`, headers: write("panel:sw:1")},
 		{method: "GET", path: "/v1/machines/" + id + "/files?q=report"},
 		{method: "GET", path: "/v1/scans"},

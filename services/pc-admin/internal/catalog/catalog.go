@@ -15,6 +15,9 @@ var systemStatusScript string
 //go:embed install_service_key.ps1
 var installServiceKeyScript string
 
+//go:embed software_inventory.ps1
+var softwareInventoryScript string
+
 // Kind — тип команды.
 type Kind string
 
@@ -51,8 +54,14 @@ type Invocation struct {
 	Params map[string]string
 }
 
-// Команды каталога этапа а.
+// Команды каталога этапов а и г.
 var (
+	// SoftwareInventory — список установленных программ из реестра, только чтение (этап г).
+	SoftwareInventory = Command{
+		Name: "software_inventory", Kind: Read,
+		Description: "список установленных программ из веток Uninstall реестра HKLM (название, версия, издатель, дата, разрядность)",
+		Script:      softwareInventoryScript,
+	}
 	// SystemStatus — характеристики и состояние машины (чтение).
 	SystemStatus = Command{
 		Name: "system_status", Kind: Read,
@@ -76,7 +85,7 @@ const ParamPublicKey = "public_key"
 
 // All возвращает команды каталога, упорядоченные по имени.
 func All() []Command {
-	cmds := []Command{SystemStatus, InstallServiceKey}
+	cmds := []Command{SystemStatus, InstallServiceKey, SoftwareInventory}
 	sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 	return cmds
 }

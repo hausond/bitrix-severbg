@@ -75,3 +75,40 @@ $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($P.body))
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// Запуск вручную (только Windows, только чтение реестра HKLM): go test -tags integration ./internal/sshx
+// Выполняет software_inventory через bootstrap на локальном Windows PowerShell 5.1 и проверяет, что
+// домен разбирает ответ и в нём нет путей установки и команд удаления. Названия программ не выводятся.
+func TestBootstrap_LocalSoftwareInventory(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("нужен Windows PowerShell")
+	}
+	cmdline, stdin, err := sshx.Bootstrap(catalog.SoftwareInventory.Script, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Fields(cmdline)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	start := time.Now()
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("powershell: %v (stderr: %s)", err, stderr.String())
+	}
+	inv, err := domain.ParseSoftwareInventory(stdout.Bytes())
+	if err != nil {
+		t.Fatalf("разбор: %v", err)
+	}
+	if len(inv.Items) == 0 {
+		t.Fatal("пустой список на рабочей Windows")
+	}
+	for _, key := range []string{"uninstall", "install_location", "InstallLocation", "UninstallString"} {
+		if strings.Contains(stdout.String(), key) {
+			t.Errorf("в выводе есть %q", key)
+		}
+	}
+	t.Logf("программ: %d, обрезано: %v, вывод: %d байт, время: %s", len(inv.Items), inv.Truncated, stdout.Len(), time.Since(start).Round(time.Millisecond))
+}

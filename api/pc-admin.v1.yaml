@@ -9,11 +9,13 @@ info:
     «запись»); произвольных команд через API нет. Ключ SSH видит только сервис — панель шлёт запросы с Bearer.
     Здесь описан только контракт сервиса.
 
-    **Состояние контракта (шаг 10.11а).** Реализованы служебные эндпоинты, реестр машин
-    (`/v1/machines`, импорт CSV), аудит (`/v1/audit`) и этап а: SSH-подключение, состояние и характеристики машин
+    **Состояние контракта (шаг 10.13).** Реализованы служебные эндпоинты, реестр машин
+    (`/v1/machines`, импорт CSV), аудит (`/v1/audit`), этап а: SSH-подключение, состояние и характеристики машин
     (`/status`, `/status/refresh`, `/v1/machines/refresh`), установка служебного ключа (`/ssh/install-key`),
-    сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`. Эндпоинты этапов
-    б–е (порты и фаервол, ПО, скан сети, файлы) описаны, но сервер отвечает на них `501 not_implemented`.
+    сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`, и этап г —
+    инвентаризация ПО (`GET /v1/machines/{machine_id}/software`, `…/software/refresh`, `/v1/software/refresh`,
+    `/v1/software`, `/v1/software/machines`). Эндпоинты этапов б, в, д, е (порты и фаервол, установка ПО, скан сети,
+    файлы) описаны, но сервер отвечает на них `501 not_implemented`.
 
     **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
     (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
@@ -61,7 +63,7 @@ tags:
   - name: firewall
     description: Этап б — порты и фаервол (пока 501).
   - name: software
-    description: Этапы в и г — установка и инвентаризация ПО (пока 501).
+    description: Этап г — инвентаризация установленного ПО (чтение); этап в — установка ПО (пока 501).
   - name: scans
     description: Этап д — скан сети (пока 501).
   - name: files
@@ -725,11 +727,28 @@ paths:
     get:
       tags: [software]
       operationId: listSoftware
-      summary: Установленное ПО (этап г)
-      description: "Инвентаризация ПО. **Заготовка: отвечает `501 not_implemented`.**"
+      summary: Установленное ПО машины — последний сохранённый список (этап г)
+      description: |
+        Список из базы сервиса, собранный последним удачным опросом (`…/software/refresh`, `/v1/software/refresh`);
+        по SSH не ходит. Машину ещё не опрашивали — `collected_at = null`, `count = 0`, `items = []`. Последний
+        опрос не удался — прежний список остаётся, причина в `error_code`. Фильтр `q` — подстрока названия без учёта
+        регистра (символы `%` и `_` ищутся как есть); страницы — по названию, версии и разрядности. Источник — ветки
+        реестра `Uninstall` (64- и 32-разрядные) в `HKLM`: ПО, установленное для одного пользователя, и приложения
+        Microsoft Store в список не попадают.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Часть названия программы (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
-          description: Список ПО.
+          description: Страница списка ПО.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
@@ -737,10 +756,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SoftwareList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
     post:
       tags: [software]
       operationId: installSoftware
@@ -771,6 +794,163 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "501":
           $ref: "#/components/responses/NotImplemented"
+
+  /v1/machines/{machine_id}/software/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [software]
+      operationId: refreshMachineSoftware
+      summary: Опросить установленное ПО одной машины по SSH
+      description: |
+        Подключается к машине, выполняет команду каталога `software_inventory` (чтение) и атомарно заменяет сохранённый
+        список машины новым. Читаются только ветки реестра `Uninstall` в `HKLM` (без запуска установщиков, без
+        путей установки и команд удаления). Вход — как у `/status/refresh`. Машина недоступна, не приняла пароль или
+        ключ, ответ не разобран — это не ошибка запроса: ответ `200`, прежний список остаётся, в `error_code` причина.
+        `409 conflict` — нет способа войти. Каждое обращение по SSH пишется в аудит (`machine.software_refresh`, без
+        списков и значений). Команда чтения: режимом записи и `read_only` не ограничена.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Состояние списка после опроса.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SoftwareState"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/software/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [software]
+      operationId: refreshAllSoftware
+      summary: Опросить установленное ПО всех машин по SSH (в фоне)
+      description: |
+        Запускает в фоне опрос ПО всех машин реестра и сразу отвечает `202`. Пока предыдущий такой опрос идёт,
+        повторный запуск — `409 conflict`. Одновременно к машинам подключается не больше `PC_ADMIN_SSH_CONCURRENCY`
+        сессий (общих с опросом состояния). Машины с `read_only` опрашиваются (команда чтения). Недоступная машина не
+        прерывает опрос: прежний список остаётся, причина (`error_code`) записывается в состояние списка машины и
+        в аудит. Машины, для которых нет способа войти, пропускаются с причиной `ssh_not_configured`; у опроса нет
+        ни одной такой машины с доступным входом — `409 conflict`. Результат — `GET …/software`.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "202":
+          description: Опрос запущен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshStarted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/software:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [software]
+      operationId: searchSoftware
+      summary: Поиск программы по всем машинам
+      description: |
+        Сохранённые списки всех машин, сгруппированные по названию программы: для каждой — версии и число машин.
+        По SSH не ходит. Фильтр `q` — подстрока названия без учёта регистра; `%` и `_` ищутся как есть. Порядок —
+        по названию без учёта регистра. Ответственные за машины в ответ не попадают.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Часть названия программы (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница найденных программ.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SoftwareSearchList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/software/machines:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [software]
+      operationId: listSoftwareMachines
+      summary: На каких машинах стоит программа
+      description: |
+        Машины, в сохранённом списке которых есть программа с этим названием (точное совпадение; название берётся из
+        ответа `GET /v1/software`). `version` сужает поиск одной версией; без него — все версии (машина с двумя
+        версиями даёт две строки). Название передаётся параметром запроса, а не частью пути. По SSH не ходит.
+        Ответственные за машины в ответ не попадают.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          description: Точное название программы.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: version
+          in: query
+          required: false
+          description: Версия программы; пустая строка — версия не указана в реестре машины. Не передан — любая.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "200":
+          description: Машины с этой программой.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SoftwareMachineList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
 
   /v1/machines/{machine_id}/files:
     parameters:
@@ -1356,8 +1536,8 @@ components:
           type: string
           description: |
             Действие: `machine.create`, `machine.update`, `machine.delete`, `machine.import`; обращения по SSH —
-            `machine.status_refresh`, `machine.install_key`, `machine.forget_host_key`; на этапах б–е — имена команд
-            каталога.
+            `machine.status_refresh`, `machine.software_refresh`, `machine.install_key`, `machine.forget_host_key`;
+            на этапах б, в, д, е — имена команд каталога.
         machine_id:
           type: [string, "null"]
           x-go-type: "*string"
@@ -1650,22 +1830,148 @@ components:
 
     SoftwareItem:
       type: object
-      required: [name, version]
+      description: |
+        Установленная программа из ветки `Uninstall` реестра. Путь установки, команда удаления, ключ реестра и
+        пользователи не собираются. Ключ записи — название, версия, разрядность.
+      required: [name, version, publisher, install_date, arch]
       properties:
         name:
           type: string
+          maxLength: 200
         version:
           type: string
+          description: Версия (`DisplayVersion`); пустая строка — не указана.
         publisher:
           type: string
+          description: Издатель; пустая строка — не указан.
+        install_date:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date
+          description: Дата установки (`YYYY-MM-DD`); `null` — не указана или некорректна.
+        arch:
+          type: integer
+          minimum: 32
+          maximum: 64
+          description: Разрядность по ветке реестра — 32 (`WOW6432Node`) или 64.
+    SoftwareState:
+      type: object
+      description: Состояние сохранённого списка ПО машины.
+      required: [machine_id, collected_at, count, truncated, error_code]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда собран список, который сейчас сохранён (RFC 3339 UTC); `null` — ни одного удачного опроса.
+        count:
+          type: integer
+          minimum: 0
+          description: Сколько программ в сохранённом списке.
+        truncated:
+          type: boolean
+          description: Список обрезан по пределу 5000 записей на машину.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему последний опрос не удался: `ssh_unreachable`, `ssh_auth_failed`, `host_key_mismatch`,
+            `command_timeout`, `script_failed`, `output_too_large`, `bad_output`, `ssh_not_configured`; `null` —
+            последний опрос удался или опросов не было. Прежний список при ошибке остаётся.
     SoftwareList:
+      type: object
+      description: Страница сохранённого списка ПО машины и состояние списка.
+      required: [machine_id, collected_at, count, truncated, error_code, items, next_cursor]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда собран сохранённый список; `null` — ни одного удачного опроса.
+        count:
+          type: integer
+          minimum: 0
+          description: Сколько программ в сохранённом списке (всего, не в странице).
+        truncated:
+          type: boolean
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Причина неудачи последнего опроса (см. `SoftwareState`); `null` — удался или опросов не было.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SoftwareItem"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+    SoftwareVersionCount:
+      type: object
+      required: [version, machines]
+      properties:
+        version:
+          type: string
+          description: Версия; пустая строка — не указана.
+        machines:
+          type: integer
+          minimum: 1
+          description: На скольких машинах стоит эта версия.
+    SoftwareSearchItem:
+      type: object
+      description: Программа по всем машинам.
+      required: [name, machines, versions]
+      properties:
+        name:
+          type: string
+        machines:
+          type: integer
+          minimum: 1
+          description: На скольких машинах стоит программа (любая версия).
+        versions:
+          type: array
+          description: Версии в порядке строк (сравнение побайтовое).
+          items:
+            $ref: "#/components/schemas/SoftwareVersionCount"
+    SoftwareSearchList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SoftwareSearchItem"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+    SoftwareMachine:
+      type: object
+      description: Машина, на которой стоит программа. Ответственный не входит в ответ.
+      required: [id, name, ip, group, version]
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        name:
+          type: string
+        ip:
+          type: string
+        group:
+          type: [string, "null"]
+          x-go-type: "*string"
+        version:
+          type: string
+          description: Версия, стоящая на машине.
+    SoftwareMachineList:
       type: object
       required: [items]
       properties:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/SoftwareItem"
+            $ref: "#/components/schemas/SoftwareMachine"
     SoftwareInstallSpec:
       type: object
       required: [source, package]

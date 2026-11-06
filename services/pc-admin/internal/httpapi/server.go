@@ -38,6 +38,11 @@ type Store interface {
 	ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, error)
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
 	ClearHostKey(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
+	// Инвентаризация ПО (этап г): чтение сохранённых списков.
+	GetSoftwareState(ctx context.Context, machineID string) (domain.SoftwareState, error)
+	ListSoftware(ctx context.Context, machineID string) ([]domain.SoftwareItem, error)
+	SoftwareVersions(ctx context.Context) ([]domain.SoftwareVersionRow, map[string]int, error)
+	SoftwareMachines(ctx context.Context, name string, version *string) ([]domain.SoftwareMachine, error)
 	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
 	CountLegacyPasswords(ctx context.Context) (int, error)
 }
@@ -46,6 +51,9 @@ type Store interface {
 type Remote interface {
 	Refresh(ctx context.Context, who remote.Who, m domain.Machine) (domain.MachineStatus, error)
 	RefreshAll(who remote.Who) (int, error)
+	// RefreshSoftware и RefreshAllSoftware опрашивают установленное ПО (команда чтения, этап г).
+	RefreshSoftware(ctx context.Context, who remote.Who, m domain.Machine) (domain.SoftwareState, error)
+	RefreshAllSoftware(who remote.Who) (int, error)
 	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
 	// AutoInstall в фоне кладёт служебный ключ на только что добавленные машины (если включено настройкой).
 	AutoInstall(who remote.Who, machines []domain.Machine)

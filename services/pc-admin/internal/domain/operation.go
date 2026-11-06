@@ -25,8 +25,10 @@ const (
 	// Обращения по SSH: каждое пишется в аудит (результат ok/denied/error, без
 	// значений полей, вывода скриптов и секретов).
 	ActionStatusRefresh = "machine.status_refresh"
-	ActionInstallKey    = "machine.install_key"
-	ActionForgetHostKey = "machine.forget_host_key"
+	// ActionSoftwareRefresh — опрос установленного ПО (этап г); в аудите только результат и код причины.
+	ActionSoftwareRefresh = "machine.software_refresh"
+	ActionInstallKey      = "machine.install_key"
+	ActionForgetHostKey   = "machine.forget_host_key"
 )
 
 // Результат действия в журнале аудита.
