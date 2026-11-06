@@ -1,238 +1,427 @@
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Парковки — центр управления</title>
+<meta name="color-scheme" content="dark light">
+<title>Центр управления — УК «Северный берег»</title>
+<script>
+/* Тема выбирается до отрисовки, чтобы страница не мигала. */
+(function(){try{var t=localStorage.getItem('panel-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
 <style>
-:root{--bg:#0f1420;--card:#18202f;--card2:#141b28;--line:#27324a;--txt:#e6ecf5;
---mut:#8b98b0;--ok:#3ddc84;--err:#ff5c5c;--warn:#ffc107;--acc:#4f9cff}
+/* ===================== токены ===================== */
+:root{
+  --bg:#08090b;--bg-elev:#0d0e11;--card:#111216;--card2:#16171c;--hover:#1b1c22;--active:#202128;
+  --line:#1f2026;--line-strong:#2b2c34;
+  --txt:#ececef;--txt2:#b6b7bf;--mut:#878893;--faint:#5b5c66;
+  --acc:#5e6ad2;--acc-h:#6c78e0;--acc-soft:rgba(94,106,210,.18);--acc-txt:#9aa3f5;
+  --ok:#3fb950;--ok-soft:rgba(63,185,80,.13);--ok-line:rgba(63,185,80,.32);
+  --err:#f25459;--err-soft:rgba(242,84,89,.13);--err-line:rgba(242,84,89,.34);--err-solid:#d93a40;
+  --warn:#e3a008;--warn-soft:rgba(227,160,8,.13);--warn-line:rgba(227,160,8,.34);
+  --ok-solid:#238636;
+  --shadow:0 12px 40px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.04);
+  --sans:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  --mono:"JetBrains Mono","Cascadia Mono",ui-monospace,Consolas,monospace;
+  --r:10px;--r-sm:6px;--h:32px;--h-sm:28px;--top:52px;
+}
+[data-theme="light"]{
+  --bg:#fafafb;--bg-elev:#f4f4f6;--card:#ffffff;--card2:#f6f6f8;--hover:#efeff3;--active:#e8e8ee;
+  --line:#e7e7ec;--line-strong:#d6d6de;
+  --txt:#17171c;--txt2:#3d3d47;--mut:#6c6c78;--faint:#a3a3ad;
+  --acc:#5e6ad2;--acc-h:#4f5bc4;--acc-soft:rgba(94,106,210,.12);--acc-txt:#4450b8;
+  --ok:#1a7f37;--ok-soft:rgba(26,127,55,.09);--ok-line:rgba(26,127,55,.28);
+  --err:#cf222e;--err-soft:rgba(207,34,46,.08);--err-line:rgba(207,34,46,.28);--err-solid:#cf222e;
+  --warn:#9a6700;--warn-soft:rgba(191,135,0,.1);--warn-line:rgba(191,135,0,.32);
+  --shadow:0 12px 40px rgba(20,20,40,.14),0 0 0 1px rgba(0,0,0,.05);
+}
+
+/* ===================== база ===================== */
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);
-font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 var(--sans);
+  -webkit-font-smoothing:antialiased;font-feature-settings:"cv11","ss01"}
+a{color:var(--acc-txt);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:2px}
+code{font:12px var(--mono);background:var(--card2);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+b{font-weight:600}
+.mut{color:var(--mut)}
+.num{font-family:var(--mono);font-size:12.5px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums}
+.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+::selection{background:var(--acc-soft)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+*{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 
-/* шапка */
-header{padding:12px 20px;border-bottom:1px solid var(--line);
-background:linear-gradient(180deg,#141b28,#101725);
-display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
-.pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.pill{display:inline-flex;align-items:center;gap:6px;background:var(--card2);
-border:1px solid var(--line);border-radius:20px;padding:4px 12px;font-size:12.5px}
-.pill b{font-weight:600}
-.pill.ok{border-color:#1f8f52;color:#7dffb0}
-.pill.err{border-color:#8f2020;color:#ff9a9a}
-.pill.warn{border-color:#8f7a20;color:#ffd76a}
-.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
-.d-ok{background:var(--ok)}.d-err{background:var(--err)}.d-warn{background:var(--warn)}
-.d-off{background:#55617a}
+/* ===================== каркас ===================== */
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px;
+  padding:12px 10px;background:var(--bg-elev);border-right:1px solid var(--line)}
+.sb-brand{display:flex;align-items:center;gap:10px;padding:6px 8px 14px}
+.sb-logo{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(135deg,var(--acc),#8b5cf6)}
+.sb-logo .i{width:15px;height:15px}
+.sb-title{font-weight:600;font-size:13.5px;line-height:1.2}
+.sb-sub{font-size:11.5px;color:var(--mut)}
+.sb-label{font-size:11.5px;color:var(--faint);font-weight:500;padding:10px 10px 4px}
+.modtabs{display:flex;flex-direction:column;gap:1px}
+.modtab{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:32px;padding:0 10px;border:0;
+  border-radius:var(--r-sm);background:none;color:var(--txt2);font:500 13px var(--sans);cursor:pointer;text-align:left}
+.modtab .i{color:var(--mut)}
+.modtab:hover{background:var(--hover);color:var(--txt)}
+.modtab.active{background:var(--active);color:var(--txt)}
+.modtab.active .i{color:var(--acc-txt)}
+.sb-spacer{flex:1}
+.user-badge{display:flex;align-items:center;gap:10px;padding:8px;border-top:1px solid var(--line);margin-top:6px}
+.avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none;
+  background:var(--card2);border:1px solid var(--line-strong);color:var(--mut)}
+.avatar .i{width:14px;height:14px}
+.user-meta{min-width:0;flex:1;line-height:1.25}
+.user-meta .u{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.user-meta .r{font-size:11.5px;color:var(--mut)}
 
-/* кнопки / поля */
-button{background:var(--acc);color:#fff;border:0;padding:8px 14px;border-radius:8px;
-cursor:pointer;font-size:13px;font-weight:500}
-button:hover{filter:brightness(1.08)}
-button:disabled{opacity:.45;cursor:not-allowed}
-button.sec{background:#2a3550}button.danger{background:#c0392b}button.ok{background:#1f8f52}
-button.sm{padding:5px 10px;font-size:12px}
-select,input{background:var(--card2);color:var(--txt);border:1px solid var(--line);
-padding:7px 10px;border-radius:8px;font:inherit}
-input:focus,select:focus{outline:1px solid var(--acc)}
+.main{min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:30;height:var(--top);display:flex;align-items:center;gap:14px;
+  padding:0 24px;border-bottom:1px solid var(--line);
+  background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.4) blur(10px)}
+.crumbs{display:flex;align-items:center;gap:8px;font-size:13.5px;white-space:nowrap;flex:none;margin-right:auto}
+.crumbs .root{color:var(--mut)}
+.crumbs .sep{color:var(--faint)}
+.brand{font-weight:600}
+.pills{display:flex;gap:6px;align-items:center;overflow-x:auto;min-width:0;padding:2px 0}
+.top-actions{display:flex;gap:6px;align-items:center}
+.icon-btn{width:var(--h-sm);padding:0!important;justify-content:center}
 
-/* переключатель модулей (Парковки / Домофония) */
-.modtabs{display:flex;gap:6px;padding:12px 20px 0;max-width:1280px;margin:0 auto}
-.modtab{padding:7px 18px;border-radius:9px;cursor:pointer;background:#131a26;
-border:1px solid var(--line);color:var(--mut);font-size:14px;font-weight:600}
-.modtab:hover{color:var(--txt)}
-.modtab.active{background:var(--acc);color:#fff;border-color:var(--acc)}
+/* статус-чипы в шапке */
+.pill{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:999px;
+  border:1px solid var(--line-strong);background:var(--card);font-size:12px;color:var(--txt2);white-space:nowrap}
+.pill b{font-weight:600;color:var(--txt)}
+.pill.ok{border-color:var(--ok-line)}
+.pill.err{border-color:var(--err-line);background:var(--err-soft)}
+.pill.warn{border-color:var(--warn-line)}
+.pill.mut{border-color:transparent;background:none;color:var(--faint)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.d-ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.d-err{background:var(--err);box-shadow:0 0 0 3px var(--err-soft)}
+.d-warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+.d-off{background:var(--faint)}
+
+/* модули и подразделы */
 .module{display:none}.module.active{display:block}
+nav{position:sticky;top:var(--top);z-index:20;display:flex;gap:2px;padding:0 24px;
+  background:var(--bg);border-bottom:1px solid var(--line);overflow-x:auto}
+.navb{position:relative;display:inline-flex;align-items:center;gap:6px;height:42px;padding:0 10px;border:0;
+  background:none;color:var(--mut);font:500 13px var(--sans);cursor:pointer;white-space:nowrap;border-radius:0}
+.navb:hover{color:var(--txt);background:none}
+.navb.active{color:var(--txt)}
+.navb.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;border-radius:2px;background:var(--acc)}
+.navb .badge{height:18px;padding:0 6px;font-size:11px}
+.wrap{padding:20px 24px 56px;max-width:1440px}
+.view{display:none}.view.active{display:block;animation:fade .14s ease-out}
+@keyframes fade{from{opacity:.4}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.view.active{animation:none}*{transition:none!important}}
 
-/* навигация */
-nav{display:flex;gap:6px;padding:12px 20px 0;max-width:1280px;margin:0 auto;
-border-bottom:1px solid var(--line);flex-wrap:wrap}
-.navb{padding:9px 16px;border:1px solid var(--line);border-bottom:none;
-border-radius:10px 10px 0 0;cursor:pointer;background:#131a26;color:var(--mut);
-font-size:13.5px;font-weight:500;margin-bottom:-1px}
-.navb:hover{color:var(--txt)}
-.navb.active{background:var(--card);color:var(--txt);border-color:var(--line);
-box-shadow:0 -2px 0 var(--acc) inset}
+/* ===================== поверхности ===================== */
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:16px}
+h2.sec{display:flex;align-items:center;gap:8px;margin:0 0 14px;font-size:13.5px;font-weight:600;
+  color:var(--txt);letter-spacing:-.005em}
+.view > h2.sec{font-size:12px;font-weight:500;color:var(--mut);margin:22px 0 10px}
+.panel-sub{color:var(--mut);font-size:12.5px;margin:-8px 0 14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid2 > .panel{margin-bottom:0}
+@media(max-width:1000px){.grid2{grid-template-columns:1fr}}
+.callout{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--err-line);background:var(--err-soft);
+  border-radius:var(--r);padding:14px 16px;margin-bottom:16px}
+.callout h2.sec{color:var(--err);margin-bottom:4px}
 
-.wrap{padding:18px 20px 40px;max-width:1280px;margin:0 auto}
-.view{display:none}.view.active{display:block}
-h2.sec{font-size:14px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;
-letter-spacing:.04em;font-weight:600}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;
-padding:15px;margin-bottom:14px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+/* KPI: подпись над значением (разметку собирает JS: .v затем .l) */
+.kpi{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.kpi .box{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:4px;padding:12px 14px;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.panel .kpi .box{background:var(--bg-elev)}
+.kpi .box .v{font-size:22px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.2}
+.kpi .box .l{font-size:12px;color:var(--mut)}
 
-/* карточки камер */
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
-.card h3{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:7px}
-.row{display:flex;justify-content:space-between;padding:3.5px 0;border-bottom:1px dashed #222c40;font-size:13px}
-.row:last-child{border:0}.mut{color:var(--mut)}
+/* карточки */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;
+  transition:border-color .12s}
+.card:hover{border-color:var(--line-strong)}
+.panel .card{background:var(--bg-elev)}
+.card h3{display:flex;align-items:center;gap:9px;margin:0 0 10px;font-size:13.5px;font-weight:600}
+.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.row:last-child{border-bottom:0}
+.row > :last-child{text-align:right;font-variant-numeric:tabular-nums}
+.chk{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.chk:last-child{border-bottom:0}
+.chk > span:first-child{display:inline-flex;align-items:center;gap:8px}
+.kv .row{font-size:13px;padding:8px 0}
 
-/* тулбары */
-.toolbar{display:flex;gap:9px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
+/* ===================== элементы управления ===================== */
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--h);padding:0 12px;
+  border:1px solid transparent;border-radius:var(--r-sm);background:var(--acc);color:#fff;
+  font:500 13px/1 var(--sans);cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+button:hover{background:var(--acc-h)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.sec{background:var(--card2);border-color:var(--line-strong);color:var(--txt)}
+button.sec:hover{background:var(--hover);border-color:var(--faint)}
+button.danger{background:var(--err-solid);color:#fff}
+button.danger:hover{background:var(--err)}
+button.ok{background:var(--ok-solid);color:#fff}
+button.ok:hover{background:#2c9a43}
+button.sm{height:var(--h-sm);padding:0 10px;font-size:12.5px}
+button.ghost{background:none;border-color:transparent;color:var(--mut)}
+button.ghost:hover{background:var(--hover);color:var(--txt)}
+select,input,textarea{height:var(--h);padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--r-sm);
+  background:var(--bg-elev);color:var(--txt);font:13px var(--sans);transition:border-color .12s,box-shadow .12s}
+input::placeholder{color:var(--faint)}
+select{appearance:none;padding-right:30px;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23878893' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center}
+input:hover,select:hover{border-color:var(--faint)}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
+input[type=checkbox]{height:auto;accent-color:var(--acc);width:15px;height:15px;margin:0;vertical-align:-3px;cursor:pointer}
+input[type=file]{height:auto;padding:4px;font-size:12.5px;color:var(--mut)}
+input[type=file]::file-selector-button{height:26px;margin-right:10px;padding:0 10px;border:1px solid var(--line-strong);
+  border-radius:5px;background:var(--card2);color:var(--txt);font:500 12.5px var(--sans);cursor:pointer}
+label.mut,span.mut{display:inline-flex;align-items:center;gap:7px}
+td span.mut,td .mut{display:inline}
+.toolbar{display:flex;gap:8px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
 .toolbar .sp{flex:1}
-
-/* таблицы */
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px}
-th{color:var(--mut);font-weight:600;position:sticky;top:0;background:var(--card);z-index:1}
-tbody tr:hover{background:#1b2434}
-.tablebox{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.num{font-family:ui-monospace,Consolas,monospace;font-weight:600;white-space:nowrap}
-
-/* бейджи */
-.badge{padding:2px 9px;border-radius:20px;font-size:12px;white-space:nowrap}
-.b-ok{background:rgba(61,220,132,.15);color:var(--ok)}
-.b-err{background:rgba(255,92,92,.15);color:var(--err)}
-.b-rev{background:rgba(255,193,7,.15);color:var(--warn)}
-.b-mut{background:#243049;color:var(--mut)}
-
-.hint{color:var(--mut);font-size:12px;margin-top:8px;line-height:1.5}
-.state{padding:4px 12px;border-radius:20px;font-weight:600;font-size:12.5px}
-.st-off{background:#3a2020;color:#ff8a8a}.st-on{background:#14351f;color:#5dff9f}
+.toolbar + .tablebox{margin-top:0}
 .switch{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.chk{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed #222c40}
-.chk:last-child{border:0}
-.logline{font-family:ui-monospace,Consolas,monospace;font-size:12px;padding:4px 0;
-border-bottom:1px solid #1c2536}
-.lv-error{color:var(--err)}.lv-warn{color:var(--warn)}.lv-info{color:var(--mut)}
-.empty{color:var(--mut);padding:14px;text-align:center}
-.kpi{display:flex;gap:10px;flex-wrap:wrap}
-.kpi .box{background:var(--card2);border:1px solid var(--line);border-radius:10px;
-padding:10px 14px;min-width:120px}
-.kpi .box .v{font-size:20px;font-weight:700}
-.kpi .box .l{color:var(--mut);font-size:12px}
-.faceimg{width:44px;height:44px;object-fit:cover;border-radius:6px;cursor:pointer;
-  border:1px solid var(--line);background:var(--card2)}
-.faceimg:hover{border-color:#4a6fa5}
+.switch .sp{flex:1}
 
-/* прогресс загрузки — инлайн, рядом с кнопкой (в стиле панели) */
-.pg{display:none;align-items:center;gap:8px;vertical-align:middle;
-  background:var(--card2);border:1px solid var(--line);border-radius:9px;
-  padding:5px 10px;margin-left:9px}
+/* ===================== таблицы ===================== */
+.tablebox{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--card)}
+.panel .tablebox{background:var(--card)}
+table{width:100%;border-collapse:separate;border-spacing:0}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12.5px;vertical-align:middle}
+th{position:sticky;top:0;z-index:1;height:36px;background:var(--card2);color:var(--mut);font-weight:500;font-size:12px;
+  white-space:nowrap}
+th .mut{font-weight:400}
+tbody tr:last-child td{border-bottom:0}
+tbody tr{transition:background .08s}
+tbody tr:hover{background:var(--hover)}
+tr.row-pending{background:var(--warn-soft)}
+td a{font-weight:500}
+td:has(> button){white-space:nowrap}
+td > button + button{margin-left:4px}
+.lock .i{width:14px;height:14px;vertical-align:-2px}
+.empty{color:var(--mut);padding:28px 14px;text-align:center}
+
+/* бейджи и состояния */
+.badge{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 8px;border-radius:999px;
+  font-size:11.5px;font-weight:500;white-space:nowrap;border:1px solid transparent;vertical-align:middle}
+.b-ok,.b-err,.b-rev{}
+.b-ok::before,.b-err::before,.b-rev::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.b-ok{background:var(--ok-soft);color:var(--ok);border-color:var(--ok-line)}
+.b-err{background:var(--err-soft);color:var(--err);border-color:var(--err-line)}
+.b-rev{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-line)}
+.b-mut{background:var(--card2);color:var(--mut);border-color:var(--line-strong)}
+.state{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:999px;font-weight:600;font-size:12px}
+.state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.st-off{background:var(--card2);color:var(--mut);border:1px solid var(--line-strong)}
+.st-on{background:var(--ok-soft);color:var(--ok);border:1px solid var(--ok-line)}
+.logline{font:12px/1.6 var(--mono);padding:3px 0;border-bottom:1px solid var(--line);color:var(--txt2)}
+.logline:last-child{border-bottom:0}
+.lv-error{color:var(--err)!important}.lv-warn{color:var(--warn)!important}.lv-info{color:var(--mut)}
+.faceimg{width:40px;height:40px;object-fit:cover;border-radius:8px;cursor:zoom-in;
+  border:1px solid var(--line-strong);background:var(--card2)}
+.faceimg:hover{border-color:var(--acc)}
+
+/* прогресс загрузки — инлайн, рядом с кнопкой */
+.pg{display:none;align-items:center;gap:8px;vertical-align:middle;margin-left:4px}
 .pg.on{display:inline-flex}
-.pgtrack{width:120px;height:8px;background:#0d141e;border:1px solid var(--line);
-  border-radius:6px;overflow:hidden}
-.pgbar{height:100%;width:0;border-radius:6px;
-  background:linear-gradient(90deg,var(--acc),#8fc0ff);
-  transition:width .12s linear}
-.pgpct{font-size:12px;color:var(--mut);min-width:40px;
-  font-variant-numeric:tabular-nums;text-align:right}
-.pg.done .pgbar{background:linear-gradient(90deg,#1f8f52,var(--ok))}
-.pg.done .pgpct{color:var(--ok)}
-.pg.err .pgbar{background:linear-gradient(90deg,#8f2020,var(--err))}
-.pg.err .pgpct{color:var(--err)}
+.pgtrack{width:96px;height:4px;background:var(--line-strong);border-radius:4px;overflow:hidden}
+.pgbar{height:100%;width:0;border-radius:4px;background:var(--acc);transition:width .12s linear}
+.pgpct{font:11.5px var(--mono);color:var(--mut);min-width:34px;text-align:right}
+.pg.done .pgbar{background:var(--ok)}.pg.done .pgpct{color:var(--ok)}
+.pg.err .pgbar{background:var(--err)}.pg.err .pgpct{color:var(--err)}
 
-/* подсказки: иконка «?» с всплывающим текстом */
-.hintwrap{position:relative;display:inline-flex;align-items:center;margin-top:8px}
-.hinticon{display:inline-flex;align-items:center;justify-content:center;
-  width:18px;height:18px;border-radius:50%;background:#2a3550;color:#cfe0ff;
-  font-size:11px;font-weight:700;cursor:help;border:1px solid var(--line);
-  user-select:none}
-.hinticon:hover{border-color:var(--acc);color:#fff}
-.hintpop{display:none;position:absolute;z-index:60;left:0;top:24px;
-  width:min(480px,82vw);background:#0d141e;border:1px solid var(--line);
-  border-radius:8px;padding:10px 12px;color:var(--txt);font-size:12px;
-  line-height:1.55;box-shadow:0 10px 28px rgba(0,0,0,.55);text-align:left}
-.hintpop b{color:#fff}
+/* подсказки: текст в карточке сворачивается в «?» у заголовка */
+.hint{color:var(--mut);font-size:12.5px;margin-top:10px;line-height:1.55}
+.hint.hintcollapsed{display:none}
+.hintwrap{position:relative;display:inline-flex;align-items:center}
+h2.sec .hintwrap{margin-left:auto}
+.hinticon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;
+  color:var(--mut);font:600 11px var(--sans);cursor:help;border:1px solid var(--line-strong);user-select:none;background:var(--card2)}
+.hinticon:hover,.hinticon:focus{color:var(--txt);border-color:var(--acc)}
+.hintpop{display:none;position:absolute;z-index:60;right:0;top:28px;width:min(440px,82vw);
+  background:var(--card);border:1px solid var(--line-strong);border-radius:var(--r);padding:12px 14px;
+  color:var(--txt2);font-size:12.5px;font-weight:400;line-height:1.6;box-shadow:var(--shadow);text-align:left;letter-spacing:0}
+.hintpop b{color:var(--txt)}
 .hintwrap:hover .hintpop,.hinticon:focus+.hintpop{display:block}
+.inline-hint{display:flex;align-items:center;gap:8px;margin-top:10px}
+
+/* ===================== окна ===================== */
+.overlay{position:fixed;inset:0;display:flex;align-items:flex-start;justify-content:center;overflow:auto;
+  padding:64px 12px;background:rgba(5,6,8,.62);backdrop-filter:blur(4px)}
+[data-theme="light"] .overlay{background:rgba(30,30,45,.28)}
+.modal{width:min(760px,96vw);background:var(--card);border:1px solid var(--line-strong);border-radius:12px;
+  padding:20px 22px;box-shadow:var(--shadow)}
+.modal-h{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.modal-h h2.sec{margin:0;font-size:15px}
+.modal-meta{font-size:12.5px;color:var(--mut);margin-bottom:6px}
+.form-grid{display:grid;grid-template-columns:150px 1fr;gap:10px 14px;align-items:center}
+.form-grid > label:first-child,.form-grid > label{color:var(--txt2)}
+.form-grid input:not([type=checkbox]),.form-grid select{width:100%}
+.check{display:inline-flex!important;align-items:center;gap:8px;color:var(--txt2)}
+
+/* окно входа */
+#loginModal{z-index:99999;align-items:center;background:var(--bg)}
+#loginModal::before{content:"";position:fixed;inset:0;pointer-events:none;
+  background:radial-gradient(600px 300px at 50% 30%,var(--acc-soft),transparent 70%)}
+.auth-card{position:relative;width:min(380px,94vw);background:var(--card);border:1px solid var(--line-strong);
+  border-radius:14px;padding:28px 26px 24px;box-shadow:var(--shadow)}
+.auth-logo{width:40px;height:40px;border-radius:10px;margin:0 auto 14px;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(135deg,var(--acc),#8b5cf6)}
+.auth-logo .i{width:20px;height:20px}
+.auth-title{font-size:18px;font-weight:600;text-align:center;letter-spacing:-.01em}
+.auth-sub{font-size:12.5px;color:var(--mut);text-align:center;margin:4px 0 20px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;margin-bottom:18px;
+  background:var(--bg-elev);border:1px solid var(--line);border-radius:8px}
+.seg button{height:28px;background:none;border:0;color:var(--mut);border-radius:6px;font-weight:500}
+.seg button:hover{background:none;color:var(--txt)}
+.seg button.active{background:var(--card2);color:var(--txt);box-shadow:0 1px 2px rgba(0,0,0,.25),0 0 0 1px var(--line-strong)}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12.5px;color:var(--txt2);font-weight:500;margin-bottom:6px}
+.field input{width:100%;height:36px}
+.btn-block{width:100%;height:36px}
+.alert{display:none;border-radius:8px;padding:9px 12px;font-size:12.5px;margin-bottom:14px;border:1px solid}
+.alert.err{background:var(--err-soft);border-color:var(--err-line);color:var(--err)}
+.alert.ok{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
+.auth-foot{font-size:12px;color:var(--mut);margin-top:12px;text-align:center}
+
+#faceModal{z-index:9999;align-items:center;cursor:zoom-out}
+#faceBig{max-width:92vw;max-height:88vh;border-radius:12px;background:#fff;padding:6px;box-shadow:var(--shadow)}
+#pcModal{z-index:9000}
+
+/* ===================== узкие экраны ===================== */
+@media (max-width:1280px){
+  .topbar{position:static;height:auto;min-height:var(--top);flex-wrap:wrap;padding-block:10px;row-gap:8px}
+  .pills{order:3;width:100%;flex-wrap:wrap;overflow:visible}
+  nav{top:0}
+}
+@media (max-width:960px){
+  .app{grid-template-columns:1fr}
+  .sidebar{position:sticky;top:0;z-index:40;height:auto;flex-direction:row;align-items:center;gap:6px;
+    padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
+  .sb-brand{padding:0 6px 0 0}.sb-brand > div:last-child,.sb-label,.sb-spacer{display:none}
+  .modtabs{flex-direction:row}
+  .modtab{width:auto;white-space:nowrap}
+  .user-badge{border-top:0;margin:0 0 0 auto;padding:0}
+  .user-meta{display:none}
+  .topbar{position:static;padding:0 16px;height:auto;min-height:48px;flex-wrap:wrap;padding-block:8px}
+  nav{top:49px;padding:0 12px}
+  .wrap{padding:16px 12px 40px}
+  .form-grid{grid-template-columns:1fr}
+}
 </style></head><body>
 
-<header>
-  <div class="brand" id="brand">🅿️ Центр управления</div>
+<!-- Иконки (рисуются через <use href="#i-…">) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-parking" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9.5 17V7h3.5a3 3 0 0 1 0 6H9.5"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10.5 6-3.5v10l-6-3.5"/></symbol>
+  <symbol id="i-door" viewBox="0 0 24 24"><path d="M5 21V4.5A1.5 1.5 0 0 1 6.5 3h11A1.5 1.5 0 0 1 19 4.5V21"/><path d="M3 21h18"/><path d="M15 12h.01"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-6"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+</svg>
+
+<div class="app">
+
+<!-- ===================== БОКОВАЯ ПАНЕЛЬ ===================== -->
+<aside class="sidebar">
+  <div class="sb-brand">
+    <div class="sb-logo"><svg class="i"><use href="#i-logo"/></svg></div>
+    <div><div class="sb-title">Центр управления</div><div class="sb-sub">УК «Северный берег»</div></div>
+  </div>
+  <div class="sb-label">Модули</div>
+  <div class="modtabs">
+    <button type="button" class="modtab active" data-m="parking" onclick="switchModule('parking')"><svg class="i"><use href="#i-parking"/></svg>Парковки</button>
+    <button type="button" class="modtab" data-m="video" onclick="switchModule('video')"><svg class="i"><use href="#i-video"/></svg>Видеонаблюдение</button>
+    <button type="button" class="modtab" data-m="intercom" onclick="switchModule('intercom')"><svg class="i"><use href="#i-door"/></svg>Домофония</button>
+    <button type="button" class="modtab" data-m="sales" onclick="switchModule('sales')"><svg class="i"><use href="#i-chart"/></svg>Продажи</button>
+    <button type="button" class="modtab" data-m="system" onclick="switchModule('system')"><svg class="i"><use href="#i-activity"/></svg>Система</button>
+    <button type="button" class="modtab pcadmin-only" data-m="pcadmin" style="display:none" onclick="switchModule('pcadmin')"><svg class="i"><use href="#i-monitor"/></svg>Администрирование ПК</button>
+  </div>
+  <div class="sb-spacer"></div>
+  <div class="user-badge" id="userBadge" style="display:none">
+    <div class="avatar"><svg class="i"><use href="#i-user"/></svg></div>
+    <div class="user-meta" id="userRoleBadge">
+      <div class="u" id="userLoginText">—</div>
+      <div class="r" id="userRoleText">—</div>
+    </div>
+    <button class="sm ghost icon-btn" id="logoutBtn" onclick="doLogout()" title="Выйти" aria-label="Выйти"><svg class="i"><use href="#i-logout"/></svg></button>
+  </div>
+</aside>
+
+<div class="main">
+
+<!-- ===================== ВЕРХНЯЯ СТРОКА ===================== -->
+<header class="topbar">
+  <div class="crumbs"><span class="root">Центр управления</span><span class="sep">/</span><span class="brand" id="brand">Парковки</span></div>
   <div class="pills" id="pills">
     <span class="pill" id="pillMode"><span class="dot d-off"></span> режим: —</span>
     <span class="pill" id="pillAuto"><span class="dot d-off"></span> автодобавление: —</span>
     <span class="pill" id="pillCams"><span class="dot d-off"></span> камеры: —</span>
     <span class="pill" id="pillQueue"><span class="dot d-off"></span> очередь: —</span>
     <span class="pill mut" id="pillUpd">—</span>
-    <button class="sm sec" onclick="btnLoad(this,()=>runCheck())">Проверить камеры</button>
+    <button class="sm sec" onclick="btnLoad(this,()=>runCheck())"><svg class="i"><use href="#i-refresh"/></svg>Проверить камеры</button>
   </div>
-  <div class="user-badge" id="userBadge" style="display:none; align-items:center; gap:8px; margin-left:auto;">
-    <span class="pill" id="userRoleBadge" style="background:#212e3e; color:#58a6ff; font-weight:600;">👤 <span id="userLoginText">—</span> (<span id="userRoleText">—</span>)</span>
-    <button class="sm sec" id="logoutBtn" onclick="doLogout()">Выйти</button>
+  <div class="top-actions">
+    <button class="sm ghost icon-btn" id="themeToggle" onclick="toggleTheme()" title="Светлая / тёмная тема" aria-label="Сменить тему"><svg class="i"><use href="#i-sun"/></svg></button>
   </div>
 </header>
-
-<!-- МОДАЛЬНОЕ ОКНО АВТОРИЗАЦИИ (ШАГ 1) -->
-<div id="loginModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(10,14,20,0.88); backdrop-filter:blur(6px); z-index:99999; align-items:center; justify-content:center;">
-  <div style="background:#161f2c; border:1px solid #303e50; border-radius:10px; width:360px; padding:28px 24px; box-shadow:0 16px 40px rgba(0,0,0,0.6);">
-    <div style="font-size:22px; font-weight:700; color:#58a6ff; margin-bottom:6px; text-align:center;">🅿️ Вход в систему</div>
-    <div style="font-size:12px; color:#8b949e; text-align:center; margin-bottom:18px;">Автоматизация УК «Северный Берег»</div>
-    <div style="display:flex; gap:6px; margin-bottom:16px;">
-      <button type="button" id="authTabLogin" onclick="authTab('login')" style="flex:1; border-radius:6px; padding:7px; font-size:13px; font-weight:600; cursor:pointer;">Вход</button>
-      <button type="button" id="authTabReg" onclick="authTab('register')" style="flex:1; border-radius:6px; padding:7px; font-size:13px; font-weight:600; cursor:pointer;">Регистрация</button>
-    </div>
-    <div id="loginError" style="display:none; background:rgba(248,81,73,0.15); border:1px solid #f85149; color:#f85149; border-radius:6px; padding:8px 12px; font-size:12px; margin-bottom:14px;"></div>
-    <div id="loginInfo" style="display:none; background:rgba(46,160,67,0.15); border:1px solid #2ea043; color:#3fb950; border-radius:6px; padding:8px 12px; font-size:12px; margin-bottom:14px;"></div>
-    <form id="registerForm" style="display:none;" onsubmit="event.preventDefault(); submitRegister();">
-      <div style="margin-bottom:12px;">
-        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">ФИО</label>
-        <input id="regFullName" type="text" autocomplete="name" required minlength="5" maxlength="120" placeholder="Фамилия Имя Отчество" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
-      </div>
-      <div style="margin-bottom:12px;">
-        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Логин</label>
-        <input id="regLogin" type="text" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]+" placeholder="латиница, цифры, _ . -" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
-      </div>
-      <div style="margin-bottom:12px;">
-        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Пароль</label>
-        <input id="regPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="не короче 10 символов" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
-      </div>
-      <div style="margin-bottom:16px;">
-        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Повторите пароль</label>
-        <input id="regPassword2" type="password" autocomplete="new-password" required maxlength="128" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
-      </div>
-      <button type="submit" id="regBtn" style="width:100%; background:#1f6feb; border:1px solid #388bfd; color:#fff; border-radius:6px; padding:10px; font-size:14px; font-weight:600; cursor:pointer;">Отправить заявку</button>
-      <div style="font-size:11px; color:#8b949e; margin-top:10px;">Доступ появится после того, как администратор назначит роль.</div>
-    </form>
-    <form id="loginForm" onsubmit="event.preventDefault(); submitLogin();">
-      <div style="margin-bottom:14px;">
-        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Логин</label>
-        <input id="loginInput" type="text" autocomplete="username" required placeholder="admin или operator" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
-      </div>
-      <div style="margin-bottom:20px;">
-        <label style="display:block; font-size:12px; color:#c9d1d9; margin-bottom:6px;">Пароль</label>
-        <input id="passwordInput" type="password" autocomplete="current-password" required placeholder="••••••••" style="width:100%; box-sizing:border-box; background:#0d141e; border:1px solid #303e50; color:#fff; border-radius:6px; padding:8px 12px; font-size:14px;">
-      </div>
-      <button type="submit" id="loginBtn" style="width:100%; background:#238636; border:1px solid #2ea043; color:#fff; border-radius:6px; padding:10px; font-size:14px; font-weight:600; cursor:pointer;">Войти в панель</button>
-    </form>
-  </div>
-</div>
-
-<!-- Переключатель модулей (One Dashboard) -->
-<div class="modtabs">
-  <div class="modtab active" data-m="parking" onclick="switchModule('parking')">🅿️ Парковки</div>
-  <div class="modtab" data-m="video" onclick="switchModule('video')">📹 Видеонаблюдение</div>
-  <div class="modtab" data-m="intercom" onclick="switchModule('intercom')">🚪 Домофония</div>
-  <div class="modtab" data-m="sales" onclick="switchModule('sales')">📈 Продажи</div>
-  <div class="modtab" data-m="system" onclick="switchModule('system')">⚙️ Система и Аудит</div>
-  <div class="modtab pcadmin-only" data-m="pcadmin" style="display:none" onclick="switchModule('pcadmin')">🖥️ Администрирование ПК</div>
-</div>
 
 <!-- ===================== МОДУЛЬ: ПАРКОВКИ ===================== -->
 <div class="module active" id="m-parking">
 
 <nav>
-  <div class="navb active" data-v="overview" onclick="go('overview')">Обзор</div>
-  <div class="navb" data-v="deals" onclick="go('deals')">Заявки</div>
-  <div class="navb" data-v="plates" onclick="go('plates')">Номера</div>
-  <div class="navb" data-v="journal" onclick="go('journal')">Журнал</div>
-  <div class="navb" data-v="backups" onclick="go('backups')">Бекапы</div>
+  <button type="button" class="navb active" data-v="overview" onclick="go('overview')">Обзор</button>
+  <button type="button" class="navb" data-v="deals" onclick="go('deals')">Заявки</button>
+  <button type="button" class="navb" data-v="plates" onclick="go('plates')">Номера</button>
+  <button type="button" class="navb" data-v="journal" onclick="go('journal')">Журнал</button>
+  <button type="button" class="navb" data-v="backups" onclick="go('backups')">Бекапы</button>
 </nav>
 
 <div class="wrap">
 
   <!-- ОБЗОР -->
   <section id="v-overview" class="view active">
+    <div class="callout" id="haltPanel" style="display:none">
+      <svg class="i" style="color:var(--err);margin-top:2px"><use href="#i-alert"/></svg>
+      <div style="flex:1">
+        <h2 class="sec">Автодобавление остановлено</h2>
+        <div id="haltInfo" class="hint" data-no-collapse="1" style="margin-top:0"></div>
+        <div class="toolbar" style="margin:10px 0 0">
+          <button class="sec sm" onclick="clearHalt()">Сбросить и включить заново</button>
+        </div>
+      </div>
+    </div>
+
     <div class="panel">
       <h2 class="sec">Автодобавление из Битрикс24</h2>
       <div class="switch">
         <span id="asState" class="state st-off">выключено</span>
         <button id="asToggle" class="ok admin-only" onclick="toggleAuto()">Включить</button>
         <label class="mut admin-only"><input type="checkbox" id="dryChk" onchange="setDry()"> теневой режим (не менять данные)</label>
-        <span class="mut admin-only">интервал, с: <input id="asInterval" type="number" value="60" style="width:82px" onchange="setInterval()"></span>
+        <span class="mut admin-only">интервал, с <input id="asInterval" type="number" value="60" style="width:76px" onchange="setAutosyncInterval()"></span>
         <span class="sp admin-only"></span>
         <button class="sec admin-only" onclick="btnLoad(this,()=>runOnce())">Прогнать очередь сейчас</button>
         <button class="sec admin-only" onclick="btnLoad(this,()=>readOld())">Прочитать старые заявки</button>
@@ -241,22 +430,14 @@ padding:10px 14px;min-width:120px}
       Рекомендуется начать с теневого режима — он ничего не меняет, только показывает действия.</div>
     </div>
 
-    <div class="panel" id="haltPanel" style="display:none;border-color:var(--err)">
-      <h2 class="sec" style="color:var(--err)">⛔ Автодобавление остановлено</h2>
-      <div id="haltInfo" class="hint" data-no-collapse="1"></div>
-      <div class="toolbar" style="margin-top:8px">
-        <button class="sec sm" onclick="clearHalt()">Сбросить и включить заново</button>
-      </div>
-    </div>
-
     <div class="panel">
       <h2 class="sec">Состояние системы</h2>
       <div class="kpi" id="kpi"></div>
-      <div class="toolbar" style="margin-top:12px">
-        <button class="sec" onclick="btnLoad(this,()=>runDiag())">Запустить диагностику</button>
+      <div class="toolbar" style="margin:14px 0 0">
+        <button class="sec sm" onclick="btnLoad(this,()=>runDiag())"><svg class="i"><use href="#i-pulse"/></svg>Запустить диагностику</button>
         <span class="mut" id="diagSummary"></span>
       </div>
-      <div id="diagList"></div>
+      <div id="diagList" style="margin-top:6px"></div>
     </div>
 
     <h2 class="sec">Камеры</h2>
@@ -265,33 +446,36 @@ padding:10px 14px;min-width:120px}
 
   <!-- ЗАЯВКИ -->
   <section id="v-deals" class="view">
-    <div class="toolbar">
-      <select id="dealStatus" onchange="loadDeals()">
-        <option value="">все итоги обработки</option>
-        <option value="new">в очереди (ещё не обработана)</option>
-        <option value="processing">в работе в CRM</option>
-        <option value="done">выполненные</option>
-        <option value="error">ошибки</option>
-        <option value="review">на проверку</option>
-      </select>
-      <button class="sec sm" onclick="btnLoad(this,()=>runOnce())">Прогнать очередь</button>
-      <button class="sec sm" onclick="btnLoad(this,()=>readOld())">Прочитать старые</button>
-      <span class="sp"></span>
-      <span class="mut" id="dealsInfo"></span>
+    <div class="kpi" id="dealKpi" style="margin-bottom:16px"></div>
+    <div class="panel">
+      <h2 class="sec">Заявки на парковку</h2>
+      <div class="toolbar">
+        <select id="dealStatus" onchange="loadDeals()">
+          <option value="">все итоги обработки</option>
+          <option value="new">в очереди (ещё не обработана)</option>
+          <option value="processing">в работе в CRM</option>
+          <option value="done">выполненные</option>
+          <option value="error">ошибки</option>
+          <option value="review">на проверку</option>
+        </select>
+        <button class="sec sm" onclick="btnLoad(this,()=>runOnce())">Прогнать очередь</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>readOld())">Прочитать старые</button>
+        <span class="sp"></span>
+        <span class="mut" id="dealsInfo"></span>
+      </div>
+      <div class="tablebox"><table><thead><tr>
+        <th>№ сделки</th>
+        <th>Очередь</th><th>Что сделать</th><th>Номера</th>
+        <th>Машино-место</th><th>ФИО</th><th>Телефон</th>
+        <th>Паркинг</th><th>Примечание</th><th>Итог обработки</th>
+      </tr></thead><tbody id="dealRows"></tbody></table></div>
+      <div class="hint"><b>№ сделки</b> — идентификатор заявки в Битрикс24.
+      <b>Очередь</b> — стоит ли заявка СЕЙЧАС в очереди <code>C1:NEW</code> (её прогонит
+      автозакрытие). <b>Итог обработки</b> — что произошло при последнем реальном прогоне.
+      В теневом режиме заявка остаётся в очереди (ничего не меняется). Номера берутся из полей
+      «Добавить / удалить» — поддерживается и «Добавить ещё», и перечисление через запятую.
+      Текст вместо номера попадает в «Примечание» и даёт итог «на проверку».</div>
     </div>
-    <div class="kpi" id="dealKpi" style="margin-bottom:12px"></div>
-    <div class="tablebox"><table><thead><tr>
-      <th>№ сделки<br><span class="mut" style="font-weight:400">в Битрикс24</span></th>
-      <th>Очередь</th><th>Что сделать</th><th>Номера</th>
-      <th>Машино-место</th><th>ФИО</th><th>Телефон</th>
-      <th>Паркинг</th><th>Примечание</th><th>Итог обработки</th>
-    </tr></thead><tbody id="dealRows"></tbody></table></div>
-    <div class="hint"><b>№ сделки</b> — идентификатор заявки в Битрикс24.
-    <b>Очередь</b> — стоит ли заявка СЕЙЧАС в очереди <code>C1:NEW</code> (её прогонит
-    автозакрытие). <b>Итог обработки</b> — что произошло при последнем реальном прогоне.
-    В теневом режиме заявка остаётся в очереди (ничего не меняется). Номера берутся из полей
-    «Добавить / удалить» — поддерживается и «Добавить ещё», и перечисление через запятую.
-    Текст вместо номера попадает в «Примечание» и даёт итог «на проверку».</div>
   </section>
 
   <!-- НОМЕРА -->
@@ -299,10 +483,9 @@ padding:10px 14px;min-width:120px}
     <div class="panel">
       <h2 class="sec">Список номеров камеры</h2>
       <div class="toolbar">
-        <span class="mut">Камера:</span>
         <select id="camSel" onchange="loadDetails()"></select>
-        <input id="filter" placeholder="фильтр по номеру / владельцу" oninput="renderDetails()">
-        <button class="sec sm" onclick="btnLoad(this,()=>reloadDetails())">Обновить из камеры</button>
+        <input id="filter" placeholder="Фильтр по номеру или владельцу" oninput="renderDetails()" style="min-width:260px">
+        <button class="sec sm" onclick="btnLoad(this,()=>reloadDetails())"><svg class="i"><use href="#i-refresh"/></svg>Обновить из камеры</button>
         <span class="sp"></span>
         <span class="mut" id="platesInfo"></span>
       </div>
@@ -315,22 +498,22 @@ padding:10px 14px;min-width:120px}
     <div class="panel admin-only">
       <h2 class="sec">Ручная операция с номером</h2>
       <div class="toolbar">
-        <span class="mut">Камера:</span>
+        <span class="mut">Камера</span>
         <select id="mCam"></select>
-        <span class="mut">Операция:</span>
+        <span class="mut">Операция</span>
         <select id="mOp" onchange="mOpChange()">
           <option value="add">добавить номер</option>
           <option value="change">сменить номер</option>
           <option value="remove">удалить номер</option>
         </select>
       </div>
-      <div class="toolbar" style="margin-top:8px">
-        <input id="mPlate" placeholder="номер, напр. A000AA00">
-        <input id="mNew" placeholder="новый номер (только для смены)" style="display:none">
-        <input id="mPlace" placeholder="машино-место (в карточке)">
-        <input id="mOwner" placeholder="ФИО (Owner)">
-        <input id="mPhone" placeholder="телефон">
-        <button onclick="doManual()">Выполнить</button>
+      <div class="toolbar" style="margin-bottom:0">
+        <input id="mPlate" placeholder="Номер, напр. A000AA00">
+        <input id="mNew" placeholder="Новый номер (для смены)" style="display:none">
+        <input id="mPlace" placeholder="Машино-место">
+        <input id="mOwner" placeholder="ФИО владельца">
+        <input id="mPhone" placeholder="Телефон">
+        <button class="danger" onclick="doManual()">Выполнить</button>
       </div>
       <div class="hint">Ручная операция выполняется СРАЗУ (реально). Цвет ставится «Прочее».
       Используйте, если автодобавление не сработало.</div>
@@ -340,19 +523,23 @@ padding:10px 14px;min-width:120px}
 
   <!-- ЖУРНАЛ -->
   <section id="v-journal" class="view">
-    <div class="toolbar">
-      <span class="mut" id="stats"></span>
-      <span class="sp"></span>
-      <button class="sec sm" onclick="btnLoad(this,()=>loadReq().then(loadLog))">Обновить</button>
+    <div class="panel">
+      <h2 class="sec">Операции с номерами</h2>
+      <div class="toolbar">
+        <span class="mut" id="stats"></span>
+        <span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadReq().then(loadLog))"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+      </div>
+      <div class="tablebox"><table><thead><tr>
+        <th>Время</th><th>Заявка</th><th>Паркинг</th><th>Операция</th>
+        <th>Номер</th><th>Место</th><th>Результат</th><th>Режим</th><th>Источник</th>
+      </tr></thead><tbody id="reqrows"></tbody></table></div>
     </div>
-    <h2 class="sec">Операции с номерами</h2>
-    <div class="tablebox"><table><thead><tr>
-      <th>Время</th><th>Заявка</th><th>Паркинг</th><th>Операция</th>
-      <th>Номер</th><th>Место</th><th>Результат</th><th>Режим</th><th>Источник</th>
-    </tr></thead><tbody id="reqrows"></tbody></table></div>
 
-    <h2 class="sec" style="margin-top:16px">Системный лог</h2>
-    <div class="tablebox"><div id="logLines" style="padding:10px"></div></div>
+    <div class="panel">
+      <h2 class="sec">Системный лог</h2>
+      <div class="tablebox"><div id="logLines" style="padding:8px 14px"></div></div>
+    </div>
   </section>
 
   <!-- БЕКАПЫ -->
@@ -361,41 +548,42 @@ padding:10px 14px;min-width:120px}
       <h2 class="sec">Автобекап баз паркинга</h2>
       <div class="switch">
         <span id="bkState" class="state st-off">выключен</span>
-        <label class="mut"><input type="checkbox" id="bkEnabled" onchange="setBk()"> включить ежедневно</label>
-        <span class="mut">время: <input id="bkTime" type="time" value="03:00" onchange="setBk()"></span>
-        <span class="mut">хранить не более: <input id="bkKeep" type="number" min="0" max="999" style="width:64px" onchange="setBk()"> шт.</span>
+        <label class="mut"><input type="checkbox" id="bkEnabled" onchange="setBk()"> ежедневно</label>
+        <span class="mut">в <input id="bkTime" type="time" value="03:00" onchange="setBk()"></span>
+        <span class="mut">хранить не более <input id="bkKeep" type="number" min="0" max="999" style="width:70px" onchange="setBk()"> шт.</span>
         <span class="sp"></span>
         <button onclick="btnLoad(this,()=>runBackup())">Сделать бекап сейчас</button>
       </div>
-      <div class="toolbar" style="margin-top:12px">
-        <span class="mut">Папка бекапа:</span>
-        <input id="bkDir" style="min-width:360px" onchange="setBk()">
-        <span class="mut" id="bkLast"></span>
-      </div>
-      <div class="toolbar" style="margin-top:8px">
-        <span class="mut">Папка для прямой загрузки:</span>
-        <input id="bkTpl" style="min-width:360px" onchange="setBk()">
+      <div class="form-grid" style="margin-top:14px;max-width:760px">
+        <label>Папка бекапа</label>
+        <div style="display:flex;gap:10px;align-items:center"><input id="bkDir" style="flex:1" onchange="setBk()"><span class="mut" id="bkLast"></span></div>
+        <label>Папка прямой загрузки</label>
+        <input id="bkTpl" onchange="setBk()">
       </div>
       <div class="hint">Бекап снимает списки номеров ВСЕХ камер и сохраняет JSON + SHA-256.
       «Хранить не более» — лишние (самые старые) бекапы автоматически удаляются (0 = без лимита).
       В папке прямой загрузки лежат CSV в формате камеры (Id…Remark) — их можно загрузить
       в веб-интерфейсе камеры, минуя панель. Автобекап — раз в сутки в указанное время.</div>
     </div>
-    <div class="toolbar">
-      <span class="mut" id="bkInfo"></span>
-      <span class="sp"></span>
-      <button class="sec sm" onclick="btnLoad(this,()=>loadBackups())">Обновить список</button>
-    </div>
-    <div class="tablebox"><table><thead><tr>
-      <th>Файл</th><th>Создан</th><th>Камер</th><th>Номеров</th><th>Размер</th><th>Действия</th>
-    </tr></thead><tbody id="bkRows"></tbody></table></div>
 
-    <div class="panel" style="margin-top:16px">
+    <div class="panel">
+      <h2 class="sec">Бекапы</h2>
+      <div class="toolbar">
+        <span class="mut" id="bkInfo"></span>
+        <span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadBackups())"><svg class="i"><use href="#i-refresh"/></svg>Обновить список</button>
+      </div>
+      <div class="tablebox"><table><thead><tr>
+        <th>Файл</th><th>Создан</th><th>Камер</th><th>Номеров</th><th>Размер</th><th>Действия</th>
+      </tr></thead><tbody id="bkRows"></tbody></table></div>
+    </div>
+
+    <div class="panel">
       <h2 class="sec">Файлы для прямой загрузки в камеру</h2>
       <div class="hint">CSV в формате камеры по каждой камере. Скачайте и загрузите в веб-интерфейсе
       камеры (AI → управление номерами → импорт), если нужно обойти панель.</div>
       <div class="toolbar"><span class="mut" id="bkTplInfo"></span><span class="sp"></span>
-        <button class="sec sm" onclick="btnLoad(this,()=>loadImports())">Обновить</button></div>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadImports())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button></div>
       <div class="tablebox"><table><thead><tr>
         <th>Файл</th><th>Изменён</th><th>Размер</th><th>Скачать</th>
       </tr></thead><tbody id="impRows"></tbody></table></div>
@@ -408,18 +596,16 @@ padding:10px 14px;min-width:120px}
 <!-- ===================== МОДУЛЬ: ДОМОФОНИЯ ===================== -->
 <div class="module" id="m-intercom">
 
-<div id="faceModal" onclick="hideFace()" style="display:none;position:fixed;inset:0;
-  background:rgba(0,0,0,.75);z-index:9999;align-items:center;justify-content:center">
-  <img id="faceBig" alt="фото лица" style="max-width:92vw;max-height:92vh;
-    background:#fff;padding:8px;border-radius:8px">
+<div id="faceModal" class="overlay" onclick="hideFace()" style="display:none">
+  <img id="faceBig" alt="фото лица">
 </div>
 
 <nav>
-  <div class="navb active" data-iv="doverview" onclick="igo('doverview')">Обзор</div>
-  <div class="navb" data-iv="ddevices" onclick="igo('ddevices')">Устройства</div>
-  <div class="navb" data-iv="devents" onclick="igo('devents')">События</div>
-  <div class="navb" data-iv="daccess" onclick="igo('daccess')">Доступ лиц</div>
-  <div class="navb" data-iv="djournal" onclick="igo('djournal')">Журнал</div>
+  <button type="button" class="navb active" data-iv="doverview" onclick="igo('doverview')">Обзор</button>
+  <button type="button" class="navb" data-iv="ddevices" onclick="igo('ddevices')">Устройства</button>
+  <button type="button" class="navb" data-iv="devents" onclick="igo('devents')">События</button>
+  <button type="button" class="navb" data-iv="daccess" onclick="igo('daccess')">Доступ лиц</button>
+  <button type="button" class="navb" data-iv="djournal" onclick="igo('djournal')">Журнал</button>
 </nav>
 
 <div class="wrap">
@@ -427,9 +613,9 @@ padding:10px 14px;min-width:120px}
   <!-- ДОМОФОНИЯ: ОБЗОР -->
   <section id="v-doverview" class="view active">
     <div class="panel">
-      <h2 class="sec">🚪 Домофония (Beward) — состояние</h2>
+      <h2 class="sec">Панели Beward</h2>
       <div class="toolbar">
-        <button onclick="btnLoad(this,()=>icCheckAll())">Проверить панели</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icCheckAll())"><svg class="i"><use href="#i-refresh"/></svg>Проверить панели</button>
         <span class="mut" id="icInfo">нажмите «Проверить панели»</span>
       </div>
       <div class="kpi" id="icKpi"></div>
@@ -438,18 +624,17 @@ padding:10px 14px;min-width:120px}
     </div>
 
     <div class="panel">
-      <h2 class="sec">Просмотр логов домофона</h2>
+      <h2 class="sec">Лог панели</h2>
       <div class="toolbar">
-        <span class="mut">Панель:</span>
-        <select id="icLogDev" style="min-width:420px"></select>
-        <button onclick="icLoadLogs()">Показать логи</button>
-        <a id="icLogDl" class="mut" href="#" style="padding-left:6px">⬇ Скачать TXT</a>
+        <select id="icLogDev" style="min-width:360px"></select>
+        <button class="sec sm" onclick="icLoadLogs()">Показать</button>
+        <a id="icLogDl" href="#" onclick="icDownloadLog();return false" style="display:inline-flex;align-items:center;gap:6px"><svg class="i"><use href="#i-download"/></svg>Скачать TXT</a>
         <span class="sp"></span>
         <span class="mut" id="icLogInfo"></span>
       </div>
-      <div class="tablebox" style="max-height:520px">
+      <div class="tablebox">
         <table><thead><tr>
-          <th style="width:170px">Время</th><th style="width:70px">Тип</th>
+          <th style="width:170px">Время</th><th style="width:90px">Тип</th>
           <th style="width:70px">Ур.</th><th>Событие</th>
         </tr></thead><tbody id="icLogRows"></tbody></table></div>
       <div class="hint">Показаны <b>все</b> события лога панели (открытия двери,
@@ -457,15 +642,15 @@ padding:10px 14px;min-width:120px}
     </div>
 
     <div class="panel">
-      <h2 class="sec">Автосбор логов (каждые 5 минут)</h2>
+      <h2 class="sec">Автосбор логов <span class="badge b-mut">каждые 5 мин</span></h2>
       <div class="toolbar">
-        <button onclick="btnLoad(this,()=>icCollectNow())">Собрать сейчас</button>
-        <button onclick="btnLoad(this,()=>icLoadLogFiles())">Обновить список</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icCollectNow())">Собрать сейчас</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icLoadLogFiles())"><svg class="i"><use href="#i-refresh"/></svg>Обновить список</button>
         <span class="sp"></span><span class="mut" id="icFilesInfo"></span>
       </div>
       <div class="tablebox" style="max-height:280px">
         <table><thead><tr>
-          <th>Файл</th><th style="width:150px">Время</th>
+          <th>Файл</th><th style="width:170px">Время</th>
           <th style="width:90px">Размер</th><th style="width:90px"></th>
         </tr></thead><tbody id="icFilesRows"></tbody></table></div>
       <div class="hint">Логи всех панелей сохраняются в папку
@@ -479,7 +664,7 @@ padding:10px 14px;min-width:120px}
     <div class="panel">
       <h2 class="sec">Устройства</h2>
       <div class="toolbar">
-        <button onclick="btnLoad(this,()=>icCheckAll(true))">Проверить панели</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icCheckAll(true))"><svg class="i"><use href="#i-refresh"/></svg>Проверить панели</button>
         <span class="sp"></span><span class="mut" id="icDevInfo"></span>
       </div>
       <div class="tablebox"><table><thead><tr>
@@ -493,8 +678,7 @@ padding:10px 14px;min-width:120px}
   <section id="v-devents" class="view">
     <div class="panel">
       <h2 class="sec">События</h2>
-      <div class="hint">Логи открываются в разделе <b>«Обзор»</b> → «Просмотр логов
-      домофона». Здесь позже добавим сводку по всем панелям.</div>
+      <div class="empty">Сводки по всем панелям пока нет. Лог отдельной панели — в разделе «Обзор» → «Лог панели».</div>
     </div>
   </section>
 
@@ -502,68 +686,65 @@ padding:10px 14px;min-width:120px}
   <section id="v-daccess" class="view">
 
     <div class="panel">
-      <h2 class="sec">🏠 Автодобавление лиц по заявкам (Битрикс → домофоны)</h2>
+      <h2 class="sec">Автодобавление лиц по заявкам</h2>
       <div class="toolbar">
-        <button onclick="btnLoad(this,()=>icRun(0))">Прогнать (теневой)</button>
-        <button onclick="btnLoad(this,()=>icRun(1))" style="border-color:var(--err)">Прогнать БОЕВОЙ</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icRun(0))"><svg class="i"><use href="#i-play"/></svg>Прогнать (теневой)</button>
+        <button class="sm danger" onclick="btnLoad(this,()=>icRun(1))"><svg class="i"><use href="#i-play"/></svg>Прогнать БОЕВОЙ</button>
         <label class="mut"><input type="checkbox" id="icAuto" onchange="icAutoToggle()"> авто</label>
         <span class="sp"></span>
         <span class="mut" id="icDealsInfo"></span>
       </div>
-      <div class="kpi" id="icDealsKpi"></div>
+      <div class="kpi" id="icDealsKpi" style="margin-bottom:14px"></div>
       <div class="hint">Обрабатываются заявки воронок <b>ДОМОФОНИЯ-регистрация</b> и
       <b>ДОМОФОНИЯ БЕСПЛ.</b> только по нашим адресам (панели Beward). Заявки по чужим
       домофонам (напр. МАРШАЛ) пропускаются. Фото берётся из поля «Фото в анфас».</div>
-      <div class="tablebox" style="max-height:420px;margin-top:8px">
+      <div class="tablebox" style="max-height:420px">
         <table><thead><tr>
-          <th style="width:80px">Заявка</th><th style="width:90px">Очередь</th>
-          <th>Адрес</th><th style="width:60px">кв.</th>
-          <th style="width:160px">Панель</th><th style="width:70px">Фото</th>
-          <th>ФИО</th><th style="width:110px">Итог</th>
+          <th style="width:80px">Заявка</th><th style="width:100px">Очередь</th>
+          <th>Адрес</th><th style="width:60px">Кв.</th>
+          <th style="width:160px">Панель</th><th style="width:60px">Фото</th>
+          <th>ФИО</th><th style="width:120px">Итог</th>
         </tr></thead><tbody id="icDealsRows"></tbody></table></div>
     </div>
 
     <div class="panel">
-      <h2 class="sec">👤 Добавить лицо</h2>
+      <h2 class="sec">Добавить лицо</h2>
       <div class="toolbar">
-        <input id="faName" placeholder="ФИО (например: Иванов Иван Иванович)"
-               style="min-width:300px">
-        <input id="faPhone" placeholder="телефон" class="num" style="width:150px">
-        <input id="faAddr" placeholder="квартира/адрес" style="width:180px">
+        <input id="faName" placeholder="ФИО (Иванов Иван Иванович)" style="min-width:300px">
+        <input id="faPhone" placeholder="Телефон" class="num" style="width:150px">
+        <input id="faAddr" placeholder="Квартира / адрес" style="width:180px">
         <select id="faGender" style="width:130px">
           <option value="0">мужской</option><option value="1">женский</option>
         </select>
       </div>
-      <div class="toolbar" style="margin-top:8px">
-        <input type="file" id="faPhotoFile" accept="image/jpeg,.jpg,.jpeg"
-               style="min-width:320px">
+      <div class="toolbar">
+        <input type="file" id="faPhotoFile" accept="image/jpeg,.jpg,.jpeg" style="min-width:320px">
         <span class="mut">фото обязательно · JPEG с лицом</span>
       </div>
-      <div class="toolbar" style="margin-top:8px">
-        <span class="mut">Куда добавить:</span>
-        <select id="faTarget" onchange="faTargetChange()" style="width:200px">
+      <div class="toolbar">
+        <span class="mut">Куда</span>
+        <select id="faTarget" onchange="faTargetChange()" style="width:220px">
           <option value="one">одна панель</option>
           <option value="all">ВСЕ домофоны (сотрудник)</option>
         </select>
-        <select id="faDev" style="min-width:380px"></select>
-        <button onclick="faAdd()">➕ Добавить лицо</button>
+        <select id="faDev" style="min-width:360px"></select>
+        <button onclick="faAdd()"><svg class="i"><use href="#i-plus"/></svg>Добавить лицо</button>
         <span class="sp"></span><span class="mut" id="faInfo"></span>
+      </div>
+      <div class="toolbar" style="margin-bottom:0">
+        <input id="faPhoto" placeholder="Необязательно: путь к фото на сервере (C:\foto\ivanov.jpg)" style="min-width:420px">
       </div>
       <div class="hint">«ВСЕ домофоны» — добавление на все панели сразу
       (для сотрудников компании). <b>Фото обязательно</b> — панель принимает только
-      реальный снимок лица (JPEG). Дополнительно можно указать путь к файлу на сервере:</div>
-      <div class="toolbar" style="margin-top:6px">
-        <input id="faPhoto" placeholder="необязательно: путь к фото на сервере (C:\foto\ivanov.jpg)"
-               style="min-width:420px">
-      </div>
+      реальный снимок лица (JPEG). Вместо загрузки можно указать путь к файлу на сервере.</div>
     </div>
 
     <div class="panel">
-      <h2 class="sec">🔎 Найти и удалить по ФИО (со всех домофонов)</h2>
+      <h2 class="sec">Найти и удалить по ФИО</h2>
       <div class="toolbar">
-        <input id="fdQuery" placeholder="фамилия или часть ФИО" style="min-width:300px">
-        <button onclick="btnLoad(this,()=>fdSearch())">Найти</button>
-        <button onclick="btnLoad(this,()=>fdRemoveAll())" style="border-color:var(--err)">🗑 Удалить все найденные</button>
+        <input id="fdQuery" placeholder="Фамилия или часть ФИО" style="min-width:300px">
+        <button class="sec" onclick="btnLoad(this,()=>fdSearch())"><svg class="i"><use href="#i-search"/></svg>Найти</button>
+        <button class="danger" onclick="btnLoad(this,()=>fdRemoveAll())"><svg class="i"><use href="#i-trash"/></svg>Удалить все найденные</button>
         <span class="sp"></span><span class="mut" id="fdInfo"></span>
       </div>
       <div class="tablebox" style="max-height:320px">
@@ -577,13 +758,12 @@ padding:10px 14px;min-width:120px}
     </div>
 
     <div class="panel">
-      <h2 class="sec">📄 Отчёты по домофонам (ФИО + фото для сверки)</h2>
-      <div class="toolbar">
-        <span class="mut">Панель:</span>
-        <select id="rpDev" style="min-width:420px"></select>
-        <button onclick="rpOpen()">Открыть отчёт</button>
-        <button onclick="rpDownload()">⬇ Скачать отчёт (HTML)</button>
-        <button onclick="rpOpenAll()">Сводка по всем панелям</button>
+      <h2 class="sec">Отчёты по домофонам</h2>
+      <div class="toolbar" style="margin-bottom:0">
+        <select id="rpDev" style="min-width:360px"></select>
+        <button class="sec sm" onclick="rpOpen()"><svg class="i"><use href="#i-file"/></svg>Открыть отчёт</button>
+        <button class="sec sm" onclick="rpDownload()"><svg class="i"><use href="#i-download"/></svg>Скачать HTML</button>
+        <button class="sec sm" onclick="rpOpenAll()">Сводка по всем панелям</button>
         <span class="sp"></span><span class="mut" id="rpInfo"></span>
       </div>
       <div class="hint">Отчёт открывается в новой вкладке: таблица со <b>всеми</b> лицами
@@ -595,9 +775,8 @@ padding:10px 14px;min-width:120px}
     <div class="panel">
       <h2 class="sec">База лиц панели</h2>
       <div class="toolbar">
-        <span class="mut">Панель:</span>
-        <select id="flDev" style="min-width:420px"></select>
-        <button onclick="btnLoad(this,()=>flLoad())">Показать лиц</button>
+        <select id="flDev" style="min-width:360px"></select>
+        <button class="sec sm" onclick="btnLoad(this,()=>flLoad())">Показать лиц</button>
         <span class="sp"></span><span class="mut" id="flInfo"></span>
       </div>
       <div class="tablebox" style="max-height:480px">
@@ -607,8 +786,8 @@ padding:10px 14px;min-width:120px}
           <th style="width:150px">Адрес</th><th style="width:170px">Регистрация</th>
           <th style="width:80px"></th>
         </tr></thead><tbody id="flRows"></tbody></table></div>
-      <div class="hint">Лица, зарегистрированные в конкретной панели (только чтение
-      списка). Удаление — по кнопке справа от строки. Действие изменяет базу лиц панели.</div>
+      <div class="hint">Лица, зарегистрированные в конкретной панели. Удаление — по ссылке
+      в строке; действие изменяет базу лиц панели.</div>
     </div>
   </section>
 
@@ -616,8 +795,7 @@ padding:10px 14px;min-width:120px}
   <section id="v-djournal" class="view">
     <div class="panel">
       <h2 class="sec">Журнал</h2>
-      <div class="hint">Системный лог модуля домофонии. Раздел пуст — наполним на
-      следующем этапе.</div>
+      <div class="empty">Отдельного журнала модуля домофонии пока нет.</div>
     </div>
   </section>
 
@@ -629,39 +807,34 @@ padding:10px 14px;min-width:120px}
 <div class="module" id="m-video">
 
 <nav>
-  <div class="navb active" data-vv="voverview" onclick="vgo('voverview')">Обзор и Статус</div>
-  <div class="navb" data-vv="vdeals" onclick="vgo('vdeals')">Заявки на видео</div>
-  <div class="navb" data-vv="vocr" onclick="vgo('vocr')">OCR и Документы</div>
-  <div class="navb" data-vv="vipeye" onclick="vgo('vipeye')">Псевдопользователи IPEYE</div>
-  <div class="navb" data-vv="vjournal" onclick="vgo('vjournal')">Журнал операций</div>
+  <button type="button" class="navb active" data-vv="voverview" onclick="vgo('voverview')">Обзор</button>
+  <button type="button" class="navb" data-vv="vdeals" onclick="vgo('vdeals')">Заявки</button>
+  <button type="button" class="navb" data-vv="vocr" onclick="vgo('vocr')">Документы</button>
+  <button type="button" class="navb" data-vv="vipeye" onclick="vgo('vipeye')">IPEYE</button>
+  <button type="button" class="navb" data-vv="vjournal" onclick="vgo('vjournal')">Журнал</button>
 </nav>
 
 <div class="wrap">
   <!-- ВИДЕО: ОБЗОР -->
   <section id="v-voverview" class="view active">
-    <div class="panel">
-      <h2 class="sec">📹 Видеонаблюдение (IPEYE) — Состояние сервиса</h2>
-      <div class="toolbar">
-        <button onclick="btnLoad(this,()=>loadVideoStatus())">Обновить статус</button>
-        <button class="sec" onclick="btnLoad(this,()=>triggerVideoCycle())">Запустить цикл обработки</button>
-        <span class="sp"></span>
-        <span class="mut" id="videoStatusInfo">нажмите «Обновить статус»</span>
-      </div>
-      <div class="kpi" id="videoKpi"></div>
+    <div class="toolbar">
+      <button class="sec sm" onclick="btnLoad(this,()=>loadVideoStatus())"><svg class="i"><use href="#i-refresh"/></svg>Обновить статус</button>
+      <button class="sm" onclick="btnLoad(this,()=>triggerVideoCycle())"><svg class="i"><use href="#i-play"/></svg>Запустить цикл обработки</button>
+      <span class="sp"></span>
+      <span class="mut" id="videoStatusInfo">нажмите «Обновить статус»</span>
     </div>
+    <div class="kpi" id="videoKpi" style="margin-bottom:16px"></div>
 
     <div class="grid2">
       <div class="panel">
-        <h2 class="sec">Подсистемы видеонаблюдения</h2>
+        <h2 class="sec">Зависимости сервиса</h2>
         <div id="videoSubsystemsList"></div>
       </div>
       <div class="panel">
-        <h2 class="sec">Сводка автоматической верификации</h2>
-        <div class="hint" style="font-size:13px;line-height:1.6">
-          <div style="margin-bottom:6px">✅ <b>PASS</b> — Автоматический допуск выдан (ЕГРН подтвержден, камеры назначены).</div>
-          <div style="margin-bottom:6px">⚠️ <b>REVIEW</b> — Требуется участие инженера (несовпадение ФИО заявителя или нет группы камер).</div>
-          <div>⛔ <b>FAIL</b> — Ошибка обработки или отказ.</div>
-        </div>
+        <h2 class="sec">Вердикты проверки</h2>
+        <div class="chk"><span><span class="badge b-ok">PASS</span></span><span class="mut">допуск выдан: ЕГРН подтверждена, камеры назначены</span></div>
+        <div class="chk"><span><span class="badge b-rev">REVIEW</span></span><span class="mut">нужен инженер: не совпало ФИО или нет группы камер</span></div>
+        <div class="chk"><span><span class="badge b-err">FAIL</span></span><span class="mut">ошибка обработки или отказ</span></div>
         <div id="videoVerdictBreakdown" style="margin-top:12px"></div>
       </div>
     </div>
@@ -669,59 +842,62 @@ padding:10px 14px;min-width:120px}
 
   <!-- ВИДЕО: ЗАЯВКИ -->
   <section id="v-vdeals" class="view">
-    <div class="toolbar">
-      <select id="videoDealFilter" onchange="filterVideoDeals()">
-        <option value="">все вердикты</option>
-        <option value="PASS">PASS (выдан допуск)</option>
-        <option value="REVIEW">REVIEW (ручная проверка)</option>
-        <option value="FAIL">FAIL (ошибка)</option>
-      </select>
-      <button class="sec sm" onclick="btnLoad(this,()=>loadVideoDeals())">Обновить список</button>
-      <span class="sp"></span>
-      <span class="mut" id="videoDealsInfo"></span>
-    </div>
-    <div class="tablebox">
-      <table>
-        <thead>
-          <tr>
-            <th style="width:110px">№ Сделки</th>
-            <th style="width:110px">Вердикт</th>
-            <th style="width:140px">Статус</th>
-            <th>Причины / Детали проверки</th>
-            <th style="width:100px">Дом</th>
-            <th style="width:160px">Создана</th>
-            <th style="width:120px">Действие</th>
-          </tr>
-        </thead>
-        <tbody id="videoDealsRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- ВИДЕО: OCR И ДОКУМЕНТЫ -->
-  <section id="v-vocr" class="view">
     <div class="panel">
-      <h2 class="sec">Движок распознавания документов (RussianDocsOCR / PaddleOCR)</h2>
+      <h2 class="sec">Заявки на видеонаблюдение</h2>
       <div class="toolbar">
-        <button onclick="checkOcrHealth()">Проверить движок OCR</button>
-        <span class="mut" id="ocrInfo">Порт :8011 (FastAPI uv/Uvicorn)</span>
+        <select id="videoDealFilter" onchange="filterVideoDeals()">
+          <option value="">все вердикты</option>
+          <option value="PASS">PASS — допуск выдан</option>
+          <option value="REVIEW">REVIEW — ручная проверка</option>
+          <option value="FAIL">FAIL — ошибка</option>
+        </select>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadVideoDeals())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="videoDealsInfo"></span>
       </div>
-      <div class="hint">Сервис OCR запускается в изолированном окружении Python 3.12 (docs/engineering-standards.md §0, §5).
-      Распознает выписки ЕГРН (включая сканы/фото), сверяет собственников и извлекает реквизиты паспорта.</div>
-      <div id="ocrEnginesBox" style="margin-top:12px"></div>
-    </div>
-  </section>
-
-  <!-- ВИДЕО: ПСЕВДОПОЛЬЗОВАТЕЛИ IPEYE -->
-  <section id="v-vipeye" class="view">
-    <div class="panel">
-      <h2 class="sec">Облачный шлюз IPEYE</h2>
-      <div class="hint">Управление учетными записями жильцов в облаке IPEYE. Пароли жильцов не хранятся (152-ФЗ),
-      доступ выдается через генерацию псевдопользователей с привязкой камер дома.</div>
-      <div class="tablebox" style="margin-top:12px">
+      <div class="tablebox">
         <table>
           <thead>
-            <tr><th>Псевдопользователь</th><th>Дом / Адрес</th><th>Камеры</th><th>Архив</th><th>Статус</th></tr>
+            <tr>
+              <th style="width:110px">№ сделки</th>
+              <th style="width:110px">Вердикт</th>
+              <th style="width:130px">Статус</th>
+              <th>Причины</th>
+              <th style="width:100px">Дом</th>
+              <th style="width:160px">Создана</th>
+              <th style="width:100px"></th>
+            </tr>
+          </thead>
+          <tbody id="videoDealsRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ВИДЕО: ДОКУМЕНТЫ -->
+  <section id="v-vocr" class="view">
+    <div class="panel">
+      <h2 class="sec">Распознавание документов</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>checkOcrHealth())"><svg class="i"><use href="#i-pulse"/></svg>Проверить</button>
+        <span class="mut" id="ocrInfo">нажмите «Проверить»</span>
+      </div>
+      <div id="ocrEnginesBox"></div>
+      <div class="hint">Сервис распознаёт выписки ЕГРН (в том числе сканы и фото), сверяет собственников
+      и извлекает реквизиты паспорта. Документы на диск не сохраняются.</div>
+    </div>
+  </section>
+
+  <!-- ВИДЕО: IPEYE -->
+  <section id="v-vipeye" class="view">
+    <div class="panel">
+      <h2 class="sec">Псевдопользователи IPEYE</h2>
+      <div class="hint">Учётные записи жильцов в облаке IPEYE. Пароли жильцов не хранятся (152-ФЗ),
+      доступ выдаётся через псевдопользователей с привязкой к камерам дома.</div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr><th>Псевдопользователь</th><th>Дом / адрес</th><th>Камеры</th><th>Архив</th><th>Статус</th></tr>
           </thead>
           <tbody id="ipeyeUsersRows"></tbody>
         </table>
@@ -731,18 +907,21 @@ padding:10px 14px;min-width:120px}
 
   <!-- ВИДЕО: ЖУРНАЛ -->
   <section id="v-vjournal" class="view">
-    <div class="toolbar">
-      <span class="mut">Журнал переходов конечного автомата services/video-access</span>
-      <span class="sp"></span>
-      <button class="sec sm" onclick="btnLoad(this,()=>loadVideoJournal())">Обновить</button>
-    </div>
-    <div class="tablebox" style="max-height:500px">
-      <table>
-        <thead>
-          <tr><th style="width:160px">Время</th><th style="width:100px">№ Сделки</th><th style="width:140px">Шаг</th><th style="width:100px">Статус</th><th>Результат</th></tr>
-        </thead>
-        <tbody id="videoJournalRows"></tbody>
-      </table>
+    <div class="panel">
+      <h2 class="sec">Шаги обработки заявок</h2>
+      <div class="toolbar">
+        <span class="mut">последние переходы по заявкам</span>
+        <span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadVideoJournal())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr><th style="width:160px">Время</th><th style="width:100px">№ сделки</th><th style="width:160px">Шаг</th><th style="width:110px">Статус</th><th>Результат</th></tr>
+          </thead>
+          <tbody id="videoJournalRows"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 </div>
@@ -754,27 +933,20 @@ padding:10px 14px;min-width:120px}
 
 <div class="wrap">
   <section id="v-sales" class="view active">
-    <div class="panel">
-      <h2 class="sec">📈 Статистика продаж по услугам (из Битрикс24)</h2>
-      <div class="toolbar">
-        <span class="mut">Период:</span>
-        <select id="slMonths" onchange="slLoad()">
-          <option value="0">всё время</option>
-          <option value="1">последний месяц</option>
-          <option value="3">последние 3 месяца</option>
-          <option value="6">последние 6 месяцев</option>
-          <option value="12">последние 12 месяцев</option>
-        </select>
-        <button onclick="btnLoad(this,()=>slLoad(true))">Обновить</button>
-        <button onclick="slReport()">Открыть отчёт</button>
-        <button onclick="slDownload()">⬇ Скачать отчёт (HTML)</button>
-        <span class="sp"></span><span class="mut" id="slInfo"></span>
-      </div>
-      <div class="kpi" id="slKpi"></div>
-      <div class="hint">Услуга берётся из товарных позиций сделки. Учитываются только
-      успешные сделки (стадия «Исполнено»). Данные читаются из Битрикс24; первый сбор
-      может занять до минуты, далее — из кэша (30 мин).</div>
+    <div class="toolbar">
+      <select id="slMonths" onchange="slLoad()">
+        <option value="0">всё время</option>
+        <option value="1">последний месяц</option>
+        <option value="3">последние 3 месяца</option>
+        <option value="6">последние 6 месяцев</option>
+        <option value="12">последние 12 месяцев</option>
+      </select>
+      <button class="sec sm" onclick="btnLoad(this,()=>slLoad(true))"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+      <button class="sec sm" onclick="slReport()"><svg class="i"><use href="#i-file"/></svg>Открыть отчёт</button>
+      <button class="sec sm" onclick="slDownload()"><svg class="i"><use href="#i-download"/></svg>Скачать HTML</button>
+      <span class="sp"></span><span class="mut" id="slInfo"></span>
     </div>
+    <div class="kpi" id="slKpi" style="margin-bottom:16px"></div>
 
     <div class="panel">
       <h2 class="sec">По услугам</h2>
@@ -785,10 +957,13 @@ padding:10px 14px;min-width:120px}
           <th style="width:90px" class="num">Кол-во</th>
           <th style="width:150px" class="num">Выручка</th>
         </tr></thead><tbody id="slRows"></tbody></table></div>
+      <div class="hint">Услуга берётся из товарных позиций сделки. Учитываются только
+      успешные сделки (стадия «Исполнено»). Данные читаются из Битрикс24; первый сбор
+      может занять до минуты, далее — из кэша (30 мин).</div>
     </div>
 
     <div class="panel">
-      <h2 class="sec">Динамика по месяцам (выручка, ₽)</h2>
+      <h2 class="sec">Выручка по месяцам, ₽</h2>
       <div class="tablebox" style="max-height:420px">
         <table><thead><tr id="slDynHead"></tr></thead>
           <tbody id="slDynRows"></tbody></table></div>
@@ -800,49 +975,48 @@ padding:10px 14px;min-width:120px}
 </div>
 <!-- ===================== /МОДУЛЬ: ПРОДАЖИ ===================== -->
 
-<!-- ===================== МОДУЛЬ: СИСТЕМА И АУДИТ ===================== -->
+<!-- ===================== МОДУЛЬ: СИСТЕМА ===================== -->
 <div class="module" id="m-system">
 
 <nav>
-  <div class="navb active" data-sv="soverview" onclick="sgo('soverview')">Здоровье сервисов</div>
-  <div class="navb" data-sv="saudit" onclick="sgo('saudit')">Сквозной аудит-лог</div>
-  <div class="navb users-admin-only" data-sv="susers" onclick="sgo('susers')" style="display:none">Учётные записи <span id="usersPendingNav" class="badge b-rev" style="display:none"></span></div>
+  <button type="button" class="navb active" data-sv="soverview" onclick="sgo('soverview')">Сервисы</button>
+  <button type="button" class="navb" data-sv="saudit" onclick="sgo('saudit')">Аудит</button>
+  <button type="button" class="navb users-admin-only" data-sv="susers" onclick="sgo('susers')" style="display:none">Учётные записи <span id="usersPendingNav" class="badge b-rev" style="display:none"></span></button>
 </nav>
 
 <div class="wrap">
-  <!-- СИСТЕМА: ОБЗОР -->
+  <!-- СИСТЕМА: СЕРВИСЫ -->
   <section id="v-soverview" class="view active">
-    <div class="panel">
-      <h2 class="sec">Состояние микросервисов экосистемы Bitrix-Auto</h2>
-      <div class="toolbar">
-        <button onclick="btnLoad(this,()=>loadSystemStatus())">Опросить все сервисы</button>
-        <span class="sp"></span>
-        <span class="mut" id="systemStatusTime"></span>
-      </div>
-      <div class="cards" id="systemServiceCards"></div>
+    <div class="toolbar">
+      <button class="sec sm" onclick="btnLoad(this,()=>loadSystemStatus())"><svg class="i"><use href="#i-refresh"/></svg>Опросить все сервисы</button>
+      <span class="sp"></span>
+      <span class="mut" id="systemStatusTime"></span>
     </div>
+    <div class="cards" id="systemServiceCards"></div>
   </section>
 
   <!-- СИСТЕМА: АУДИТ -->
   <section id="v-saudit" class="view">
-    <div class="toolbar">
-      <span class="mut">Фильтр сервиса:</span>
-      <select id="auditServiceFilter" onchange="renderSystemAudit()">
-        <option value="">все сервисы</option>
-        <option value="ui">Панель управления (UI)</option>
-        <option value="sync">Синхронизация CRM</option>
-        <option value="camera">Камеры ANPR</option>
-        <option value="intercom">Домофония</option>
-        <option value="video">Видеонаблюдение</option>
-      </select>
-      <span class="sp"></span>
-      <button class="sec sm" onclick="btnLoad(this,()=>loadSystemAudit())">Обновить аудит</button>
-    </div>
-    <div class="tablebox" style="max-height:540px">
-      <table>
-        <thead><tr><th style="width:160px">Время</th><th style="width:80px">Уровень</th><th style="width:110px">Источник</th><th>Событие</th></tr></thead>
-        <tbody id="systemAuditRows"></tbody>
-      </table>
+    <div class="panel">
+      <h2 class="sec">Аудит</h2>
+      <div class="toolbar">
+        <select id="auditServiceFilter" onchange="renderSystemAudit()">
+          <option value="">все источники</option>
+          <option value="ui">Панель управления</option>
+          <option value="sync">Синхронизация CRM</option>
+          <option value="camera">Камеры ANPR</option>
+          <option value="intercom">Домофония</option>
+          <option value="video">Видеонаблюдение</option>
+        </select>
+        <span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadSystemAudit())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th style="width:160px">Время</th><th style="width:90px">Уровень</th><th style="width:120px">Источник</th><th>Событие</th></tr></thead>
+          <tbody id="systemAuditRows"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -851,13 +1025,13 @@ padding:10px 14px;min-width:120px}
     <div class="panel">
       <h2 class="sec">Учётные записи <span id="usersPendingHead" class="badge b-rev" style="display:none"></span></h2>
       <div class="toolbar">
-        <button class="sec sm" onclick="btnLoad(this,()=>loadUsers())">Обновить</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>loadUsers())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
         <span class="sp"></span>
         <span class="mut">Роль сохраняется кнопкой в строке. Смена роли и отключение завершают сеансы пользователя.</span>
       </div>
-      <div class="tablebox" style="max-height:540px">
+      <div class="tablebox">
         <table>
-          <thead><tr><th>ФИО</th><th style="width:100px">Подана</th><th style="width:190px">Роль</th><th style="width:330px">Действия</th></tr></thead>
+          <thead><tr><th>ФИО</th><th style="width:100px">Подана</th><th style="width:200px">Роль</th><th style="width:330px">Действия</th></tr></thead>
           <tbody id="usersRows"></tbody>
         </table>
       </div>
@@ -865,78 +1039,82 @@ padding:10px 14px;min-width:120px}
   </section>
 </div>
 </div>
-<!-- ===================== /МОДУЛЬ: СИСТЕМА И АУДИТ ===================== -->
+<!-- ===================== /МОДУЛЬ: СИСТЕМА ===================== -->
 
 <!-- ===================== МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
-<!-- Реестр машин, состояние и характеристики по SSH, установка служебного ключа, журнал (шаг 10.11а,
-     сервис pc-admin: docs/adr/0002-pc-admin.md). Роли pc_admin и admin видят этот модуль, остальные — нет.
-     Порты и фаервол, ПО, скан сети и индекс файлов — следующие этапы. -->
+<!-- Реестр машин, состояние и характеристики по SSH, установка служебного ключа, журнал
+     (сервис pc-admin: docs/adr/0002-pc-admin.md). Роли pc_admin и admin видят этот модуль, остальные — нет. -->
 <div class="module" id="m-pcadmin">
 
 <nav>
-  <div class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</div>
-  <div class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</div>
+  <button type="button" class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</button>
+  <button type="button" class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</button>
 </nav>
 
 <div class="wrap">
   <section id="v-pmachines" class="view active">
-    <div class="kpi" id="pcKpi" style="margin-bottom:12px"></div>
-    <div class="toolbar">
-      <select id="pcGroup" title="Группа" style="max-width:220px" onchange="pcLoad()"><option value="">все группы</option></select>
-      <select id="pcOnline" onchange="pcLoad()">
-        <option value="">все машины</option>
-        <option value="true">онлайн</option>
-        <option value="false">офлайн</option>
-      </select>
-      <button class="sec sm" onclick="btnLoad(this,()=>pcLoad())">Обновить список</button>
-      <button class="sm" onclick="pcRefreshAll(this)">🔄 Опросить все</button>
-      <button class="sm" onclick="pcOpenForm()">＋ Добавить машину</button>
-      <button class="sec sm" onclick="document.getElementById('pcCsv').click()">📥 Импорт CSV</button>
-      <input type="file" id="pcCsv" accept=".csv,text/csv" style="display:none" onchange="pcImportFile(this)">
-      <span class="sp"></span>
-      <span class="mut" id="pcInfo"></span>
+    <div class="kpi" id="pcKpi" style="margin-bottom:16px"></div>
+    <div class="panel">
+      <div class="toolbar">
+        <select id="pcGroup" title="Группа" style="max-width:240px" onchange="pcLoad()"><option value="">все группы</option></select>
+        <select id="pcOnline" onchange="pcLoad()">
+          <option value="">все машины</option>
+          <option value="true">онлайн</option>
+          <option value="false">офлайн</option>
+        </select>
+        <button class="sec sm" onclick="btnLoad(this,()=>pcLoad())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="pcInfo"></span>
+        <button class="sec sm" onclick="pcRefreshAll(this)"><svg class="i"><use href="#i-pulse"/></svg>Опросить все</button>
+        <button class="sec sm" onclick="document.getElementById('pcCsv').click()"><svg class="i"><use href="#i-upload"/></svg>Импорт CSV</button>
+        <button class="sm" onclick="pcOpenForm()"><svg class="i"><use href="#i-plus"/></svg>Добавить машину</button>
+        <input type="file" id="pcCsv" accept=".csv,text/csv" style="display:none" onchange="pcImportFile(this)">
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Имя</th>
+              <th style="width:120px">IP</th>
+              <th style="width:150px">Группа</th>
+              <th style="width:170px">Состояние</th>
+              <th style="width:150px">Отвечала</th>
+              <th style="width:150px">Вход по SSH</th>
+              <th style="width:190px"></th>
+            </tr>
+          </thead>
+          <tbody id="pcRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="hint" data-no-collapse="1" id="pcHint"></div>
     </div>
-    <div class="tablebox">
-      <table>
-        <thead>
-          <tr>
-            <th>Имя</th>
-            <th style="width:120px">IP</th>
-            <th style="width:110px">Группа</th>
-            <th style="width:110px">Состояние</th>
-            <th style="width:150px">Отвечала</th>
-            <th style="width:130px">Вход по SSH</th>
-            <th style="width:190px">Действия</th>
-          </tr>
-        </thead>
-        <tbody id="pcRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
-      </table>
-    </div>
-    <div class="hint" data-no-collapse="1" id="pcHint"></div>
   </section>
 
   <section id="v-paudit" class="view">
-    <div class="toolbar">
-      <button class="sec sm" onclick="btnLoad(this,()=>pcAuditLoad(true))">Обновить</button>
-      <span class="sp"></span>
-      <span class="mut" id="pcAuditInfo"></span>
-    </div>
-    <div class="tablebox">
-      <table>
-        <thead>
-          <tr>
-            <th style="width:160px">Время</th>
-            <th style="width:140px">Администратор</th>
-            <th style="width:190px">Действие</th>
-            <th style="width:100px">Результат</th>
-            <th>Пояснение</th>
-          </tr>
-        </thead>
-        <tbody id="pcAuditRows"></tbody>
-      </table>
-    </div>
-    <div class="toolbar" style="margin-top:10px">
-      <button class="sec sm" id="pcAuditMore" style="display:none" onclick="btnLoad(this,()=>pcAuditLoad(false))">Показать ещё</button>
+    <div class="panel">
+      <h2 class="sec">Журнал действий</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>pcAuditLoad(true))"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="pcAuditInfo"></span>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:160px">Время</th>
+              <th style="width:140px">Администратор</th>
+              <th style="width:190px">Действие</th>
+              <th style="width:100px">Результат</th>
+              <th>Пояснение</th>
+            </tr>
+          </thead>
+          <tbody id="pcAuditRows"></tbody>
+        </table>
+      </div>
+      <div class="toolbar" style="margin:12px 0 0">
+        <button class="sec sm" id="pcAuditMore" style="display:none" onclick="btnLoad(this,()=>pcAuditLoad(false))">Показать ещё</button>
+      </div>
     </div>
   </section>
 </div>
@@ -944,11 +1122,59 @@ padding:10px 14px;min-width:120px}
 </div>
 <!-- ===================== /МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
 
+</div><!-- /.main -->
+</div><!-- /.app -->
+
 <!-- Окно «Администрирование ПК»: карточка машины и форма. Содержимое собирает pcShowModal(). -->
-<div id="pcModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(10,14,20,0.8); z-index:9000; align-items:flex-start; justify-content:center; overflow:auto; padding:40px 12px;" onclick="if(event.target===this)pcCloseModal()">
-  <div id="pcModalBox" style="background:#161f2c; border:1px solid #303e50; border-radius:10px; width:min(760px,96vw); padding:20px 22px; box-shadow:0 16px 40px rgba(0,0,0,0.6);"></div>
+<div id="pcModal" class="overlay" style="display:none" onclick="if(event.target===this)pcCloseModal()">
+  <div id="pcModalBox" class="modal"></div>
 </div>
 
+<!-- ОКНО ВХОДА -->
+<div id="loginModal" class="overlay" style="display:none">
+  <div class="auth-card">
+    <div class="auth-logo"><svg class="i"><use href="#i-logo"/></svg></div>
+    <div class="auth-title">Центр управления</div>
+    <div class="auth-sub">Автоматизация УК «Северный берег»</div>
+    <div class="seg">
+      <button type="button" id="authTabLogin" onclick="authTab('login')">Вход</button>
+      <button type="button" id="authTabReg" onclick="authTab('register')">Регистрация</button>
+    </div>
+    <div id="loginError" class="alert err"></div>
+    <div id="loginInfo" class="alert ok"></div>
+    <form id="registerForm" style="display:none" onsubmit="event.preventDefault(); submitRegister();">
+      <div class="field">
+        <label for="regFullName">ФИО</label>
+        <input id="regFullName" type="text" autocomplete="name" required minlength="5" maxlength="120" placeholder="Фамилия Имя Отчество">
+      </div>
+      <div class="field">
+        <label for="regLogin">Логин</label>
+        <input id="regLogin" type="text" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]+" placeholder="латиница, цифры, _ . -">
+      </div>
+      <div class="field">
+        <label for="regPassword">Пароль</label>
+        <input id="regPassword" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="не короче 10 символов">
+      </div>
+      <div class="field">
+        <label for="regPassword2">Повторите пароль</label>
+        <input id="regPassword2" type="password" autocomplete="new-password" required maxlength="128">
+      </div>
+      <button type="submit" id="regBtn" class="btn-block">Отправить заявку</button>
+      <div class="auth-foot">Доступ появится после того, как администратор назначит роль.</div>
+    </form>
+    <form id="loginForm" onsubmit="event.preventDefault(); submitLogin();">
+      <div class="field">
+        <label for="loginInput">Логин</label>
+        <input id="loginInput" type="text" autocomplete="username" required>
+      </div>
+      <div class="field" style="margin-bottom:18px">
+        <label for="passwordInput">Пароль</label>
+        <input id="passwordInput" type="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" id="loginBtn" class="btn-block">Войти</button>
+    </form>
+  </div>
+</div>
 <script>
 let DETAILS=[];
 const API_BASE = '/api/v1/parking';
@@ -1027,20 +1253,18 @@ let _pgActive = null;
 async function btnLoad(btn, fn){
   const b = (typeof btn === 'string') ? document.getElementById(btn) : btn;
   const el = _pgEl(b);
-  const prev = b ? b.textContent : '';
   if (b) b.disabled = true;
   pgSet(el, 0);
   const saved = _pgActive;
   _pgActive = el;
+  /* Текст кнопки не трогаем: внутри бывают иконки, а textContent их стёр бы. */
   try {
     const res = await fn();
     pgSet(el, 100, 'done');
-    if (b) b.textContent = prev;
     setTimeout(()=>pgHide(el), 1200);
     return res;
   } catch(e){
     pgSet(el, 100, 'err');
-    if (b) b.textContent = prev;
     setTimeout(()=>pgHide(el), 2500);
     throw e;
   } finally {
@@ -1090,10 +1314,17 @@ function collapseHints(){
     pop.innerHTML = h.innerHTML;             // подсказка сохраняется полностью
     wrap.appendChild(icon);
     wrap.appendChild(pop);
-    h.classList.add('hintcollapsed');
+    /* В карточке с заголовком «?» встаёт справа от заголовка, иначе — отдельной строкой на месте текста. */
+    const panel = h.closest('.panel');
+    const head = panel && panel.querySelector(':scope > h2.sec');
     h.innerHTML = '';
-    h.appendChild(wrap);
-    h.style.marginTop = '4px';
+    if (head) {
+      head.appendChild(wrap);
+      h.classList.add('hintcollapsed');
+    } else {
+      h.classList.add('inline-hint');
+      h.appendChild(wrap);
+    }
   });
 }
 
@@ -1118,9 +1349,10 @@ function renderUserBadge(){
   const b = document.getElementById('userBadge');
   if(!b) return;
   if(CURRENT_USER && CURRENT_USER.authenticated){
-    b.style.display = 'inline-flex';
+    b.style.display = '';
     document.getElementById('userLoginText').textContent = CURRENT_USER.user;
-    document.getElementById('userRoleText').textContent = CURRENT_USER.role;
+    const roleLabel = USER_ROLE_LABELS.find(([value]) => value === (CURRENT_USER.role || ''));
+    document.getElementById('userRoleText').textContent = roleLabel ? roleLabel[1] : (CURRENT_USER.role || '—');
     const isAdmin = CURRENT_USER.role === 'admin';
     document.querySelectorAll('.admin-only').forEach(el => {
       el.style.display = isAdmin ? '' : 'none';
@@ -1147,10 +1379,7 @@ function authTab(name){
   document.getElementById('registerForm').style.display = reg ? 'block' : 'none';
   document.getElementById('loginForm').style.display = reg ? 'none' : 'block';
   [['authTabLogin', !reg], ['authTabReg', reg]].forEach(([id, on]) => {
-    const t = document.getElementById(id);
-    t.style.background = on ? '#238636' : '#212e3e';
-    t.style.border = '1px solid ' + (on ? '#2ea043' : '#303e50');
-    t.style.color = on ? '#fff' : '#c9d1d9';
+    document.getElementById(id).classList.toggle('active', on);
   });
   document.getElementById('loginError').style.display = 'none';
   document.getElementById('loginInfo').style.display = 'none';
@@ -1254,7 +1483,7 @@ async function loadUsers(){
   }
   data.items.forEach(u => {
     const tr = document.createElement('tr');
-    if (u.role === null) tr.style.background = 'rgba(255,193,7,.12)';
+    if (u.role === null) tr.className = 'row-pending';
     const nameTd = usersCellText(tr, u.full_name);
     if (u.role === null) {
       const b = document.createElement('span');
@@ -1376,7 +1605,7 @@ async function submitLogin(){
     err.style.display = 'block';
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Войти в панель';
+    btn.textContent = 'Войти';
   }
 }
 
@@ -1389,7 +1618,10 @@ async function doLogout(){
   showLoginModal('Вы вышли из системы');
 }
 function fmt(ts){return ts?new Date(ts*1000).toLocaleString('ru-RU'):'—'}
-function esc(s){return (s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&','<':'<','>':'>','"':'"'}[c]))}
+/* esc — текст в HTML (содержимое и атрибуты в кавычках). */
+function esc(s){return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+/* jsArg — значение как аргумент функции в обработчике on…="…": сначала литерал JS, затем HTML-экранирование. */
+function jsArg(v){return esc(JSON.stringify(v==null?'':String(v)))}
 function opName(o){return {add:'добавить',remove:'удалить',change:'сменить',unknown:'—'}[o]||o||'—'}
 function stageName(s){return {'C1:NEW':'новая','C1:EXECUTING':'в работе',
   'C1:WON':'исполнено','C1:LOSE':'не исполнено','C1:UC_Z3EIMF':'возврат',
@@ -1404,21 +1636,35 @@ function switchModule(m){
   document.querySelectorAll('.modtab').forEach(e=>e.classList.toggle('active',e.dataset.m===m));
   document.querySelectorAll('.module').forEach(e=>e.classList.toggle('active',e.id==='m-'+m));
   const titles = {
-    parking: '🅿️ Центр управления — Парковки',
-    video: '📹 Центр управления — Видеонаблюдение',
-    intercom: '🚪 Центр управления — Домофония',
-    sales: '📈 Центр управления — Продажи услуг',
-    system: '⚙️ Центр управления — Система и Аудит',
-    pcadmin: '🖥️ Центр управления — Администрирование ПК'
+    parking: 'Парковки',
+    video: 'Видеонаблюдение',
+    intercom: 'Домофония',
+    sales: 'Продажи услуг',
+    system: 'Система',
+    pcadmin: 'Администрирование ПК'
   };
-  document.getElementById('brand').textContent = titles[m] || '🏢 Bitrix-Auto';
-  document.getElementById('pills').style.opacity = (m==='parking'?'1':'.35');
+  document.getElementById('brand').textContent = titles[m] || '—';
+  /* Сводка в шапке относится только к парковкам. */
+  document.getElementById('pills').style.display = (m==='parking'?'':'none');
   if(m==='video'){ vgo('voverview'); }
   if(m==='system'){ sgo('soverview'); }
   if(m==='pcadmin'){ pgo('pmachines'); }
   if(m==='intercom'){ igo('doverview'); }
   if(m==='sales'){ slLoad(); }
 }
+/* ---- тема: тёмная по умолчанию, выбор хранится в браузере ---- */
+function toggleTheme(){
+  const light = document.documentElement.dataset.theme !== 'light';
+  if (light) document.documentElement.dataset.theme = 'light';
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('panel-theme', light ? 'light' : 'dark'); } catch(e) {}
+  themeIcon();
+}
+function themeIcon(){
+  const use = document.querySelector('#themeToggle use');
+  if (use) use.setAttribute('href', document.documentElement.dataset.theme === 'light' ? '#i-moon' : '#i-sun');
+}
+
 /* ---- продажи ---- */
 function money(v){return (Number(v)||0).toLocaleString('ru-RU')+' ₽'}
 async function slLoad(refresh){
@@ -1641,16 +1887,16 @@ function pcRender(items){
     const ownPw=!m.ssh_key_installed&&m.ssh_password_set?' <span class="badge b-mut" title="у машины свой пароль SSH">свой пароль</span>':'';
     const ssh=(m.ssh_key_installed?'<span class="badge b-ok">ключ</span>':'<span class="badge b-mut">пароль</span>')
       +ownPw
-      +(m.ssh_host_key_pinned?' <span class="mut" title="отпечаток ключа хоста запомнен">🔒</span>':'');
+      +(m.ssh_host_key_pinned?' <span class="mut lock" title="отпечаток ключа хоста запомнен"><svg class="i"><use href="#i-lock"/></svg></span>':'');
     return `<tr>
-      <td><a href="#" style="color:var(--acc)" onclick="pcOpenMachine('${esc(m.id)}');return false">${esc(m.name)}</a>${m.read_only?' <span class="badge b-rev" title="сервис на этой машине ничего не меняет">read-only</span>':''}</td>
+      <td><a href="#" onclick="pcOpenMachine(${jsArg(m.id)});return false">${esc(m.name)}</a>${m.read_only?' <span class="badge b-rev" title="сервис на этой машине ничего не меняет">read-only</span>':''}</td>
       <td class="num">${esc(m.ip)}</td>
       <td>${esc(m.group||'—')}</td>
       <td>${st}</td>
       <td>${pcTime(m.last_seen_at)}</td>
       <td>${ssh}</td>
-      <td><button class="sm sec" onclick="pcRefreshOne(this,'${esc(m.id)}')">Опросить</button>
-          <button class="sm sec" onclick="pcOpenMachine('${esc(m.id)}')">Подробно</button></td>
+      <td><button class="sm sec" onclick="pcRefreshOne(this,${jsArg(m.id)})">Опросить</button>
+          <button class="sm sec" onclick="pcOpenMachine(${jsArg(m.id)})">Подробно</button></td>
     </tr>`;
   }).join('');
 }
@@ -1710,24 +1956,24 @@ async function pcOpenMachine(id){
     </div>`;
   }
   const autoNote=(PC_INFO&&PC_INFO.auto_install_key&&!m.read_only)
-    ?' <span class="mut" style="font-size:12px">автоустановка при добавлении не завершилась успехом или ещё идёт — причина в «Журнале»</span>':'';
+    ?' <span class="mut">автоустановка при добавлении не завершилась успехом или ещё идёт — причина в «Журнале»</span>':'';
   const keyBtn=m.ssh_key_installed
     ?'<span class="mut">служебный ключ установлен — вход только по ключу</span>'
-    :`<button class="sm sec" onclick="pcInstallKey('${esc(m.id)}')">🔑 Установить служебный ключ</button>${autoNote}`;
+    :`<button class="sm sec" onclick="pcInstallKey(${jsArg(m.id)})"><svg class="i"><use href="#i-key"/></svg>Установить служебный ключ</button>${autoNote}`;
   pcShowModal(`
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <h2 class="sec" style="margin:0">${esc(m.name)} <span class="num mut" style="font-size:13px">${esc(m.ip)}</span></h2>
-      <button class="sm sec" onclick="pcCloseModal()">✕</button>
+    <div class="modal-h">
+      <h2 class="sec">${esc(m.name)} <span class="num mut">${esc(m.ip)}</span></h2>
+      <button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button>
     </div>
-    <div class="mut" style="font-size:12px">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)}</div>
+    <div class="modal-meta">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)}</div>
     ${body}
     <div class="toolbar" style="margin-top:14px">
-      <button class="sm" onclick="pcRefreshFromModal(this,'${esc(m.id)}')">Опросить сейчас</button>
+      <button class="sm" onclick="pcRefreshFromModal(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Опросить сейчас</button>
       ${keyBtn}
-      ${m.ssh_host_key_pinned?`<button class="sm sec" onclick="pcForgetHostKey('${esc(m.id)}')" title="после переустановки ПК">Сбросить отпечаток хоста</button>`:''}
+      ${m.ssh_host_key_pinned?`<button class="sm sec" onclick="pcForgetHostKey(${jsArg(m.id)})" title="после переустановки ПК">Сбросить отпечаток хоста</button>`:''}
       <span class="sp"></span>
-      <button class="sm sec" onclick="pcOpenForm('${esc(m.id)}')">Изменить</button>
-      <button class="sm danger" onclick="pcDelete('${esc(m.id)}')">Удалить из реестра</button>
+      <button class="sm sec" onclick="pcOpenForm(${jsArg(m.id)})">Изменить</button>
+      <button class="sm danger" onclick="pcDelete(${jsArg(m.id)})">Удалить из реестра</button>
     </div>`);
 }
 
@@ -1765,21 +2011,24 @@ function pcOpenForm(id){
   const m=id?PC_MACHINES.find(x=>x.id===id):null;
   const v=(k)=>esc(m?(m[k]||''):'');
   pcShowModal(`
-    <h2 class="sec" style="margin-top:0">${m?'Изменить машину':'Добавить машину'}</h2>
-    <div style="display:grid;grid-template-columns:140px 1fr;gap:10px;align-items:center">
+    <div class="modal-h">
+      <h2 class="sec">${m?'Изменить машину':'Добавить машину'}</h2>
+      <button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="form-grid" style="margin-top:10px">
       <label>Имя</label><input id="pcfName" maxlength="100" value="${v('name')}">
       <label>IP-адрес (IPv4)</label><input id="pcfIp" maxlength="15" value="${v('ip')}" placeholder="11.100.0.10">
       <label>Группа</label><select id="pcfGroup"></select>
       <label>Ответственный</label><input id="pcfAssignee" maxlength="200" value="${v('assignee')}">
-      <label>Только чтение</label><label><input type="checkbox" id="pcfRo" ${m&&m.read_only?'checked':''}> сервис на этой машине ничего не меняет</label>
-      <label>Пароль SSH<br><span class="mut" style="font-size:11px">необязательно</span></label>
+      <label>Только чтение</label><label class="check"><input type="checkbox" id="pcfRo" ${m&&m.read_only?'checked':''}> сервис на этой машине ничего не меняет</label>
+      <label>Пароль SSH<br><span class="mut">необязательно</span></label>
       <input id="pcfPw" type="password" maxlength="128" autocomplete="new-password" placeholder="${m&&m.ssh_password_set?'оставьте пустым, чтобы не менять':'пусто — эталонный пароль сервиса'}">
-      ${m&&m.ssh_password_set?'<label></label><label><input type="checkbox" id="pcfPwReset"> сбросить пароль машины — входить эталонным паролем сервиса</label>':''}
+      ${m&&m.ssh_password_set?'<label></label><label class="check"><input type="checkbox" id="pcfPwReset"> сбросить пароль машины — входить эталонным паролем сервиса</label>':''}
     </div>
     <div class="hint" data-no-collapse="1" style="margin-top:10px">Заполните пароль, если машина не принимает эталонный пароль сервиса (в списке это видно как «офлайн · пароль не принят»). После установки служебного ключа пароль для входа не нужен.</div>
     <div class="toolbar" style="margin-top:16px">
-      <button class="sm" onclick="pcSaveForm(this,'${m?esc(m.id):''}')">Сохранить</button>
-      <button class="sm sec" onclick="${m?`pcOpenMachine('${esc(m.id)}')`:'pcCloseModal()'}">Отмена</button>
+      <button class="sm" onclick="pcSaveForm(this,${jsArg(m?m.id:'')})">Сохранить</button>
+      <button class="sm sec" onclick="${m?`pcOpenMachine(${jsArg(m.id)})`:'pcCloseModal()'}">Отмена</button>
     </div>`);
   const gsel=document.getElementById('pcfGroup');
   if(gsel){
@@ -1876,7 +2125,7 @@ async function loadVideoStatus(){
   const infoEl = document.getElementById('videoStatusInfo');
   if(infoEl) infoEl.textContent = 'опрос...';
   const data = await j('/api/v1/video/status');
-  if(infoEl) infoEl.textContent = data.online ? '🟢 служба активна' : '🟠 служба не запущена (локальное хранилище)';
+  if(infoEl) infoEl.textContent = data.online ? 'сервис отвечает' : 'сервис не отвечает — показаны данные локального хранилища';
 
   const stats = data.stats || {};
   const kpiEl = document.getElementById('videoKpi');
@@ -1893,7 +2142,7 @@ async function loadVideoStatus(){
   if(subsEl && data.subsystems){
     subsEl.innerHTML = Object.entries(data.subsystems).map(([k, s]) => {
       const dot = s.ok ? '<span class="dot d-ok"></span>' : '<span class="dot d-warn"></span>';
-      return `<div class="chk"><span>${dot} <b>${esc(s.name)}</b></span><span class="mut">${esc(s.info)}</span></div>`;
+      return `<div class="chk"><span>${dot}<b>${esc(s.name)}</b></span><span class="mut">${esc(s.info)}</span></div>`;
     }).join('');
   }
 
@@ -1901,7 +2150,7 @@ async function loadVideoStatus(){
   if(ocrBox){
     ocrBox.innerHTML = `
       <div class="chk"><span><b>Сервис OCR:</b></span><span class="mut">${esc(data.subsystems?.ocr?.info || 'порт 8011')}</span></div>
-      <div class="chk"><span><b>Режим работы:</b></span><span class="badge b-ok">${esc(data.mode || 'shadow')}</span></div>
+      <div class="chk"><span><b>Режим работы:</b></span><span class="badge ${data.mode==='live'?'b-rev':'b-mut'}">${esc(data.mode || '—')}</span></div>
       <div class="chk"><span><b>База данных:</b></span><span class="mut">${esc(data.db_path || '—')}</span></div>
     `;
   }
@@ -1935,6 +2184,19 @@ function filterVideoDeals(){
   }
 }
 
+const VIDEO_REASONS = {
+  'house_not_found': 'Дом не найден в справочнике',
+  'house_no_ipeye_group': 'У дома нет группы в IPEYE',
+  'contact_mismatch': 'Заявитель не найден в контактах',
+  'owner_mismatch': 'Заявитель не правообладатель',
+  'egrn_not_recognized': 'ЕГРН не распознана',
+  'egrn_address_no_flat': 'В ЕГРН не указана квартира',
+  'house_cameras_unverified': 'Камеры дома не верифицированы'
+};
+function videoReasons(codes){
+  return (codes || '').split(',').map(r => VIDEO_REASONS[r.trim()] || r.trim()).filter(Boolean).join('; ') || '—';
+}
+
 function renderVideoDeals(items){
   const tb = document.getElementById('videoDealsRows');
   if(!tb) return;
@@ -1944,39 +2206,49 @@ function renderVideoDeals(items){
   }
   tb.innerHTML = items.map(d => {
     const vCls = d.verdict === 'PASS' ? 'b-ok' : (d.verdict === 'REVIEW' ? 'b-rev' : 'b-err');
-    const reasonsMap = {
-      'house_not_found': 'Дом не найден в справочнике',
-      'house_no_ipeye_group': 'У дома нет группы в IPEYE',
-      'contact_mismatch': 'Заявитель не найден в контактах',
-      'owner_mismatch': 'Заявитель не правообладатель',
-      'egrn_not_recognized': 'ЕГРН не распознана',
-      'egrn_address_no_flat': 'В ЕГРН не указана квартира',
-      'house_cameras_unverified': 'Камеры дома не верифицированы'
-    };
-    const prettyReasons = (d.reasons || '').split(',').map(r => reasonsMap[r.trim()] || r.trim()).filter(Boolean).join('; ') || '—';
+    const prettyReasons = videoReasons(d.reasons);
     return `
       <tr>
-        <td class="num"><a href="https://bitrix24.ru/crm/deal/details/${d.deal_id}/" target="_blank" style="color:var(--acc)">#${d.deal_id}</a></td>
+        <td class="num">#${esc(d.deal_id)}</td>
         <td><span class="badge ${vCls}">${esc(d.verdict)}</span></td>
         <td><span class="badge b-mut">${esc(d.status)}</span></td>
         <td><span style="font-size:12.5px">${esc(prettyReasons)}</span></td>
         <td><b>${esc(d.house_id)}</b></td>
         <td>${fmt(d.created_at)}</td>
-        <td><button class="sm sec" onclick="alert('Сделка #${d.deal_id}:\\nВердикт: ${esc(d.verdict)}\\nПричина: ${esc(prettyReasons)}\\nСтатус: ${esc(d.status)}')">👁️ Детали</button></td>
+        <td><button class="sm sec" onclick="videoDealDetails(${jsArg(d.deal_id)})">Детали</button></td>
       </tr>
     `;
   }).join('');
 }
 
+/* Окно с разбором видеозаявки: значения берутся из загруженного списка, текст — через textContent. */
+function videoDealDetails(id){
+  const d = VIDEO_DEALS_ALL.find(x => String(x.deal_id) === String(id));
+  if(!d) return;
+  const box = document.getElementById('pcModalBox');
+  box.innerHTML = `<div class="modal-h"><h2 class="sec"></h2>
+    <button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div>
+    <div class="kv"></div>`;
+  box.querySelector('h2').textContent = 'Сделка #' + d.deal_id;
+  const kv = box.querySelector('.kv');
+  [['Вердикт', d.verdict], ['Статус', d.status], ['Причины', videoReasons(d.reasons)],
+   ['Дом', d.house_id], ['Создана', fmt(d.created_at)]].forEach(([k, v]) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const a = document.createElement('span'); a.className = 'mut'; a.textContent = k;
+    const b = document.createElement('span'); b.textContent = (v == null || v === '') ? '—' : String(v);
+    row.append(a, b);
+    kv.appendChild(row);
+  });
+  document.getElementById('pcModal').style.display = 'flex';
+}
+
 async function loadIpeyeUsers(){
+  /* В API видео нет метода со списком псевдопользователей — честно показываем пустое состояние. */
   const tb = document.getElementById('ipeyeUsersRows');
   if(!tb) return;
-  tb.innerHTML = `
-    <tr><td><span class="num">test_auto_1</span></td><td>Ленина, 10 (h0001)</td><td>4 камеры</td><td>3 дня</td><td><span class="badge b-ok">активен</span></td></tr>
-    <tr><td><span class="num">test_auto_2</span></td><td>Карла Маркса, 18 (h0004)</td><td>6 камер</td><td>3 дня</td><td><span class="badge b-ok">активен</span></td></tr>
-    <tr><td><span class="num">test_auto_3</span></td><td>Мира, 25 (h0012)</td><td>2 камеры</td><td>онлайн</td><td><span class="badge b-ok">активен</span></td></tr>
-    <tr><td><span class="num">user_deal_8213</span></td><td>Космонавтов, 4 (h0002)</td><td>3 камеры</td><td>3 дня</td><td><span class="badge b-rev">ожидает выдачи</span></td></tr>
-  `;
+  tb.innerHTML = '<tr><td colspan="5" class="empty">Список псевдопользователей в панели пока не выводится: '
+    + 'у сервиса видео нет такого метода API. Учётные записи смотрите в личном кабинете IPEYE.</td></tr>';
 }
 
 async function loadVideoJournal(){
@@ -1991,7 +2263,7 @@ async function loadVideoJournal(){
   tb.innerHTML = items.map(r => `
     <tr>
       <td>${fmt(r.started_at)}</td>
-      <td class="num">#${r.deal_id}</td>
+      <td class="num">#${esc(r.deal_id)}</td>
       <td><b>${esc(r.step)}</b></td>
       <td><span class="badge b-mut">${esc(r.state)}</span></td>
       <td><span style="font-size:12px">${esc(r.result||'—')}</span></td>
@@ -2022,7 +2294,7 @@ async function loadSystemStatus(){
         <div class="card">
           <h3>${dot} ${esc(s.name)}</h3>
           <div class="row"><span class="mut">Порт / Протокол:</span><b>:${s.port}</b></div>
-          <div class="row"><span class="mut">Статус:</span><span class="badge b-ok">${esc(s.status)}</span></div>
+          <div class="row"><span class="mut">Статус:</span><span class="badge ${s.ok?'b-ok':'b-err'}">${esc(s.status)}</span></div>
           <div class="row"><span class="mut">Назначение:</span><span>${esc(s.detail)}</span></div>
         </div>
       `;
@@ -2064,7 +2336,7 @@ async function icFillDevSelect(){
   if(!IC_DEVS.length){const r=await j('/api/intercom/devices'); IC_DEVS=r.devices||[]}
   const cur=document.getElementById('icLogDev').value;
   document.getElementById('icLogDev').innerHTML=IC_DEVS.map(d=>
-    `<option value="${d.id}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
+    `<option value="${esc(d.id)}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
   if(cur)document.getElementById('icLogDev').value=cur;
 }
 async function icCheckAll(fillTable){
@@ -2083,7 +2355,7 @@ async function icCheckAll(fillTable){
     <td>${badge(String(x.online),map)}${x.error?' <span class="mut">'+esc(x.error)+'</span>':''}</td>
     <td class="mut">${esc(x.model)||'—'}</td><td class="mut">${esc(x.software)||'—'}</td>
     <td class="mut">${esc(x.uptime)||'—'}</td>
-    <td><a href="#" onclick="icShowLog('${x.id}');return false">логи</a></td>
+    <td><a href="#" onclick="icShowLog(${jsArg(x.id)});return false">логи</a></td>
   </tr>`).join('')||'<tr><td colspan="8" class="empty">нет данных</td></tr>';
 }
 async function icShowLog(id){
@@ -2149,7 +2421,7 @@ async function icLoadDeals(){
     done:['b-ok','добавлено'],error:['b-err','ошибка'],review:['b-rev','на проверку'],
     skip:['b-mut','чужой домофон']};
   document.getElementById('icDealsRows').innerHTML=d.map(x=>`<tr>
-    <td class="num">${x.deal_id}</td>
+    <td class="num">${esc(x.deal_id)}</td>
     <td>${x.queued?'<span class="badge b-rev">в очереди</span>':'<span class="mut">—</span>'}</td>
     <td>${esc(x.address)||'—'}</td><td>${esc(x.flat)||'—'}</td>
     <td class="mut">${esc(x.panel_name)||esc(x.panel_id)||'—'}</td>
@@ -2179,7 +2451,7 @@ async function icAutoToggle(){
 /* ---- домофония: доступ лиц ---- */
 async function faEnsureDevs(){
   if(!IC_DEVS.length){const r=await j('/api/intercom/devices'); IC_DEVS=r.devices||[]}
-  const opts=IC_DEVS.map(d=>`<option value="${d.id}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
+  const opts=IC_DEVS.map(d=>`<option value="${esc(d.id)}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
   ['faDev','flDev','rpDev'].forEach(id=>{
     const s=document.getElementById(id);
     if(s&&s.options.length!==IC_DEVS.length) s.innerHTML=opts;
@@ -2232,7 +2504,7 @@ async function faAdd(){
     opt={method:'POST'};
   }
   const r=await j('/api/intercom/faces-add?'+new URLSearchParams(p).toString(),opt);
-  let msg=(r.ok?'✅ ':'❌ ')+`успешно ${r.done||0}/${r.total||0}`;
+  let msg=(r.ok?'готово: ':'ошибка: ')+`успешно ${r.done||0}/${r.total||0}`;
   if(!r.ok&&r.results&&r.results[0]&&r.results[0].error)msg+=' · '+r.results[0].error;
   document.getElementById('faInfo').textContent=msg;
   if(target==='one')await flLoad();
@@ -2250,14 +2522,14 @@ async function fdSearch(){
     <td class="num">${esc(f.id)}</td><td>${esc(f.name)}</td>
     <td class="num">${esc(f.phone)||'—'}</td><td class="mut">${esc(f.address)||'—'}</td>
     <td class="mut">${esc(f.site)} — ${esc(f.entrance)}</td>
-    <td><a class="mut" href="#" onclick="fdRemoveOne('${esc(f.device_id)}','${esc(f.id)}');return false">удалить</a></td>
+    <td><a class="mut" href="#" onclick="fdRemoveOne(${jsArg(f.device_id)},${jsArg(f.id)});return false">удалить</a></td>
   </tr>`).join('')||'<tr><td colspan="7" class="empty">не найдено</td></tr>';
 }
 function faceThumb(devId,faceId){
   if(!devId||!faceId)return '<td class="mut">—</td>';
   const url='/api/intercom/face-photo?id='+encodeURIComponent(devId)+'&face_id='+encodeURIComponent(faceId);
   return `<td><img class="faceimg" loading="lazy" src="${url}" alt=""
-    onclick="showFace('${esc(devId)}','${esc(faceId)}')"
+    onclick="showFace(${jsArg(devId)},${jsArg(faceId)})"
     onerror="this.replaceWith(document.createTextNode('—'))"></td>`;
 }
 function showFace(devId,faceId){
@@ -2296,7 +2568,7 @@ async function flLoad(){
     <td class="num">${esc(f.id)}</td><td>${esc(f.name)}</td>
     <td class="num">${esc(f.phone)||'—'}</td><td class="mut">${esc(f.address)||'—'}</td>
     <td class="mut">${esc(f.regtime)||'—'}</td>
-    <td><a class="mut" href="#" onclick="flRemoveOne('${esc(id)}','${esc(f.id)}');return false">удалить</a></td>
+    <td><a class="mut" href="#" onclick="flRemoveOne(${jsArg(id)},${jsArg(f.id)});return false">удалить</a></td>
   </tr>`).join('')||'<tr><td colspan="7" class="empty">нет лиц</td></tr>';
 }
 async function flRemoveOne(devId,faceId){
@@ -2327,7 +2599,9 @@ async function loadAuto(){
   state.textContent=s.running?'ВКЛЮЧЕНО':'выключено';
   state.className='state '+(s.running?'st-on':'st-off');
   document.getElementById('asToggle').textContent=s.running?'Остановить':'Включить';
-  document.getElementById('asToggle').className=s.running?'danger':'ok';
+  const tg=document.getElementById('asToggle');
+  tg.classList.toggle('danger',!!s.running);
+  tg.classList.toggle('ok',!s.running);
   document.getElementById('dryChk').checked=s.dry_run;
   document.getElementById('asInterval').value=s.interval;
   pill('pillAuto', s.running?(s.dry_run?'warn':'err'):'',
@@ -2355,14 +2629,13 @@ async function toggleAuto(){
 }
 async function setDry(){const v=document.getElementById('dryChk').checked?1:0;
   await j('/api/autosync?action=set&dry_run='+v,{method:'POST'}); await loadAuto()}
-async function setInterval(){
-  /* Имя перекрывает window.setInterval, поэтому «таймеры» в конце файла вызывают эту функцию один раз при
-     загрузке страницы. Без вошедшего пользователя и для роли pc_admin (у неё нет доступа к парковкам) — не ходим. */
+async function setAutosyncInterval(){
+  /* Без вошедшего пользователя и для роли pc_admin (у неё нет доступа к парковкам) — не ходим. */
   if(!CURRENT_USER||CURRENT_USER.role==='pc_admin')return;
   const v=document.getElementById('asInterval').value||60;
   await j('/api/autosync?action=set&interval='+v,{method:'POST'}); await loadAuto()}
 async function runOnce(){
-  const btns=document.querySelectorAll('button');
+  const btns=document.querySelectorAll('#m-parking button');
   btns.forEach(b=>{if(b.textContent.includes('Прогнать')){b.disabled=true;b.dataset.orig=b.textContent;b.textContent='Прогоняю…'}});
   try{
     const r=await j('/api/autosync?action=once',{method:'POST'});
@@ -2391,10 +2664,10 @@ async function runDiag(){
   document.getElementById('diagSummary').textContent='выполняется…';
   const d=await j('/api/diagnostics',{method:'POST'});
   document.getElementById('diagSummary').textContent=
-    (d.ok?'✅ всё в порядке':'⚠️ ошибок: '+d.errors)+' · '+d.total+' проверок · '+d.duration_ms+' мс';
+    (d.ok?'всё в порядке':'ошибок: '+d.errors)+' · '+d.total+' проверок · '+d.duration_ms+' мс';
   document.getElementById('diagList').innerHTML=d.checks.map(c=>{
-    const ic=c.level==='error'?'❌':(c.level==='warn'?'⚠️':'✅');
-    return `<div class="chk"><span>${ic} ${esc(c.check)}</span><span class="mut">${esc(c.detail)}</span></div>`;
+    const ic=c.level==='error'?'d-err':(c.level==='warn'?'d-warn':'d-ok');
+    return `<div class="chk"><span><span class="dot ${ic}"></span>${esc(c.check)}</span><span class="mut">${esc(c.detail)}</span></div>`;
   }).join('');
 }
 
@@ -2415,7 +2688,7 @@ async function loadStatus(){
       ${c.error?`<div class="row"><span class="mut">Ошибка</span><span style="color:var(--err)">${esc(c.error)}</span></div>`:''}
     </div>`;
   }).join('');
-  const opts=d.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  const opts=d.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   ['camSel','mCam'].forEach(id=>{const s=document.getElementById(id);
     if(s.options.length!==d.length) s.innerHTML=opts});
   const sum=document.getElementById('kpi');
@@ -2440,7 +2713,7 @@ async function loadDeals(){
   const map={new:['b-rev','в очереди'],processing:['b-rev','в работе'],
     done:['b-ok','выполнено'],error:['b-err','ошибка'],review:['b-rev','на проверку']};
   document.getElementById('dealRows').innerHTML=d.map(x=>`<tr>
-    <td class="num">${x.deal_id}</td>
+    <td class="num">${esc(x.deal_id)}</td>
     <td>${x.queued?'<span class="badge b-rev">в очереди</span>':'<span class="mut">—</span>'}</td>
     <td>${opName(x.op)}${(x.plates_n||0)>1?' <span class="mut">('+x.plates_n+' шт.)</span>':''}</td>
     <td class="num">${esc(x.plate)||'—'}${x.new_plate?' → '+esc(x.new_plate):''}</td>
@@ -2458,7 +2731,7 @@ function renderDetails(){
     ||(d.Owner||'').toUpperCase().includes(f)||(d.Phone||'').toUpperCase().includes(f));
   document.getElementById('plateRows').innerHTML=rows.map((d,i)=>`<tr>
     <td class="mut">${i+1}</td><td class="num">${esc(d.Id)||'—'}</td><td>${esc(d.Color)||'—'}</td>
-    <td>${esc(d.Owner)||'—'}</td><td>${esc(d.Phone)||'—'}</td><td>${d.GrpId}</td>
+    <td>${esc(d.Owner)||'—'}</td><td>${esc(d.Phone)||'—'}</td><td>${esc(d.GrpId)}</td>
   </tr>`).join('')||'<tr><td colspan="6" class="empty">нет данных</td></tr>';
 }
 async function loadDetails(){
@@ -2492,7 +2765,7 @@ async function doManual(){
   document.getElementById('mResult').textContent=msg.replace('\n',' ');
   if(!confirm(msg))return;
   const r=await j('/api/manual?'+new URLSearchParams(p).toString(),{method:'POST'});
-  document.getElementById('mResult').textContent=(r.ok?'✅ ':'❌ ')+(r.message||JSON.stringify(r));
+  document.getElementById('mResult').textContent=(r.ok?'Готово: ':'Ошибка: ')+(r.message||JSON.stringify(r));
   await loadReq();
 }
 
@@ -2503,7 +2776,7 @@ async function loadReq(){
     `Операций: ${s.total} · выполнено: ${s.ok} · ошибок: ${s.error} · на проверку: ${s.review}`;
   const map={ok:['b-ok','выполнено'],error:['b-err','ошибка'],review:['b-rev','на проверку'],skip:['b-mut','пропуск']};
   document.getElementById('reqrows').innerHTML=d.map(r=>`<tr>
-    <td>${fmt(r.ts)}</td><td>${r.deal_id||'—'}</td><td>${esc(r.park)||'—'}</td>
+    <td>${fmt(r.ts)}</td><td>${esc(r.deal_id||'—')}</td><td>${esc(r.park)||'—'}</td>
     <td>${opName(r.op)}</td><td class="num">${esc(r.plate)||'—'}${r.new_plate?' → '+esc(r.new_plate):''}</td>
     <td>${esc(r.place)||'—'}</td><td>${badge(r.result,map)}</td><td>${esc(r.mode)||'—'}</td>
     <td class="mut">${esc(r.source)||'—'}</td>
@@ -2565,8 +2838,8 @@ async function loadBackups(){
     <td>${b.cameras_ok!=null?(b.cameras_ok+'/'+b.cameras):'—'}</td><td>${b.plates_total||0}</td>
     <td>${b.size?Math.round(b.size/1024)+' КБ':'—'}</td>
     <td><a href="/api/backup-download?file=${encodeURIComponent(b.file)}" class="mut">скачать</a>
-      &nbsp;<a href="#" onclick="restoreBk('${esc(b.file)}',1);return false">проверить</a>
-      &nbsp;<a href="#" onclick="restoreBk('${esc(b.file)}',0);return false">восстановить</a></td>
+      &nbsp;<a href="#" onclick="restoreBk(${jsArg(b.file)},1);return false">проверить</a>
+      &nbsp;<a href="#" onclick="restoreBk(${jsArg(b.file)},0);return false">восстановить</a></td>
   </tr>`).join('')||'<tr><td colspan="6" class="empty">бекапов нет</td></tr>';
   document.getElementById('bkInfo').textContent='бекапов: '+d.length;
 }
@@ -2582,6 +2855,7 @@ async function restoreBk(file,dry){
 /* ---- старт ---- */
 collapseHints();
 authTab('login');
+themeIcon();
 /* После входа: у роли pc_admin есть только «Администрирование ПК» — остальные модули скрыты, парковки не опрашиваются. */
 function bootAfterAuth(){
   if (CURRENT_USER && CURRENT_USER.role === 'pc_admin') {
