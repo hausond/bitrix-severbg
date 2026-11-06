@@ -1,8 +1,10 @@
 package sshx_test
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"bitrix-auto/services/pc-admin/internal/catalog"
 	"bitrix-auto/services/pc-admin/internal/sshx"
@@ -38,6 +40,27 @@ func TestBootstrap_CommandLineIndependentOfScriptSize(t *testing.T) {
 	}
 	if len(large) > 7000 {
 		t.Errorf("командная строка %d символов, предел cmd — 8191", len(large))
+	}
+}
+
+// Загрузчик читает stdin построчно и не ждёт EOF (OpenSSH for Windows на части машин его не
+// передаёт); работу без EOF проверяет TestBootstrap_NoStdinEOF (тег integration).
+func TestBootstrap_DoesNotWaitForStdinEOF(t *testing.T) {
+	cmd, _, err := sshx.Bootstrap("param($P)", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(cmd[strings.LastIndex(cmd, " ")+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := make([]uint16, len(raw)/2)
+	for i := range u {
+		u[i] = uint16(raw[2*i]) | uint16(raw[2*i+1])<<8
+	}
+	script := string(utf16.Decode(u))
+	if strings.Contains(script, "ReadToEnd") || !strings.Contains(script, "ReadLine") {
+		t.Error("загрузчик должен читать stdin построчно, без ReadToEnd")
 	}
 }
 

@@ -47,6 +47,51 @@ func TestBootstrap_LocalPowerShell(t *testing.T) {
 	}
 }
 
+// Загрузчик не ждёт EOF stdin: OpenSSH for Windows на части машин не закрывает stdin процесса,
+// если данные пришли несколькими порциями. Здесь stdin приходит кусками по 4 КБ и не закрывается,
+// пока процесс не завершится.
+func TestBootstrap_NoStdinEOF(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("нужен Windows PowerShell")
+	}
+	script := "param($P)\n" + strings.Repeat("# заполнитель\n", 2000) + "@{ ok = $P.n }"
+	cmdline, stdin, err := sshx.Bootstrap(script, map[string]int{"n": 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stdin) < 16<<10 {
+		t.Fatalf("stdin %d байт — мало для проверки", len(stdin))
+	}
+	args := strings.Fields(cmdline)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for rest := stdin; len(rest) > 0; {
+		n := min(4096, len(rest))
+		if _, err := in.Write(rest[:n]); err != nil {
+			t.Fatal(err)
+		}
+		rest = rest[n:]
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("powershell: %v (stderr: %s)", err, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != `{"ok":7}` {
+		t.Errorf("вывод %q", got)
+	}
+}
+
 // Синтаксис всех скриптов каталога проверяется парсером PowerShell (без запуска).
 func TestCatalog_ScriptsParse(t *testing.T) {
 	if runtime.GOOS != "windows" {

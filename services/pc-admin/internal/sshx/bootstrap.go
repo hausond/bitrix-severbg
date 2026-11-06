@@ -18,10 +18,15 @@ const maxCommandLine = 7000
 // печатает результат одной строкой JSON. Параметры в текст скрипта не подставляются,
 // а длина командной строки от размера скрипта не зависит. Вывод — только ASCII
 // (не-ASCII символы экранируются \uXXXX), поэтому кодовая страница консоли не важна.
+//
+// Stdin читается построчно (ReadLine дважды), а не до конца потока: OpenSSH for
+// Windows 9.5 на части машин не передаёт процессу EOF, если stdin пришёл несколькими
+// порциями (больше ~8 КБ), и ReadToEnd ждал бы до таймаута команды.
 const bootstrapScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
-  $lines = [Console]::In.ReadToEnd().Split([char]10)
+  $lines = @([Console]::In.ReadLine(), [Console]::In.ReadLine())
+  if ($null -eq $lines[1]) { throw 'stdin: no script' }
   $params = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($lines[0].Trim())))
   $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($lines[1].Trim()))
   $result = & ([scriptblock]::Create($body)) $params
