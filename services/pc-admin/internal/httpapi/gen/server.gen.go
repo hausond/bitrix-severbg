@@ -263,6 +263,10 @@ type ImportResult struct {
 
 // Info Настройки сервиса без секретов.
 type Info struct {
+	// AutoInstallKey Служебный ключ кладётся на машину автоматически при добавлении (`PC_ADMIN_AUTO_INSTALL_KEY`): вручную
+	// через `POST /v1/machines` и импортом CSV. Требует режима записи `all` и служебного ключа.
+	AutoInstallKey bool `json:"auto_install_key"`
+
 	// DeployRole Роль машины, на которой запущен сервис.
 	DeployRole InfoDeployRole `json:"deploy_role"`
 
@@ -297,6 +301,11 @@ type Machine struct {
 	// Ip Адрес IPv4 в десятичной записи.
 	Ip string `json:"ip"`
 
+	// LastErrorCode Причина последнего неудачного опроса (`online = false`): `ssh_auth_failed` — пароль или ключ не приняты,
+	// `ssh_unreachable` — нет соединения, и т. д. (те же коды, что `error_code` в `/status`); `null` — машину
+	// не опрашивали или последний опрос удался. Позволяет списку машин показать, почему машина офлайн.
+	LastErrorCode *string `json:"last_error_code"`
+
 	// LastSeenAt Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу.
 	LastSeenAt *string `json:"last_seen_at"`
 
@@ -315,8 +324,12 @@ type Machine struct {
 
 	// SshKeyInstalled Служебный ключ сервиса установлен на машине и проверен входом по ключу: дальше вход — по ключу, иначе —
 	// по паролю из окружения сервиса.
-	SshKeyInstalled bool      `json:"ssh_key_installed"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	SshKeyInstalled bool `json:"ssh_key_installed"`
+
+	// SshPasswordSet У машины задан свой пароль SSH (`password` при добавлении или изменении): `false` — вход идёт эталонным
+	// паролем из окружения сервиса. Сам пароль — секрет и в API не возвращается.
+	SshPasswordSet bool      `json:"ssh_password_set"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // MachineCreate defines model for MachineCreate.
@@ -325,9 +338,14 @@ type MachineCreate struct {
 	Group    *string `json:"group,omitempty"`
 
 	// Ip Адрес IPv4 в десятичной записи.
-	Ip       string `json:"ip"`
-	Name     string `json:"name"`
-	ReadOnly *bool  `json:"read_only,omitempty"`
+	Ip   string `json:"ip"`
+	Name string `json:"name"`
+
+	// Password Необязательный пароль машины для входа по SSH, если он отличается от эталонного пароля окружения
+	// (`PC_ADMIN_SSH_PASSWORD`). Пусто или без поля — эталонный пароль. Секрет: в ответах API, журналах и
+	// аудите не появляется.
+	Password *string `json:"password,omitempty"`
+	ReadOnly *bool   `json:"read_only,omitempty"`
 }
 
 // MachineID Идентификатор машины (UUIDv7).
@@ -350,8 +368,12 @@ type MachinePatch struct {
 	Group *string `json:"group,omitempty"`
 
 	// Ip Адрес IPv4 в десятичной записи.
-	Ip       *string `json:"ip,omitempty"`
-	Name     *string `json:"name,omitempty"`
+	Ip   *string `json:"ip,omitempty"`
+	Name *string `json:"name,omitempty"`
+
+	// Password Новый пароль машины для входа по SSH. Пустая строка сбрасывает его — вход идёт эталонным паролем
+	// окружения. Секрет: в ответах API, журналах и аудите не появляется.
+	Password *string `json:"password,omitempty"`
 	ReadOnly *bool   `json:"read_only,omitempty"`
 }
 

@@ -13,6 +13,8 @@ const (
 	MaxNameLen     = 100
 	MaxGroupLen    = 100
 	MaxAssigneeLen = 200
+	// MaxPasswordLen — предел пароля машины для входа по SSH.
+	MaxPasswordLen = 128
 )
 
 // FieldError — поле запроса не прошло проверку (400 validation_failed). Значение
@@ -33,12 +35,17 @@ type Machine struct {
 	Online     *bool
 	LastSeenAt *time.Time
 	// SSHKeyInstalled — служебный ключ сервиса установлен и проверен: вход по ключу,
-	// иначе по паролю из окружения.
+	// иначе по паролю машины, а нет его — по эталонному паролю из окружения.
 	SSHKeyInstalled bool
 	// SSHHostKeySHA256 — запомненный отпечаток ключа хоста («SHA256:…»); пусто — не запомнен.
 	SSHHostKeySHA256 string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// SSHPassword — свой пароль машины для входа по SSH; пусто — эталонный пароль из окружения.
+	// Секрет: не выводится в JSON и журнал (тип Secret).
+	SSHPassword Secret
+	// LastErrorCode — причина последнего неудачного опроса; nil — не опрашивали или опрос удался.
+	LastErrorCode *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // MachineSpec — поля новой машины после проверки.
@@ -48,21 +55,25 @@ type MachineSpec struct {
 	Group    *string
 	Assignee *string
 	ReadOnly bool
+	// Password — свой пароль машины; пусто — эталонный пароль из окружения.
+	Password Secret
 }
 
 // MachinePatch — изменяемые поля; nil — поле не менялось. Пустая строка в Group и
-// Assignee сбрасывает значение (в базе станет NULL).
+// Assignee сбрасывает значение (в базе станет NULL); в Password — сбрасывает пароль
+// машины: вход снова идёт эталонным паролем из окружения.
 type MachinePatch struct {
 	Name     *string
 	IP       *string
 	Group    *string
 	Assignee *string
 	ReadOnly *bool
+	Password *Secret
 }
 
 // IsEmpty — в запросе нет ни одного поля.
 func (p MachinePatch) IsEmpty() bool {
-	return p.Name == nil && p.IP == nil && p.Group == nil && p.Assignee == nil && p.ReadOnly == nil
+	return p.Name == nil && p.IP == nil && p.Group == nil && p.Assignee == nil && p.ReadOnly == nil && p.Password == nil
 }
 
 // CheckName проверяет имя машины: непустое, до MaxNameLen символов, без управляющих.
@@ -97,9 +108,24 @@ func NormalizeIP(field, s string) (string, error) {
 	return addr.String(), nil
 }
 
+// CheckPassword проверяет пароль машины: до MaxPasswordLen символов, UTF-8, без
+// управляющих. По краям не обрезается: пробелы могут быть частью пароля.
+func CheckPassword(field, s string) error {
+	switch {
+	case !utf8.ValidString(s):
+		return &FieldError{Field: field, Reason: "ожидается текст в UTF-8"}
+	case utf8.RuneCountInString(s) > MaxPasswordLen:
+		return &FieldError{Field: field, Reason: fmt.Sprintf("не длиннее %d символов", MaxPasswordLen)}
+	case strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return &FieldError{Field: field, Reason: "управляющие символы не допускаются"}
+	}
+	return nil
+}
+
 // NewSpec проверяет поля новой машины и собирает MachineSpec. Группа и
 // ответственный из пустой строки не создаются: пусто — значит не задано.
-func NewSpec(name, ip string, group, assignee *string, readOnly bool) (MachineSpec, error) {
+// Пароль пустой — эталонный пароль из окружения.
+func NewSpec(name, ip string, group, assignee *string, readOnly bool, pw Secret) (MachineSpec, error) {
 	if err := CheckName("name", name); err != nil {
 		return MachineSpec{}, err
 	}
@@ -107,7 +133,10 @@ func NewSpec(name, ip string, group, assignee *string, readOnly bool) (MachineSp
 	if err != nil {
 		return MachineSpec{}, err
 	}
-	spec := MachineSpec{Name: strings.TrimSpace(name), IP: norm, ReadOnly: readOnly}
+	spec := MachineSpec{Name: strings.TrimSpace(name), IP: norm, ReadOnly: readOnly, Password: pw}
+	if err := CheckPassword("password", pw.Reveal()); err != nil {
+		return MachineSpec{}, err
+	}
 	if spec.Group, err = optionalText("group", group, MaxGroupLen); err != nil {
 		return MachineSpec{}, err
 	}
@@ -158,6 +187,9 @@ func NormalizePatch(p MachinePatch) (MachinePatch, error) {
 	if out.Assignee, err = resettable("assignee", p.Assignee, MaxAssigneeLen); err != nil {
 		return MachinePatch{}, err
 	}
+	if out.Password, err = resettableSecret("password", p.Password); err != nil {
+		return MachinePatch{}, err
+	}
 	return out, nil
 }
 
@@ -170,4 +202,15 @@ func resettable(field string, v *string, maxLen int) (*string, error) {
 	}
 	t := strings.TrimSpace(*v)
 	return &t, nil
+}
+
+// resettableSecret — сбрасываемое поле-секрет в патче: nil — не менялось, Empty — сброс.
+func resettableSecret(field string, v *Secret) (*Secret, error) {
+	if v == nil {
+		return nil, nil
+	}
+	if err := CheckPassword(field, v.Reveal()); err != nil {
+		return nil, err
+	}
+	return v, nil
 }

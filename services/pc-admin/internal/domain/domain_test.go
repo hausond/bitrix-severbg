@@ -39,7 +39,7 @@ func TestNormalizeIP(t *testing.T) {
 
 func TestNewSpec(t *testing.T) {
 	t.Run("пустые_группа_и_ответственный_не_задаются", func(t *testing.T) {
-		spec, err := NewSpec("  PC-01 ", "11.100.0.10", ptr("  "), ptr(""), true)
+		spec, err := NewSpec("  PC-01 ", "11.100.0.10", ptr("  "), ptr(""), true, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,14 +48,39 @@ func TestNewSpec(t *testing.T) {
 		}
 	})
 	t.Run("текст_обрезается", func(t *testing.T) {
-		spec, err := NewSpec("PC-02", "11.100.0.11", ptr(" Бухгалтерия "), ptr(" Иванов И. И."), false)
+		spec, err := NewSpec("PC-02", "11.100.0.11", ptr(" Бухгалтерия "), ptr(" Иванов И. И."), false, Secret("machine-pw-example"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if *spec.Group != "Бухгалтерия" || *spec.Assignee != "Иванов И. И." {
+		if *spec.Group != "Бухгалтерия" || *spec.Assignee != "Иванов И. И." || spec.Password.Reveal() != "machine-pw-example" {
 			t.Errorf("spec = %+v", spec)
 		}
+		if got := spec.Password.String(); got != "[скрыто]" {
+			t.Errorf("пароль машины в печати не скрыт: %q", got)
+		}
 	})
+	t.Run("пароль_без_обрезки", func(t *testing.T) {
+		spec, err := NewSpec("PC-03", "11.100.0.12", nil, nil, false, Secret(" spaced-pw-example "))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.Password.Reveal() != " spaced-pw-example " {
+			t.Errorf("пароль обрезан: %q", spec.Password.Reveal())
+		}
+	})
+	for name, pw := range map[string]string{
+		"пароль_длиннее":     strings.Repeat("p", MaxPasswordLen+1),
+		"управляющий_знак_2": "example\npassword",
+		"пароль_не_utf8":     "\xff\xfe",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewSpec("PC-04", "11.100.0.13", nil, nil, false, Secret(pw))
+			var fe *FieldError
+			if !errors.As(err, &fe) || fe.Field != "password" {
+				t.Fatalf("ждали FieldError по паролю, получили %v", err)
+			}
+		})
+	}
 	for name, args := range map[string][3]string{
 		"пустое_имя":       {"", "11.100.0.1", ""},
 		"имя_длиннее":      {strings.Repeat("я", MaxNameLen+1), "11.100.0.1", ""},
@@ -68,7 +93,7 @@ func TestNewSpec(t *testing.T) {
 			if args[2] != "" {
 				group = &args[2]
 			}
-			_, err := NewSpec(args[0], args[1], group, nil, false)
+			_, err := NewSpec(args[0], args[1], group, nil, false, "")
 			var fe *FieldError
 			if !errors.As(err, &fe) {
 				t.Fatalf("ждали FieldError, получили %v", err)
@@ -89,8 +114,16 @@ func TestNormalizePatch(t *testing.T) {
 	if p.Group == nil || *p.Group != "" || p.Assignee != nil || *p.IP != "11.100.0.9" {
 		t.Errorf("patch = %+v", p)
 	}
-	if _, err := NormalizePatch(MachinePatch{Name: ptr(" ")}); err == nil {
-		t.Error("пустое имя должно быть ошибкой")
+	if _, err := NormalizePatch(MachinePatch{}); err == nil {
+		t.Error("патч без полей должен быть ошибкой")
+	}
+	pw := Secret("own-example-pass")
+	p2, err := NormalizePatch(MachinePatch{Password: &pw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2.Password == nil || p2.Password.Reveal() != "own-example-pass" {
+		t.Errorf("патч пароля: %+v", p2.Password)
 	}
 }
 

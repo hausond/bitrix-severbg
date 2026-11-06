@@ -1215,12 +1215,18 @@ let PC_AUDIT_CURSOR=null;
 
 const PC_ERR={
   ssh_unreachable:'нет соединения по SSH',
-  ssh_auth_failed:'пароль или ключ не приняты',
+  ssh_auth_failed:'проблема пароля: пароль или ключ не приняты (связь с машиной есть — проверьте пароль машины в форме «Изменить» или установите служебный ключ)',
   host_key_mismatch:'ключ хоста сменился',
   command_timeout:'команда не уложилась в срок',
   script_failed:'скрипт вернул ошибку',
   output_too_large:'слишком большой ответ',
   bad_output:'ответ не разобран'
+};
+const PC_ERR_SHORT={
+  ssh_auth_failed:'пароль не принят',
+  ssh_unreachable:'нет соединения',
+  host_key_mismatch:'ключ хоста сменился',
+  command_timeout:'таймаут'
 };
 
 function pgo(v){
@@ -1285,19 +1291,27 @@ function pcRender(items){
     hint.innerHTML='Режим записи на машинах: <b>'+esc(PC_INFO.write_mode)+'</b>'
       +(PC_INFO.write_mode==='off'?' (установка ключа выключена)':'')
       +' · пользователь SSH: <b>'+esc(PC_INFO.ssh_user)+'</b> · служебный ключ сервиса: <b>'
-      +(PC_INFO.key_configured?'настроен':'не настроен')+'</b>. «Опросить» читает состояние и характеристики по SSH; '
+      +(PC_INFO.key_configured?'настроен':'не настроен')+'</b> · ключ при добавлении машины ставится сам: <b>'
+      +(PC_INFO.auto_install_key?'да':'нет')+'</b>. «Опросить» читает состояние и характеристики по SSH; '
       +'вошедшие пользователи, процессы и файлы не собираются.';
   }
   const tb=document.getElementById('pcRows');
   if(!items.length){
-    tb.innerHTML='<tr><td colspan="7" class="empty">Машин нет. Добавьте машину или загрузите CSV (колонки name, ip; необязательно group, assignee, read_only).</td></tr>';
+    tb.innerHTML='<tr><td colspan="7" class="empty">Машин нет. Добавьте машину или загрузите CSV (колонки name, ip; необязательно group, assignee, read_only; пароль машины в CSV не передавать — задайте его потом в форме изменения).</td></tr>';
     return;
   }
   tb.innerHTML=items.map(m=>{
     let st='<span class="badge b-mut">не опрашивалась</span>';
     if(m.online===true)st='<span class="badge b-ok">онлайн</span>';
-    if(m.online===false)st='<span class="badge b-err">офлайн</span>';
+    if(m.online===false){
+      // Причина последнего неудачного опроса — рядом с «офлайн», чтобы проблема пароля
+      // не выглядела просто «машину не видно».
+      const why=m.last_error_code?(PC_ERR_SHORT[m.last_error_code]||m.last_error_code):null;
+      st='<span class="badge b-err">офлайн</span>'+(why?' <span class="mut" title="'+esc(PC_ERR[m.last_error_code]||why)+'">причина: '+esc(why)+'</span>':'');
+    }
+    const ownPw=!m.ssh_key_installed&&m.ssh_password_set?' <span class="badge b-mut" title="у машины свой пароль SSH">свой пароль</span>':'';
     const ssh=(m.ssh_key_installed?'<span class="badge b-ok">ключ</span>':'<span class="badge b-mut">пароль</span>')
+      +ownPw
       +(m.ssh_host_key_pinned?' <span class="mut" title="отпечаток ключа хоста запомнен">🔒</span>':'');
     return `<tr>
       <td><a href="#" style="color:var(--acc)" onclick="pcOpenMachine('${esc(m.id)}');return false">${esc(m.name)}</a>${m.read_only?' <span class="badge b-rev" title="сервис на этой машине ничего не меняет">read-only</span>':''}</td>
@@ -1366,9 +1380,11 @@ async function pcOpenMachine(id){
       </div>
     </div>`;
   }
+  const autoNote=(PC_INFO&&PC_INFO.auto_install_key&&!m.read_only)
+    ?' <span class="mut" style="font-size:12px">автоустановка при добавлении не завершилась успехом или ещё идёт — причина в «Журнале»</span>':'';
   const keyBtn=m.ssh_key_installed
-    ?'<span class="mut">служебный ключ установлен</span>'
-    :`<button class="sm sec" onclick="pcInstallKey('${esc(m.id)}')">🔑 Установить служебный ключ</button>`;
+    ?'<span class="mut">служебный ключ установлен — вход только по ключу</span>'
+    :`<button class="sm sec" onclick="pcInstallKey('${esc(m.id)}')">🔑 Установить служебный ключ</button>${autoNote}`;
   pcShowModal(`
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <h2 class="sec" style="margin:0">${esc(m.name)} <span class="num mut" style="font-size:13px">${esc(m.ip)}</span></h2>
@@ -1427,7 +1443,11 @@ function pcOpenForm(id){
       <label>Группа</label><input id="pcfGroup" maxlength="100" value="${v('group')}" placeholder="отдел или кабинет">
       <label>Ответственный</label><input id="pcfAssignee" maxlength="200" value="${v('assignee')}">
       <label>Только чтение</label><label><input type="checkbox" id="pcfRo" ${m&&m.read_only?'checked':''}> сервис на этой машине ничего не меняет</label>
+      <label>Пароль SSH<br><span class="mut" style="font-size:11px">необязательно</span></label>
+      <input id="pcfPw" type="password" maxlength="128" autocomplete="new-password" placeholder="${m&&m.ssh_password_set?'оставьте пустым, чтобы не менять':'пусто — эталонный пароль сервиса'}">
+      ${m&&m.ssh_password_set?'<label></label><label><input type="checkbox" id="pcfPwReset"> сбросить пароль машины — входить эталонным паролем сервиса</label>':''}
     </div>
+    <div class="hint" data-no-collapse="1" style="margin-top:10px">Заполните пароль, если машина не принимает эталонный пароль сервиса (в списке это видно как «офлайн · пароль не принят»). После установки служебного ключа пароль для входа не нужен.</div>
     <div class="toolbar" style="margin-top:16px">
       <button class="sm" onclick="pcSaveForm(this,'${m?esc(m.id):''}')">Сохранить</button>
       <button class="sm sec" onclick="${m?`pcOpenMachine('${esc(m.id)}')`:'pcCloseModal()'}">Отмена</button>
@@ -1443,9 +1463,28 @@ async function pcSaveForm(btn,id){
     read_only:document.getElementById('pcfRo').checked
   };
   if(!body.name||!body.ip){alert('Укажите имя и IP-адрес');return}
+  // Пароль: при создании пусто — эталонный (поле не отправляем); при изменении пусто — не менять,
+  // галочка сброса отправляет пустой пароль (вход снова эталонным).
+  const pwEl=document.getElementById('pcfPw');
+  const resetEl=document.getElementById('pcfPwReset');
+  const pw=pwEl?pwEl.value:'';
+  if(!id&&pw)body.password=pw;
+  if(id&&(pw||(resetEl&&resetEl.checked)))body.password=pw;
   const opt={method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
   const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines'+(id?'/'+id:''),opt,false));
-  if(res){pcCloseModal();await pcLoad()}
+  if(res){
+    pcCloseModal();
+    await pcLoad();
+    if(!id)pcWatchAutoKey(body.read_only?0:1);
+  }
+}
+
+/* Сервис сам кладёт служебный ключ на добавленную машину (в фоне, до ~35 с на машину): подсказываем и обновляем список. */
+function pcWatchAutoKey(count){
+  if(!count||!PC_INFO||!PC_INFO.auto_install_key)return;
+  const info=document.getElementById('pcInfo');
+  if(info)info.textContent='служебный ключ устанавливается на добавленные машины…';
+  [4000,10000,20000,40000,70000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcLoad()},ms));
 }
 
 /* ---- импорт CSV: сначала проверка (dry_run), потом применение ---- */
@@ -1464,7 +1503,11 @@ async function pcImportFile(inp){
   if(chk.created===0){alert(msg.replace('\n\nПрименить?',''));return}
   if(!confirm(msg))return;
   const res=await pcCall('/api/v1/pcadmin/machines/import?dry_run=false',opt(false),false);
-  if(res){alert('Добавлено машин: '+res.created);await pcLoad()}
+  if(res){
+    alert('Добавлено машин: '+res.created+(PC_INFO&&PC_INFO.auto_install_key?'\n\nСлужебный ключ ставится на них автоматически (машины read-only пропускаются); состояние смотрите в списке и в журнале.':''));
+    await pcLoad();
+    pcWatchAutoKey(res.created);
+  }
 }
 
 /* ---- журнал ---- */

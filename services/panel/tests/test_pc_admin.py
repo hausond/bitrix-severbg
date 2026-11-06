@@ -141,6 +141,31 @@ def test_headers_actor_and_bearer(env: tuple[TestClient, Store, Upstream, AuthMa
     assert b"PC-01" in req.content
 
 
+def test_machine_password_passed_through(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    """Необязательный пароль машины уходит в pc-admin как есть; в аудит панели значение не попадает."""
+    client, store, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    resp = client.post(
+        "/api/v1/pcadmin/machines",
+        json={"name": "PC-01", "ip": "11.100.0.10", "password": "example-machine-secret-1"},
+    )
+    assert resp.status_code == 200
+    req = upstream.requests[-1]
+    assert req.url.path == "/v1/machines"
+    assert b'"password"' in req.content and b"example-machine-secret-1" in req.content
+
+    login(client, "testadmin", "example-password")
+    client.patch(
+        "/api/v1/pcadmin/machines/00000000-0000-0000-0000-000000000001",
+        json={"password": ""},
+    )
+    # Сброс до эталонного пароля: пустая строка передаётся, значение не пишется в аудит панели.
+    assert b'"password"' in upstream.requests[-1].content
+    audit_rows = store.list_audit()
+    assert any(r["action"] == "pcadmin_machine_create" for r in audit_rows)
+    assert all("example-machine-secret-1" not in (r.get("details") or "") for r in audit_rows)
+
+
 def test_each_click_has_own_idempotency_key(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
     client, _, upstream, _ = env
     login(client, "testadmin", "example-password")

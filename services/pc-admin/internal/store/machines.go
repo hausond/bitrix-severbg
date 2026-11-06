@@ -25,9 +25,11 @@ var (
 const sqliteConstraintUnique = 2067
 
 // machineSelect — машина вместе с состоянием из последнего снимка (machine_status):
-// online определяется снимком, а не столбцом machines.is_online (он не используется).
+// online определяется снимком, а не столбцом machines.is_online (он не используется);
+// last_error_code — причина последнего неудачного снимка (ms.error_code). Пароль
+// машины (ssh_password) — секрет: наружу только через Machine.SSHPassword.
 const machineSelect = `SELECT m.id, m.name, m.ip, m.group_name, m.assignee, m.is_read_only, ms.online, m.last_seen_at,
-	m.ssh_key_installed, m.ssh_host_key_sha256, m.created_at, m.updated_at
+	m.ssh_key_installed, m.ssh_host_key_sha256, m.ssh_password, ms.error_code, m.created_at, m.updated_at
 	FROM machines m LEFT JOIN machine_status ms ON ms.machine_id = m.id`
 
 // MachineFilter — условия списка машин. AfterID — курсор (машины с большим id).
@@ -43,9 +45,9 @@ type MachineFilter struct {
 func (s *Store) CreateMachine(ctx context.Context, m domain.Machine, a domain.AuditRecord) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO machines
-			(id, name, ip, group_name, assignee, is_read_only, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly),
+			(id, name, ip, group_name, assignee, is_read_only, ssh_password, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), secretOrNil(m.SSHPassword),
 			formatTime(m.CreatedAt), formatTime(m.UpdatedAt)); err != nil {
 			return mapWriteError(err)
 		}
@@ -110,8 +112,9 @@ func (s *Store) UpdateMachine(ctx context.Context, id string, p domain.MachinePa
 		applyPatch(&m, p)
 		m.UpdatedAt = now.UTC()
 		if _, err := tx.ExecContext(ctx, `UPDATE machines
-			SET name = ?, ip = ?, group_name = ?, assignee = ?, is_read_only = ?, updated_at = ? WHERE id = ?`,
-			m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), formatTime(m.UpdatedAt), id); err != nil {
+			SET name = ?, ip = ?, group_name = ?, assignee = ?, is_read_only = ?, ssh_password = ?, updated_at = ? WHERE id = ?`,
+			m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), secretOrNil(m.SSHPassword),
+			formatTime(m.UpdatedAt), id); err != nil {
 			return mapWriteError(err)
 		}
 		out = m
@@ -156,9 +159,9 @@ func (s *Store) ImportMachines(ctx context.Context, ms []domain.Machine, dryRun 
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO machines
-				(id, name, ip, group_name, assignee, is_read_only, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly),
+				(id, name, ip, group_name, assignee, is_read_only, ssh_password, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				m.ID, m.Name, m.IP, nullText(m.Group), nullText(m.Assignee), boolInt(m.ReadOnly), secretOrNil(m.SSHPassword),
 				formatTime(m.CreatedAt), formatTime(m.UpdatedAt)); err != nil {
 				return mapWriteError(err)
 			}
@@ -188,21 +191,24 @@ func applyPatch(m *domain.Machine, p domain.MachinePatch) {
 	if p.ReadOnly != nil {
 		m.ReadOnly = *p.ReadOnly
 	}
+	if p.Password != nil {
+		m.SSHPassword = *p.Password
+	}
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanMachine(r rowScanner) (domain.Machine, error) {
 	var (
-		m                     domain.Machine
-		group, assignee, seen sql.NullString
-		hostKey               sql.NullString
-		readOnly, keyInstall  int
-		online                sql.NullInt64
-		createdAt, updatedAt  string
+		m                       domain.Machine
+		group, assignee, seen   sql.NullString
+		hostKey, sshPw, lastErr sql.NullString
+		readOnly, keyInstall    int
+		online                  sql.NullInt64
+		createdAt, updatedAt    string
 	)
-	err := r.Scan(&m.ID, &m.Name, &m.IP, &group, &assignee, &readOnly, &online, &seen, &keyInstall, &hostKey,
-		&createdAt, &updatedAt)
+	err := r.Scan(&m.ID, &m.Name, &m.IP, &group, &assignee, &readOnly, &online, &seen, &keyInstall, &hostKey, &sshPw,
+		&lastErr, &createdAt, &updatedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.Machine{}, ErrNotFound
@@ -210,6 +216,10 @@ func scanMachine(r rowScanner) (domain.Machine, error) {
 		return domain.Machine{}, fmt.Errorf("чтение машины: %w", err)
 	}
 	m.ReadOnly, m.SSHKeyInstalled, m.SSHHostKeySHA256 = readOnly == 1, keyInstall == 1, hostKey.String
+	m.SSHPassword = domain.Secret(sshPw.String)
+	if lastErr.Valid {
+		m.LastErrorCode = &lastErr.String
+	}
 	if group.Valid {
 		m.Group = &group.String
 	}
@@ -257,6 +267,11 @@ func nullText(s *string) any {
 		return nil
 	}
 	return *s
+}
+
+// secretOrNil — секрет для SQL: пустой (не задан) — NULL.
+func secretOrNil(s domain.Secret) any {
+	return nullText(s.Ptr())
 }
 
 func boolInt(b bool) int {

@@ -15,9 +15,12 @@ info:
     сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`. Эндпоинты этапов
     б–е (порты и фаервол, ПО, скан сети, файлы) описаны, но сервер отвечает на них `501 not_implemented`.
 
-    **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю из окружения
-    сервиса; молчаливого перехода между способами нет. Отпечаток ключа хоста запоминается при первом подключении
-    (TOFU) и сверяется при следующих; несовпадение — отказ `host_key_mismatch`.
+    **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
+    (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
+    молчаливого перехода между способами нет. Отпечаток ключа хоста запоминается при первом подключении
+    (TOFU) и сверяется при следующих; несовпадение — отказ `host_key_mismatch`. Пароль машины — секрет:
+    сервис хранит его только в своей базе, в ответах API, журналах и аудите его нет (`ssh_password_set` только
+    сообщает, что он задан).
 
     Общие правила (стандарт §6):
     - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`PC_ADMIN_TOKEN_<CALLER>`, вызывающий —
@@ -167,7 +170,13 @@ paths:
       tags: [machines]
       operationId: createMachine
       summary: Добавить машину
-      description: "IP-адрес уникален: машина с таким адресом уже есть — `409 conflict`."
+      description: |
+        IP-адрес уникален: машина с таким адресом уже есть — `409 conflict`. Необязательный `password` — пароль
+        машины для входа по SSH, если он отличается от эталонного пароля окружения; без него вход идёт эталонным
+        паролем. Если включена автоустановка ключа
+        (`auto_install_key` в `/v1/info`) и машина не `read_only`, сервис после добавления в фоне кладёт на неё
+        служебный ключ тем же путём, что `ssh/install-key` (защита, аудит, проверочный вход по ключу); ответ на
+        добавление этого не ждёт. Результат — в `ssh_key_installed` машины и в журнале; неудача машину не удаляет.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Actor"
@@ -210,7 +219,8 @@ paths:
         Колонки: `name`, `ip` (обязательные), `group`, `assignee`, `read_only` (`true`/`false`, `1`/`0`,
         `да`/`нет`). Другие колонки игнорируются. Строка с ошибкой или с уже известным IP пропускается и попадает
         в `errors`/`skipped`; остальные строки применяются (при `dry_run=true` — только проверяются).
-        Существующие машины импорт не меняет. Размер тела ограничен настройкой сервиса.
+        Существующие машины импорт не меняет. Размер тела ограничен настройкой сервиса. Для добавленных машин
+        действует автоустановка служебного ключа (см. `POST /v1/machines`).
       parameters:
         - name: dry_run
           in: query
@@ -454,7 +464,9 @@ paths:
         Запускает опрос всех машин реестра в фоне и сразу отвечает `202`. Результат — снимки состояния
         (`/status`, поле `online` в списке машин). Пока предыдущий опрос идёт, повторный запуск — `409 conflict`.
         Одновременно к машинам подключается не больше `PC_ADMIN_SSH_CONCURRENCY` сессий. Каждое обращение по SSH
-        пишется в аудит. Команда чтения: режимом записи и `read_only` не ограничена.
+        пишется в аудит. Команда чтения: режимом записи и `read_only` не ограничена. Машина опрашивается своим
+        паролем, если он задан, иначе эталонным паролем окружения; машины, для которых нет ни того, ни другого
+        способа войти, пропускаются. У опроса нет ни одной такой машины — `409 conflict`.
       parameters:
         - $ref: "#/components/parameters/Actor"
       responses:
@@ -515,10 +527,11 @@ paths:
       operationId: refreshMachineStatus
       summary: Опросить одну машину по SSH
       description: |
-        Подключается к машине, выполняет команду каталога `system_status` (чтение) и обновляет снимок. Машина
-        недоступна, не принял пароль или ключ, сменился отпечаток хоста — это не ошибка запроса: ответ `200`, в
-        снимке `online = false` и `error_code`. `409 conflict` — у сервиса нет способа войти (не задан пароль
-        или ключ). Каждое обращение пишется в аудит.
+        Подключается к машине, выполняет команду каталога `system_status` (чтение) и обновляет снимок. Вход — по
+        служебному ключу, если он установлен, иначе по паролю машины, а нет его — по эталонному паролю окружения.
+        Машина недоступна, не приняла пароль или ключ, сменился отпечаток хоста — это не ошибка запроса: ответ `200`,
+        в снимке `online = false` и `error_code` (`ssh_auth_failed` — пароль или ключ не приняты). `409 conflict` —
+        нет способа войти: и у машины, и у сервиса нет пароля и ключа. Каждое обращение пишется в аудит.
       parameters:
         - $ref: "#/components/parameters/Actor"
       responses:
@@ -1159,7 +1172,7 @@ components:
       example: 0192c3a4-5b6c-7d8e-9f00-112233445566
     Machine:
       type: object
-      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, ssh_key_installed, ssh_host_key_pinned, created_at, updated_at]
+      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, ssh_key_installed, ssh_host_key_pinned, ssh_password_set, last_error_code, created_at, updated_at]
       properties:
         id:
           $ref: "#/components/schemas/MachineID"
@@ -1200,6 +1213,18 @@ components:
         ssh_host_key_pinned:
           type: boolean
           description: Отпечаток ключа хоста запомнен (TOFU); сбросить — `/ssh/forget-host-key`.
+        ssh_password_set:
+          type: boolean
+          description: |
+            У машины задан свой пароль SSH (`password` при добавлении или изменении): `false` — вход идёт эталонным
+            паролем из окружения сервиса. Сам пароль — секрет и в API не возвращается.
+        last_error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Причина последнего неудачного опроса (`online = false`): `ssh_auth_failed` — пароль или ключ не приняты,
+            `ssh_unreachable` — нет соединения, и т. д. (те же коды, что `error_code` в `/status`); `null` — машину
+            не опрашивали или последний опрос удался. Позволяет списку машин показать, почему машина офлайн.
         created_at:
           type: string
           format: date-time
@@ -1229,6 +1254,13 @@ components:
         read_only:
           type: boolean
           default: false
+        password:
+          type: string
+          maxLength: 128
+          description: |
+            Необязательный пароль машины для входа по SSH, если он отличается от эталонного пароля окружения
+            (`PC_ADMIN_SSH_PASSWORD`). Пусто или без поля — эталонный пароль. Секрет: в ответах API, журналах и
+            аудите не появляется.
     MachinePatch:
       type: object
       description: Присланные поля меняются, остальные остаются. Пустое тело `{}` — `400`.
@@ -1250,6 +1282,12 @@ components:
           description: Пустая строка сбрасывает ответственного.
         read_only:
           type: boolean
+        password:
+          type: string
+          maxLength: 128
+          description: |
+            Новый пароль машины для входа по SSH. Пустая строка сбрасывает его — вход идёт эталонным паролем
+            окружения. Секрет: в ответах API, журналах и аудите не появляется.
     MachineList:
       type: object
       required: [items, next_cursor]
@@ -1345,7 +1383,7 @@ components:
     Info:
       type: object
       description: Настройки сервиса без секретов.
-      required: [write_mode, deploy_role, ssh_user, key_configured]
+      required: [write_mode, deploy_role, ssh_user, key_configured, auto_install_key]
       properties:
         write_mode:
           type: string
@@ -1361,6 +1399,11 @@ components:
         key_configured:
           type: boolean
           description: Служебный ключ SSH сервиса загружен (`PC_ADMIN_SSH_KEY_FILE`).
+        auto_install_key:
+          type: boolean
+          description: |
+            Служебный ключ кладётся на машину автоматически при добавлении (`PC_ADMIN_AUTO_INSTALL_KEY`): вручную
+            через `POST /v1/machines` и импортом CSV. Требует режима записи `all` и служебного ключа.
     SSHPublicKey:
       type: object
       required: [public_key, fingerprint_sha256]

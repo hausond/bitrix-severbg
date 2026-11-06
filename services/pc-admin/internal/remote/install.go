@@ -67,8 +67,8 @@ func (s *Service) InstallKey(ctx context.Context, who Who, m domain.Machine) (do
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "служебный ключ сервиса не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrKeyNotConfigured}
 	}
-	auth := authFor(m)
-	if !s.o.Transport.CanAuth(auth) {
+	auth, ok := s.authFor(m)
+	if !ok {
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "SSH не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrNotConfigured}
 	}
@@ -125,7 +125,7 @@ func (s *Service) installFailure(ctx context.Context, who Who, machineID string,
 // ставит ssh_key_installed и пишет результат в аудит (в одной транзакции с флагом).
 func (s *Service) verifyAndMark(ctx context.Context, who Who, m domain.Machine, hostKey string) error {
 	start := s.o.Now()
-	if !s.o.Transport.CanAuth(sshx.AuthKey) {
+	if !s.o.Transport.CanAuth(sshx.AuthKey, "") {
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "проверочный вход невозможен: ключ не загружен")
 		return &VerifyError{Err: &sshx.Error{Code: sshx.CodeNotConfigured}}
 	}
@@ -162,4 +162,59 @@ func (s *Service) auditResult(ctx context.Context, who Who, machineID, result, d
 		s.o.Logger.ErrorContext(ctx, "запись об установке ключа не попала в аудит", "machine_id", machineID,
 			"err", err.Error())
 	}
+}
+
+// AutoInstall в фоне кладёт служебный ключ на только что добавленные машины (вручную или импортом).
+// Выключено настройкой — ничего не делает. Машины с read_only пропускаются. Каждая установка идёт
+// тем же путём, что и ручная (InstallKey): защита, аудит «начато» и результата, проверочный вход
+// по ключу, флаг ssh_key_installed только после успеха. Неудача (нет связи, пароль не подошёл) не
+// отменяет добавление машины: она остаётся входящей по паролю, причина — в аудите, повтор — вручную.
+func (s *Service) AutoInstall(who Who, machines []domain.Machine) {
+	if !s.o.AutoInstall {
+		return
+	}
+	for _, m := range machines {
+		if m.ReadOnly {
+			s.o.Logger.InfoContext(s.bg, "автоустановка ключа пропущена: машина read_only", "machine_id", m.ID,
+				"request_id", who.RequestID)
+			continue
+		}
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.autoInstallOne(who, m)
+		}()
+	}
+}
+
+func (s *Service) autoInstallOne(who Who, m domain.Machine) {
+	s.auditResult(s.bg, who, m.ID, domain.ResultOK, "автоматически при добавлении машины")
+	_, err := s.InstallKey(s.bg, who, m)
+	if err != nil {
+		s.o.Logger.WarnContext(s.bg, "автоустановка ключа не удалась", "machine_id", m.ID, "error_code", installErrorCode(err),
+			"request_id", who.RequestID)
+		return
+	}
+	s.o.Logger.InfoContext(s.bg, "автоустановка ключа выполнена", "machine_id", m.ID, "request_id", who.RequestID)
+}
+
+// installErrorCode — короткий код причины отказа установки для журнала (без текстов ошибок).
+func installErrorCode(err error) string {
+	var (
+		unknown *OutcomeUnknownError
+		verify  *VerifyError
+		script  *ScriptError
+		guard   *domain.GuardError
+	)
+	switch {
+	case errors.As(err, &unknown):
+		return "outcome_unknown"
+	case errors.As(err, &verify):
+		return "verify_failed"
+	case errors.As(err, &script):
+		return "script_failed"
+	case errors.As(err, &guard):
+		return "forbidden_by_guard"
+	}
+	return codeOf(err)
 }

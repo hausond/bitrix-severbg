@@ -21,6 +21,24 @@ services:
     environment:
       INTERCOM_ENABLED: "true"
 
+  # Администрирование ПК: режим записи на машинах включён, а служебный ключ кладётся на машину сам при её
+  # добавлении (вручную или импортом CSV) — после этого вход на неё только по ключу, без пароля.
+  # Приватный ключ — файл на эталоне вне git и образа: %ProgramData%\bitrix-auto\pc-admin\service_key
+  # (создаётся один раз командой pc-admin ssh-keygen, см. README); release.ps1 передаёт путь в
+  # PC_ADMIN_KEY_HOST_FILE. Без файла боевой выкат остановится. Машины с read_only ключ не получают.
+  pc-admin:
+    environment:
+      PC_ADMIN_WRITE_MODE: "all"
+      PC_ADMIN_AUTO_INSTALL_KEY: "true"
+      PC_ADMIN_SSH_KEY_FILE: /run/secrets/pc-admin-ssh-key
+    volumes:
+      - type: bind
+        source: "${PC_ADMIN_KEY_HOST_FILE:?service key file is missing - create it with pc-admin ssh-keygen, see deploy/README.md}"
+        target: /run/secrets/pc-admin-ssh-key
+        read_only: true
+        bind:
+          create_host_path: false
+
   video-access:
     command: []
     environment:

@@ -45,6 +45,8 @@ type Remote interface {
 	Refresh(ctx context.Context, who remote.Who, m domain.Machine) (domain.MachineStatus, error)
 	RefreshAll(who remote.Who) (int, error)
 	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
+	// AutoInstall в фоне кладёт служебный ключ на только что добавленные машины (если включено настройкой).
+	AutoInstall(who remote.Who, machines []domain.Machine)
 }
 
 // Info — настройки сервиса, которые показывает /v1/info и /v1/ssh/public-key (без секретов).
@@ -56,6 +58,8 @@ type Info struct {
 	PublicKey string
 	// KeyFingerprint — отпечаток публичного ключа («SHA256:…»).
 	KeyFingerprint string
+	// AutoInstallKey — служебный ключ кладётся на машины автоматически при добавлении.
+	AutoInstallKey bool
 }
 
 // Options — зависимости и настройки HTTP API.

@@ -102,6 +102,38 @@ func TestClient_WrongPassword(t *testing.T) {
 	}
 }
 
+func TestClient_MachinePasswordPriority(t *testing.T) {
+	ownPW := "example-machine-own-pass"
+	// Сервер принимает только пароль машины; эталонный пароль клиента не годится.
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: ownPW, Handler: okHandler})
+	c, _ := newClient(t, srv, nil)
+
+	// Своего пароля у цели нет — идёт эталонный: отказ входа.
+	_, err := c.Run(context.Background(), sshx.Target{Host: "10.0.0.1", Auth: sshx.AuthPassword}, "param($P)", nil)
+	if codeOf(t, err) != sshx.CodeAuthFailed {
+		t.Fatalf("эталонный пароль должен быть отвергнут: %v", err)
+	}
+	// Пароль машины важнее эталонного: вход выполняется.
+	res, err := c.Run(context.Background(), sshx.Target{Host: "10.0.0.1", Auth: sshx.AuthPassword, Password: ownPW},
+		"param($P)", nil)
+	if err != nil || !res.Authenticated {
+		t.Fatalf("вход со своим паролем машины: %v (%+v)", err, res)
+	}
+
+	// Своего пароля нет, эталонного нет — CanAuth запрещает и соединения не открывает.
+	noPw, _ := newClient(t, srv, func(cfg *sshx.Config) { cfg.Password = "" })
+	if noPw.CanAuth(sshx.AuthPassword, ownPW) != true {
+		t.Error("CanAuth: пароль машины без эталонного должен проходить")
+	}
+	if noPw.CanAuth(sshx.AuthPassword, "") != false {
+		t.Error("CanAuth: без пароля машины и эталонного не должен проходить")
+	}
+	_, err = noPw.Run(context.Background(), sshx.Target{Host: "10.0.0.1", Auth: sshx.AuthPassword}, "param($P)", nil)
+	if codeOf(t, err) != sshx.CodeNotConfigured {
+		t.Fatalf("без паролей ожидался ssh_not_configured: %v", err)
+	}
+}
+
 func TestClient_NotConfigured(t *testing.T) {
 	srv := sshxtest.NewServer(t, sshxtest.Options{Password: testPassword, Handler: okHandler})
 	c, _ := newClient(t, srv, func(cfg *sshx.Config) { cfg.Password, cfg.Signer = "", nil })

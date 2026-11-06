@@ -90,7 +90,9 @@ func parseRow(rec []string, c columns, seen map[string]bool) (MachineSpec, strin
 		return MachineSpec{}, "read_only: ожидается true/false, 1/0 или да/нет"
 	}
 	group, assignee := get(c.group), get(c.assignee)
-	spec, err := NewSpec(get(c.name), get(c.ip), &group, &assignee, readOnly)
+	// Своего пароля у CSV-строки нет: вход — эталонный пароль из окружения; пароль
+	// при необходимости задаётся потом в форме изменения машины.
+	spec, err := NewSpec(get(c.name), get(c.ip), &group, &assignee, readOnly, "")
 	if err != nil {
 		return MachineSpec{}, err.Error()
 	}

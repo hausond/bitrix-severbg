@@ -23,8 +23,9 @@ const (
 
 // Ошибки действий.
 var (
-	// ErrNotConfigured — у сервиса нет способа войти на машину (нет пароля или ключа).
-	ErrNotConfigured = errors.New("SSH не настроен: для способа входа этой машины нет пароля или ключа")
+	// ErrNotConfigured — нет способа войти на машину: у неё нет своего пароля, у сервиса —
+	// эталонного пароля и ключа.
+	ErrNotConfigured = errors.New("SSH не настроен: нет ни пароля машины, ни эталонного пароля или ключа")
 	// ErrKeyNotConfigured — служебный ключ сервиса не настроен (PC_ADMIN_SSH_KEY_FILE).
 	ErrKeyNotConfigured = errors.New("служебный ключ сервиса не настроен")
 	// ErrBulkRunning — опрос всех машин уже идёт.
@@ -42,10 +43,11 @@ type Store interface {
 	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
 }
 
-// Transport — SSH-клиент: запуск скриптов и проверка, есть ли способ входа.
+// Transport — SSH-клиент: запуск скриптов и проверка, есть ли способ входа
+// (для входа по паролю — с собственным паролем машины).
 type Transport interface {
 	sshx.Runner
-	CanAuth(a sshx.Auth) bool
+	CanAuth(a sshx.Auth, machinePassword string) bool
 }
 
 // Options — зависимости сервиса.
@@ -55,6 +57,8 @@ type Options struct {
 	Guard     domain.Guard
 	// PublicKey — публичный ключ сервиса («ssh-ed25519 … pc-admin»); пусто — не настроен.
 	PublicKey string
+	// AutoInstall — класть служебный ключ на добавленные машины сразу после добавления (AutoInstall).
+	AutoInstall bool
 	// Now — часы; nil — time.Now.
 	Now     func() time.Time
 	Metrics *metrics.Registry
@@ -91,34 +95,42 @@ func New(o Options) (*Service, error) {
 	return &Service{o: o, bg: bg, stop: stop}, nil
 }
 
+// Wait дожидается завершения текущих фоновых задач (опрос, автоустановка ключей), не останавливая сервис.
+func (s *Service) Wait() { s.wg.Wait() }
+
 // Close останавливает фоновый опрос и дожидается его завершения.
 func (s *Service) Close() {
 	s.stop()
 	s.wg.Wait()
 }
 
+// AutoInstallEnabled — установка служебного ключа на добавленные машины включена.
+func (s *Service) AutoInstallEnabled() bool { return s.o.AutoInstall }
+
 // KeyConfigured — служебный ключ сервиса настроен.
 func (s *Service) KeyConfigured() bool { return s.o.PublicKey != "" }
 
-// authFor выбирает способ входа: ключ, если он установлен на машине, иначе пароль.
-// Перехода между способами при отказе нет.
-func authFor(m domain.Machine) sshx.Auth {
+// authFor выбирает способ входа: ключ, если он установлен на машине, иначе пароль
+// (свой пароль машины, эталонный пароль конфигурации — резерв). Перехода между
+// способами при отказе нет. ok — есть учётные данные для этого способа.
+func (s *Service) authFor(m domain.Machine) (sshx.Auth, bool) {
+	a := sshx.AuthPassword
 	if m.SSHKeyInstalled {
-		return sshx.AuthKey
+		a = sshx.AuthKey
 	}
-	return sshx.AuthPassword
+	return a, s.o.Transport.CanAuth(a, m.SSHPassword.Reveal())
 }
 
 func target(m domain.Machine, a sshx.Auth, hostKey string) sshx.Target {
-	return sshx.Target{Host: m.IP, Auth: a, HostKeySHA256: hostKey}
+	return sshx.Target{Host: m.IP, Auth: a, Password: m.SSHPassword.Reveal(), HostKeySHA256: hostKey}
 }
 
 // Refresh опрашивает машину по SSH (команда system_status) и обновляет снимок.
 // Недоступная машина — не ошибка: в снимке online = false и код причины. Ошибка —
 // когда опрос невозможен (ErrNotConfigured) или не сохранился снимок.
 func (s *Service) Refresh(ctx context.Context, who Who, m domain.Machine) (domain.MachineStatus, error) {
-	auth := authFor(m)
-	if !s.o.Transport.CanAuth(auth) {
+	auth, ok := s.authFor(m)
+	if !ok {
 		return domain.MachineStatus{}, ErrNotConfigured
 	}
 	st, ok := s.poll(ctx, who, m, auth)
@@ -210,28 +222,34 @@ func (s *Service) audit(ctx context.Context, who Who, machineID, action string, 
 	}
 }
 
-// RefreshAll запускает опрос всех машин реестра в фоне и возвращает, сколько машин
-// будет опрошено. Пока предыдущий опрос идёт — ErrBulkRunning. Машины, для способа
-// входа которых у сервиса нет учётных данных, пропускаются.
+// RefreshAll запускает опрос машин реестра в фоне и возвращает, сколько машин будет
+// опрошено. Пока предыдущий опрос идёт — ErrBulkRunning. Машины, для которых нет
+// способа войти (нет своего пароля, эталонного пароля и ключа), пропускаются; таких
+// всех — ErrNotConfigured.
 func (s *Service) RefreshAll(who Who) (int, error) {
-	if !s.o.Transport.CanAuth(sshx.AuthPassword) && !s.o.Transport.CanAuth(sshx.AuthKey) {
+	machines, err := s.allMachines(s.bg)
+	if err != nil {
+		return 0, err
+	}
+	pollable := make([]domain.Machine, 0, len(machines))
+	for _, m := range machines {
+		if _, ok := s.authFor(m); ok {
+			pollable = append(pollable, m)
+		}
+	}
+	if len(pollable) == 0 {
 		return 0, ErrNotConfigured
 	}
 	if !s.running.CompareAndSwap(false, true) {
 		return 0, ErrBulkRunning
 	}
-	machines, err := s.allMachines(s.bg)
-	if err != nil {
-		s.running.Store(false)
-		return 0, err
-	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		defer s.running.Store(false)
-		s.pollAll(who, machines)
+		s.pollAll(who, pollable)
 	}()
-	return len(machines), nil
+	return len(pollable), nil
 }
 
 func (s *Service) allMachines(ctx context.Context) ([]domain.Machine, error) {
@@ -251,18 +269,17 @@ func (s *Service) allMachines(ctx context.Context) ([]domain.Machine, error) {
 }
 
 // pollAll опрашивает машины параллельно; одновременных сессий не больше, чем
-// разрешает SSH-клиент (PC_ADMIN_SSH_CONCURRENCY).
+// разрешает SSH-клиент (PC_ADMIN_SSH_CONCURRENCY). Отобраны только машины со способом
+// входа, поэтому повторная проверка учётных данных не нужна.
 func (s *Service) pollAll(who Who, machines []domain.Machine) {
 	started := s.o.Now()
 	var (
-		wg      sync.WaitGroup
-		online  atomic.Int64
-		skipped atomic.Int64
+		wg     sync.WaitGroup
+		online atomic.Int64
 	)
 	for _, m := range machines {
-		auth := authFor(m)
-		if !s.o.Transport.CanAuth(auth) {
-			skipped.Add(1)
+		auth, ok := s.authFor(m)
+		if !ok {
 			continue
 		}
 		wg.Add(1)
@@ -283,6 +300,5 @@ func (s *Service) pollAll(who Who, machines []domain.Machine) {
 	}
 	wg.Wait()
 	s.o.Logger.InfoContext(s.bg, "опрос всех машин завершён", "machines", len(machines), "online", online.Load(),
-		"skipped_no_credentials", skipped.Load(), "duration_ms", s.o.Now().Sub(started).Milliseconds(),
-		"request_id", who.RequestID)
+		"duration_ms", s.o.Now().Sub(started).Milliseconds(), "request_id", who.RequestID)
 }

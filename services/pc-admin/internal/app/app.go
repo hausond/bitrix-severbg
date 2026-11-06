@@ -67,7 +67,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 // загружается при старте: файл задан, но не читается или не ed25519 — сервис не
 // стартует (ошибка называет параметр, но не содержимое файла).
 func newRemote(cfg config.Config, st *store.Store, reg *metrics.Registry, log *slog.Logger) (*remote.Service, httpapi.Info, error) {
-	info := httpapi.Info{WriteMode: string(cfg.Guard.Mode()), DeployRole: string(cfg.DeployRole.Role), SSHUser: cfg.SSH.User}
+	info := httpapi.Info{WriteMode: string(cfg.Guard.Mode()), DeployRole: string(cfg.DeployRole.Role), SSHUser: cfg.SSH.User,
+		AutoInstallKey: cfg.AutoInstallKey}
 	scfg := sshx.Config{
 		User: cfg.SSH.User, Password: cfg.SSH.Password.Reveal(), Port: cfg.SSH.Port,
 		DialTimeout: cfg.SSH.DialTimeout, CmdTimeout: cfg.SSH.CmdTimeout, Concurrency: cfg.SSH.Concurrency,
@@ -87,7 +88,7 @@ func newRemote(cfg config.Config, st *store.Store, reg *metrics.Registry, log *s
 		return nil, httpapi.Info{}, err
 	}
 	rs, err := remote.New(remote.Options{Store: st, Transport: client, Guard: cfg.Guard, PublicKey: publicKey,
-		Metrics: reg, Logger: log})
+		AutoInstall: cfg.AutoInstallKey, Metrics: reg, Logger: log})
 	if err != nil {
 		return nil, httpapi.Info{}, err
 	}
@@ -118,7 +119,7 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 	log.Info("сервис запущен", "addr", cfg.Addr, "callers", callers, "write_mode", string(cfg.Guard.Mode()),
 		"deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath, "ssh_user", cfg.SSH.User,
 		"ssh_password_configured", cfg.SSH.Password != "", "ssh_key_configured", cfg.SSH.KeyFile != "",
-		"ssh_concurrency", cfg.SSH.Concurrency)
+		"ssh_concurrency", cfg.SSH.Concurrency, "auto_install_key", cfg.AutoInstallKey)
 	if cfg.Guard.Mode() != domain.WriteOff {
 		log.Warn("действия на машинах включены", "write_mode", string(cfg.Guard.Mode()))
 	}

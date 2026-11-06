@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"net"
 	"os"
 	"regexp"
@@ -36,38 +35,22 @@ const (
 	EnvSSHDialTimeout = Prefix + "_SSH_DIAL_TIMEOUT"
 	EnvSSHCmdTimeout  = Prefix + "_SSH_CMD_TIMEOUT"
 	EnvSSHConcurrency = Prefix + "_SSH_CONCURRENCY"
+
+	// EnvAutoInstallKey — при добавлении машины (вручную или импортом CSV) сервис сам кладёт на неё служебный ключ.
+	EnvAutoInstallKey = Prefix + "_AUTO_INSTALL_KEY"
 )
 
 // DefaultAddr — адрес HTTP API по умолчанию: только локальный запуск. В образе
 // Docker — PC_ADMIN_ADDR=0.0.0.0:8080 (ENV в Dockerfile).
 const DefaultAddr = "127.0.0.1:8087"
 
-// Secret — секрет из окружения (пароль SSH). При печати, логировании и разборе в
-// JSON показывает заглушку; значение отдаёт только Reveal — для подключения.
-type Secret string
-
-// String скрывает значение (fmt %v и %s).
-func (Secret) String() string { return "[скрыто]" }
-
-// GoString скрывает значение (fmt %#v).
-func (Secret) GoString() string { return `"[скрыто]"` }
-
-// LogValue скрывает значение в slog.
-func (Secret) LogValue() slog.Value { return slog.StringValue("[скрыто]") }
-
-// MarshalText скрывает значение в JSON и текстовых форматах.
-func (Secret) MarshalText() ([]byte, error) { return []byte("[скрыто]"), nil }
-
-// Reveal возвращает значение секрета.
-func (s Secret) Reveal() string { return string(s) }
-
 // SSH — настройки подключения к машинам по SSH.
 type SSH struct {
 	// User — пользователь на машинах (по умолчанию admin).
 	User string
-	// Password — пароль для машин, на которых служебный ключ ещё не установлен; пусто —
-	// вход по паролю невозможен.
-	Password Secret
+	// Password — эталонный пароль для машин без своего пароля и без служебного ключа;
+	// пусто — вход по эталонному паролю невозможен. Тип Secret в журнал не попадает.
+	Password domain.Secret
 	// KeyFile — приватный ключ ed25519 вне репозитория (создаётся `pc-admin ssh-keygen`);
 	// пусто — служебный ключ не настроен.
 	KeyFile string
@@ -99,6 +82,9 @@ type Config struct {
 	// DeployRole — роль машины (файл вне репозитория): в роли dev режим записи all запрещён.
 	DeployRole deployrole.Result
 	SSH        SSH
+	// AutoInstallKey — автоматическая установка служебного ключа на добавленные машины. Требует
+	// PC_ADMIN_WRITE_MODE=all и PC_ADMIN_SSH_KEY_FILE (проверяется при старте).
+	AutoInstallKey bool
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -128,6 +114,19 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.SSH, err = loadSSH(getenv); err != nil {
 		return Config{}, err
 	}
+	if v := strings.TrimSpace(getenv(EnvAutoInstallKey)); v != "" {
+		if c.AutoInstallKey, err = strconv.ParseBool(v); err != nil {
+			return Config{}, fmt.Errorf("%s: ожидается true или false", EnvAutoInstallKey)
+		}
+	}
+	if c.AutoInstallKey {
+		switch {
+		case c.Guard.Mode() != domain.WriteAll:
+			return Config{}, fmt.Errorf("%s=true требует %s=all: установка ключа — команда записи", EnvAutoInstallKey, EnvWriteMode)
+		case c.SSH.KeyFile == "":
+			return Config{}, fmt.Errorf("%s=true требует %s: нужен служебный ключ", EnvAutoInstallKey, EnvSSHKeyFile)
+		}
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -141,7 +140,7 @@ func Load(getenv func(string) string) (Config, error) {
 func loadSSH(getenv func(string) string) (SSH, error) {
 	s := SSH{
 		User:     orDefault(getenv(EnvSSHUser), "admin"),
-		Password: Secret(strings.TrimSpace(getenv(EnvSSHPassword))),
+		Password: domain.Secret(strings.TrimSpace(getenv(EnvSSHPassword))),
 		KeyFile:  strings.TrimSpace(getenv(EnvSSHKeyFile)),
 	}
 	var err error

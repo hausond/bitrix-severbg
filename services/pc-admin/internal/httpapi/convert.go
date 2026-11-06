@@ -15,7 +15,10 @@ func toMachine(m domain.Machine) gen.Machine {
 	out := gen.Machine{
 		Id: m.ID, Name: m.Name, Ip: m.IP, Group: m.Group, Assignee: m.Assignee, ReadOnly: m.ReadOnly,
 		Online: m.Online, SshKeyInstalled: m.SSHKeyInstalled, SshHostKeyPinned: m.SSHHostKeySHA256 != "",
-		CreatedAt: m.CreatedAt.UTC(), UpdatedAt: m.UpdatedAt.UTC(),
+		// Пароль машины — секрет: наружу только признак, что он задан.
+		SshPasswordSet: m.SSHPassword != "",
+		LastErrorCode:  m.LastErrorCode,
+		CreatedAt:      m.CreatedAt.UTC(), UpdatedAt: m.UpdatedAt.UTC(),
 	}
 	if m.LastSeenAt != nil {
 		seen := m.LastSeenAt.UTC().Format(time.RFC3339)
