@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import hmac
 import re
 import threading
 import time
@@ -271,12 +270,8 @@ class AccountService:
 
     # ---------- право управлять учётными записями ----------
     def can_manage_users(self, session: UserSession | None) -> bool:
-        """Только встроенный администратор из окружения: не Bearer-служба и не admin из таблицы users."""
-        if session is None or session.session_id == "bearer_service" or session.role != "admin":
-            return False
-        if not hmac.compare_digest(session.user_login.encode("utf-8"), self.auth.admin_login.encode("utf-8")):
-            return False
-        return self.store.get_user_by_login(session.user_login.lower()) is None
+        """Любой администратор — встроенный из окружения или с ролью admin из таблицы users. Не Bearer-служба."""
+        return session is not None and session.session_id != "bearer_service" and session.role == "admin"
 
 
 def _taken(field: str) -> APIProblem:

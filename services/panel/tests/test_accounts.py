@@ -281,9 +281,9 @@ def test_login_with_assigned_role(env: Env, role: str) -> None:
     resp = env.login("TEST.User", PWD, client=c)  # логин без учёта регистра
     assert resp.status_code == 200
     assert resp.json()["role"] == role and resp.json()["user"] == "test.user"
-    assert resp.json()["can_manage_users"] is False
+    assert resp.json()["can_manage_users"] is (role == "admin")
     me = c.get("/api/v1/auth/me").json()
-    assert me["role"] == role and me["can_manage_users"] is False
+    assert me["role"] == role and me["can_manage_users"] is (role == "admin")
 
 
 def test_login_disabled_user_gets_403(env: Env) -> None:
@@ -366,11 +366,11 @@ def test_lockout_applies_to_builtin_accounts_too(env: Env) -> None:
 
 
 # --- управление --------------------------------------------------------------------------------
-def test_admin_users_access_only_for_builtin_admin(env: Env) -> None:
+def test_admin_users_access_only_for_admins(env: Env) -> None:
     env.register()
-    approve(env, "test.user", "admin")
-    table_admin = env.new_client()
-    assert env.login("test.user", PWD, client=table_admin).status_code == 200
+    approve(env, "test.user", "operator")
+    operator_from_table = env.new_client()
+    assert env.login("test.user", PWD, client=operator_from_table).status_code == 200
     operator = env.new_client()
     assert env.login(*OPERATOR, client=operator).status_code == 200
     pc_admin = env.new_client()
@@ -378,7 +378,7 @@ def test_admin_users_access_only_for_builtin_admin(env: Env) -> None:
     uid = env.user_id("test.user")
 
     for client, expected in [
-        (table_admin, 403),  # admin из таблицы
+        (operator_from_table, 403),  # operator из таблицы
         (operator, 403),
         (pc_admin, 403),
         (env.new_client(), 401),  # гость
@@ -392,12 +392,43 @@ def test_admin_users_access_only_for_builtin_admin(env: Env) -> None:
     assert bearer.patch(f"/api/v1/admin/users/{uid}", json={"role": "operator"}, headers=headers).status_code == 403
     assert bearer.delete(f"/api/v1/admin/users/{uid}", headers=headers).status_code == 403
     row = env.store.get_user(uid)
-    assert row and row["role"] == "admin"  # ничего не изменилось
+    assert row and row["role"] == "operator"  # ничего не изменилось
 
     assert env.admin_client().get("/api/v1/admin/users").status_code == 200
 
 
-def test_can_manage_users_flag_only_for_builtin_admin(env: Env) -> None:
+def test_table_admin_manages_accounts_but_not_himself(env: Env) -> None:
+    env.register()
+    env.register(name="Второй Человек Тестович", login="second")
+    approve(env, "test.user", "admin")
+    table_admin = env.new_client()
+    assert env.login("test.user", PWD, client=table_admin).json()["can_manage_users"] is True
+    assert table_admin.get("/api/v1/auth/me").json()["can_manage_users"] is True
+
+    own, other = env.user_id("test.user"), env.user_id("second")
+    listing = table_admin.get("/api/v1/admin/users")
+    assert listing.status_code == 200 and listing.json()["pending_count"] == 1
+    patched = table_admin.patch(f"/api/v1/admin/users/{other}", json={"role": "admin"})
+    assert patched.status_code == 200 and patched.json()["role"] == "admin"
+    assert table_admin.patch(f"/api/v1/admin/users/{other}", json={"disabled": True}).status_code == 200
+
+    # свою запись менять нельзя: роль, отключение, удаление
+    for call in (
+        table_admin.patch(f"/api/v1/admin/users/{own}", json={"role": "operator"}),
+        table_admin.patch(f"/api/v1/admin/users/{own}", json={"disabled": True}),
+        table_admin.delete(f"/api/v1/admin/users/{own}"),
+    ):
+        assert call.status_code == 409 and call.json()["code"] == "self_change"
+    row = env.store.get_user(own)
+    assert row and row["role"] == "admin" and not row["disabled"]
+    assert table_admin.get("/api/v1/auth/me").json()["authenticated"] is True
+
+    assert table_admin.delete(f"/api/v1/admin/users/{other}").status_code == 204
+    # встроенный администратор остаётся и видит таблицу
+    assert env.admin_client().get("/api/v1/admin/users").status_code == 200
+
+
+def test_can_manage_users_flag_only_for_admins(env: Env) -> None:
     admin = env.admin_client()
     assert admin.get("/api/v1/auth/me").json()["can_manage_users"] is True
     assert env.login(*ADMIN, client=env.new_client()).json()["can_manage_users"] is True
@@ -409,11 +440,9 @@ def test_can_manage_users_flag_only_for_builtin_admin(env: Env) -> None:
     assert bearer_me["can_manage_users"] is False
 
 
-def test_builtin_admin_rights_not_given_by_same_login_in_table(env: Env) -> None:
-    """Если логин встроенного администратора позже совпал с логином из таблицы, права управления закрыты."""
-    env.store.create_user("Прежний Пользователь Тест", "k2", "newadmin", hash_password("whatever-password"))
-    env.auth.admin_login = "newadmin"
-    session = env.auth.create_session("newadmin", "admin", "127.0.0.1")
+def test_bearer_service_session_cannot_manage_users(env: Env) -> None:
+    session = env.auth.create_session("gateway_service", "admin", "127.0.0.1")
+    session.session_id = "bearer_service"
     assert env.client.app.state.accounts.can_manage_users(session) is False  # type: ignore[attr-defined]
 
 

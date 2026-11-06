@@ -846,7 +846,7 @@ padding:10px 14px;min-width:120px}
     </div>
   </section>
 
-  <!-- СИСТЕМА: УЧЁТНЫЕ ЗАПИСИ (только встроенный администратор; сервер проверяет право сам) -->
+  <!-- СИСТЕМА: УЧЁТНЫЕ ЗАПИСИ (только роль admin; сервер проверяет право сам) -->
   <section id="v-susers" class="view">
     <div class="panel">
       <h2 class="sec">Учётные записи <span id="usersPendingHead" class="badge b-rev" style="display:none"></span></h2>
@@ -1129,7 +1129,7 @@ function renderUserBadge(){
     document.querySelectorAll('.pcadmin-only').forEach(el => {
       el.style.display = canPcAdmin ? '' : 'none';
     });
-    /* «Учётные записи» — только встроенный администратор; сервер проверяет право при каждом вызове. */
+    /* «Учётные записи» — только роль admin; сервер проверяет право при каждом вызове. */
     const canUsers = CURRENT_USER.can_manage_users === true;
     document.querySelectorAll('.users-admin-only').forEach(el => {
       el.style.display = canUsers ? '' : 'none';

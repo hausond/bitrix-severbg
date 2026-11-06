@@ -1,7 +1,8 @@
 """Самостоятельная регистрация и управление учётными записями (api/panel.v1.yaml, теги Accounts).
 
-Регистрация — без входа, роль не принимается. Список, смена роли, отключение и удаление — только у
-встроенного администратора из окружения (security.require_builtin_admin). ФИО нигде, кроме ответа списка
+Регистрация — без входа, роль не принимается. Список, смена роли, отключение и удаление — у администратора
+(встроенного из окружения или с ролью admin из таблицы; security.require_account_admin); свою запись
+администратор менять не может. ФИО нигде, кроме ответа списка
 и таблицы users, не появляется: ни в журнале, ни в аудите, ни в тексте ошибок.
 """
 
@@ -16,7 +17,7 @@ from pydantic import BaseModel, StrictBool
 
 from panel.accounts import REGISTERED_MESSAGE, ROLES, AccountService, full_name_key
 from panel.api.errors import APIProblem
-from panel.api.security import get_client_ip, require_builtin_admin, verify_ip
+from panel.api.security import get_client_ip, require_account_admin, verify_ip
 from panel.auth import UserSession
 from panel.jsonlog import get_current_request_id
 from panel.store import Store
@@ -34,7 +35,7 @@ def store_dep(request: Request) -> Store:
 
 Accounts = Annotated[AccountService, Depends(accounts_dep)]
 StoreDep = Annotated[Store, Depends(store_dep)]
-Admin = Annotated[UserSession, Depends(require_builtin_admin)]
+Admin = Annotated[UserSession, Depends(require_account_admin)]
 
 
 class RegisterRequest(BaseModel):
@@ -65,6 +66,15 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
         "disabled": bool(row["disabled"]),
         "created_at": _iso(int(row["created_at"])),
     }
+
+
+def _forbid_self(store: Store, admin: UserSession, user_id: int) -> None:
+    """Администратор из таблицы не меняет собственную запись: иначе можно случайно лишить себя доступа."""
+    own = store.get_user_by_login(admin.user_login.lower())
+    if own is not None and own["id"] == user_id:
+        raise APIProblem(
+            409, "self_change", "Свою запись менять нельзя", "Роль, отключение и удаление своей записи недоступны"
+        )
 
 
 def _audit(store: Store, admin: UserSession, req: Request, action: str, user_id: int, details: str = "") -> None:
@@ -117,6 +127,7 @@ def update_user(
     user = store.get_user(user_id)
     if not user:
         raise APIProblem(404, "user_not_found", "Пользователь не найден")
+    _forbid_self(store, admin, user_id)
 
     new_role = body.role if role_given else user["role"]
     new_disabled = body.disabled if body.disabled is not None else bool(user["disabled"])
@@ -134,6 +145,9 @@ def update_user(
 
 @router.delete("/admin/users/{user_id}", status_code=204)
 def delete_user(req: Request, admin: Admin, store: StoreDep, user_id: Annotated[int, Path(ge=1)]) -> Response:
+    if not store.get_user(user_id):
+        raise APIProblem(404, "user_not_found", "Пользователь не найден")
+    _forbid_self(store, admin, user_id)
     if not store.delete_user(user_id):
         raise APIProblem(404, "user_not_found", "Пользователь не найден")
     _audit(store, admin, req, "user_delete", user_id)
