@@ -109,7 +109,7 @@ func TestOnecWrite_NotConfigured(t *testing.T) {
 	if _, err := s.OnecStage(context.Background(), machine(false), stageParams(t), time.Minute); !errors.Is(err, remote.ErrNotConfigured) {
 		t.Errorf("%v", err)
 	}
-	if _, err := s.OnecPreflight(context.Background(), machine(false)); !errors.Is(err, remote.ErrNotConfigured) {
+	if _, err := s.OnecPreflight(context.Background(), machine(false), domain.KindUpdate); !errors.Is(err, remote.ErrNotConfigured) {
 		t.Errorf("%v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestOnecPreflightAndStatus_Read(t *testing.T) {
 		`"msi_busy":false}` + "\n"
 	tr := &fakeTransport{canAuth: true, res: sshx.Result{Stdout: []byte(facts)}}
 	s := newService(t, tr, domain.WriteOff)
-	f, err := s.OnecPreflight(context.Background(), machine(true))
+	f, err := s.OnecPreflight(context.Background(), machine(true), domain.KindUpdate)
 	if err != nil || !f.ClientRunning || f.FreeBytes != 1000 || !f.OS64 {
 		t.Fatalf("%+v %v", f, err)
 	}
@@ -205,11 +205,31 @@ func TestOnecPreflightAndStatus_Read(t *testing.T) {
 	}
 	tr.res = sshx.Result{Stdout: []byte("не JSON")}
 	var run *remote.RunError
-	if _, err := s.OnecPreflight(context.Background(), machine(true)); !errors.As(err, &run) || run.Code != domain.StatusErrBadOutput {
+	if _, err := s.OnecPreflight(context.Background(), machine(true), domain.KindUpdate); !errors.As(err, &run) || run.Code != domain.StatusErrBadOutput {
 		t.Errorf("мусор вместо JSON: %v", err)
 	}
 	tr.err = &sshx.Error{Code: sshx.CodeUnreachable}
-	if _, err := s.OnecPreflight(context.Background(), machine(true)); !errors.As(err, &run) || run.Code != string(sshx.CodeUnreachable) {
+	if _, err := s.OnecPreflight(context.Background(), machine(true), domain.KindUpdate); !errors.As(err, &run) || run.Code != string(sshx.CodeUnreachable) {
 		t.Errorf("машина недоступна: %v", err)
+	}
+}
+
+// Для установки с нуля скрипт получает kind=install (поиск платформы на самом ПК), для обновления — без параметров.
+func TestOnecPreflight_KindInstallParam(t *testing.T) {
+	facts := `{"os_build":22631,"os64":true,"smb_mapping":true,"free_bytes":1000,"onec_present":true}` + "\n"
+	tr := &fakeTransport{canAuth: true, res: sshx.Result{Stdout: []byte(facts)}}
+	s := newService(t, tr, domain.WriteOff)
+	f, err := s.OnecPreflight(context.Background(), machine(true), domain.KindInstall)
+	if err != nil || !f.OnecPresent {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if got, _ := tr.params.(map[string]any); got["kind"] != "install" {
+		t.Errorf("параметры: %#v", tr.params)
+	}
+	if _, err := s.OnecPreflight(context.Background(), machine(true), domain.KindUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if tr.params != nil {
+		t.Errorf("для обновления параметров нет: %#v", tr.params)
 	}
 }

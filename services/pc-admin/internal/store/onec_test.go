@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,5 +133,37 @@ func TestStore_OneC_SoftwareSelections(t *testing.T) {
 	items, err := s.ListOneCSoftware(ctx)
 	if err != nil || len(items["0001"]) != 1 || items["0001"][0].Version != "8.3.22.1923" || len(items["0002"]) != 0 {
 		t.Errorf("кандидаты в 1С: %+v %v", items, err)
+	}
+}
+
+// Задачи без вида (записанные до миграции 0010) читаются как update; новая задача хранит свой вид.
+func TestStore_Jobs_KindDefaultAndRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	const mid = "0190a000-0000-7000-8000-000000000001"
+	m := domain.Machine{ID: mid, Name: "pc-1", IP: "11.100.0.1", CreatedAt: t0, UpdatedAt: t0}
+	if err := s.CreateMachine(ctx, m, domain.AuditRecord{Actor: "a.b", Caller: "panel", Action: domain.ActionMachineCreate, Result: domain.ResultOK, RequestID: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	// Старая запись: без колонки kind.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO onec_update_jobs (id, machine_id, version, mode, state, phase, created_at, reboot_required, actor)
+		VALUES (?, ?, '8.3.27.2342', 'install', 'succeeded', 'done', ?, 0, 'a.b')`, strings.Repeat("a", 32), mid, formatTime(t0)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.GetJob(ctx, strings.Repeat("a", 32))
+	if err != nil || old.Kind != domain.KindUpdate {
+		t.Fatalf("старая запись: %+v %v", old, err)
+	}
+	j := domain.Job{ID: strings.Repeat("b", 32), MachineID: mid, Kind: domain.KindInstall, Version: "8.3.27.2342", Mode: domain.ModeInstall, Actor: "a.b"}
+	if err := s.CreateJob(ctx, j, domain.AuditRecord{Actor: "a.b", Caller: "panel", Action: domain.ActionOneCUpdate, MachineID: mid, Result: domain.ResultOK, RequestID: "r"}, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetJob(ctx, j.ID)
+	if err != nil || got.Kind != domain.KindInstall {
+		t.Fatalf("новая запись: %+v %v", got, err)
+	}
+	names, err := s.ListMachineOSNames(ctx)
+	if err != nil || len(names) != 0 {
+		t.Errorf("без снимков названий ОС нет: %v %v", names, err)
 	}
 }

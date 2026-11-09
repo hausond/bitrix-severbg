@@ -339,3 +339,25 @@ func (s *Store) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	}
 	return nil
 }
+
+// ListMachineOSNames возвращает название ОС из последнего снимка состояния каждой машины (карта по id машины; машины
+// без названия в карту не попадают). Читается одним запросом из сохранённых данных, по SSH не ходит.
+func (s *Store) ListMachineOSNames(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT machine_id, json_extract(data, '$.os.name') FROM machine_status
+		WHERE data IS NOT NULL AND json_extract(data, '$.os.name') IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("названия ОС машин: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("названия ОС машин: %w", err)
+		}
+		if name != "" {
+			out[id] = name
+		}
+	}
+	return out, rows.Err()
+}

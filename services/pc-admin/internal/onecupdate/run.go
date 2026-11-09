@@ -182,10 +182,10 @@ func (r *jobRun) finish(ctx context.Context, state domain.JobState, code string)
 	now := r.s.o.Now().UTC()
 	r.job.State, r.job.ErrorCode, r.job.FinishedAt = state, code, &now
 	result := domain.ResultOK
-	detail := "обновление 1С завершено: " + string(r.job.Mode) + " " + r.job.Version + " задача " + r.job.ID
+	detail := "обновление 1С завершено: вид " + string(r.job.Kind) + ", " + string(r.job.Mode) + " " + r.job.Version + " задача " + r.job.ID
 	if state != domain.JobSucceeded {
 		result = domain.ResultError
-		detail = "обновление 1С: " + string(state) + " " + code + ", фаза " + string(r.job.Phase) + ", " + r.job.Version + " задача " + r.job.ID
+		detail = "обновление 1С: вид " + string(r.job.Kind) + ", " + string(state) + " " + code + ", фаза " + string(r.job.Phase) + ", " + r.job.Version + " задача " + r.job.ID
 	}
 	if r.job.ExitCode != nil {
 		detail += " код " + strconv.Itoa(*r.job.ExitCode)
@@ -199,7 +199,7 @@ func (r *jobRun) finish(ctx context.Context, state domain.JobState, code string)
 	if code != "" {
 		res += "_" + code
 	}
-	r.s.o.Metrics.Inc(metricJobs, string(r.job.Mode), res)
+	r.s.o.Metrics.Inc(metricJobs, string(r.job.Kind), string(r.job.Mode), res)
 	r.s.setActiveGauge(context.WithoutCancel(ctx))
 	r.s.o.Logger.InfoContext(ctx, "задача обновления 1С завершена", "job_id", r.job.ID, "state", state, "code", code,
 		"phase", r.job.Phase, "mode", r.job.Mode, "version", r.job.Version)

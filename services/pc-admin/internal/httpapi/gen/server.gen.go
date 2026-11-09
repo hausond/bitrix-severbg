@@ -105,11 +105,24 @@ const (
 	N64 OnecInstallArch = 64
 )
 
+// Defines values for OnecJobKind.
+const (
+	OnecJobKindInstall OnecJobKind = "install"
+	OnecJobKindUpdate  OnecJobKind = "update"
+)
+
 // Defines values for OnecManifestState.
 const (
 	OnecManifestStateFailed  OnecManifestState = "failed"
 	OnecManifestStatePending OnecManifestState = "pending"
 	OnecManifestStateReady   OnecManifestState = "ready"
+)
+
+// Defines values for OnecOSFamily.
+const (
+	OnecOSFamilyClient  OnecOSFamily = "client"
+	OnecOSFamilyServer  OnecOSFamily = "server"
+	OnecOSFamilyUnknown OnecOSFamily = "unknown"
 )
 
 // Defines values for OnecStatus.
@@ -191,9 +204,9 @@ const (
 
 // Defines values for PortCloseResultOutcome.
 const (
-	Closed    PortCloseResultOutcome = "closed"
-	StillOpen PortCloseResultOutcome = "still_open"
-	Unknown   PortCloseResultOutcome = "unknown"
+	PortCloseResultOutcomeClosed    PortCloseResultOutcome = "closed"
+	PortCloseResultOutcomeStillOpen PortCloseResultOutcome = "still_open"
+	PortCloseResultOutcomeUnknown   PortCloseResultOutcome = "unknown"
 )
 
 // Defines values for PortCloseResultProtocol.
@@ -241,10 +254,10 @@ const (
 
 // Defines values for SoftwareInstallStatus.
 const (
-	SoftwareInstallStatusAccepted  SoftwareInstallStatus = "accepted"
-	SoftwareInstallStatusFailed    SoftwareInstallStatus = "failed"
-	SoftwareInstallStatusRunning   SoftwareInstallStatus = "running"
-	SoftwareInstallStatusSucceeded SoftwareInstallStatus = "succeeded"
+	Accepted  SoftwareInstallStatus = "accepted"
+	Failed    SoftwareInstallStatus = "failed"
+	Running   SoftwareInstallStatus = "running"
+	Succeeded SoftwareInstallStatus = "succeeded"
 )
 
 // Defines values for SoftwareInstallSpecSource.
@@ -701,12 +714,19 @@ type OnecInstall struct {
 // OnecInstallArch defines model for OnecInstall.Arch.
 type OnecInstallArch int
 
+// OnecJobKind Вид задачи — `update` (на машине есть 1С, эталонной нет) или `install` (платформы 1С нет совсем).
+type OnecJobKind string
+
 // OnecMachine defines model for OnecMachine.
 type OnecMachine struct {
 	Group *string `json:"group"`
 
 	// Id Идентификатор машины (UUIDv7).
 	Id MachineID `json:"id"`
+
+	// InstallBlockedReason Только для `status=none`: код из `OnecInstallBlockedReason`, почему установка недоступна; `null` — доступна
+	// (и для остальных статусов).
+	InstallBlockedReason *string `json:"install_blocked_reason"`
 
 	// Installed Установленные платформы 1С, от новых к старым (несколько версий на машине — штатная ситуация).
 	Installed []OnecInstall `json:"installed"`
@@ -718,6 +738,12 @@ type OnecMachine struct {
 
 	// Online Состояние по последнему снимку; `null` — машину ещё не опрашивали.
 	Online *bool `json:"online"`
+
+	// OsCaption Короткое название ОС без версий сборки; `null` — снимка состояния нет.
+	OsCaption *string `json:"os_caption"`
+
+	// OsFamily Семейство ОС по названию из снимка состояния.
+	OsFamily OnecOSFamily `json:"os_family"`
 
 	// SoftwareCollectedAt Когда собран список ПО, по которому считан статус (RFC 3339 UTC); `null` — списка нет.
 	SoftwareCollectedAt *string `json:"software_collected_at"`
@@ -755,6 +781,9 @@ type OnecManifest struct {
 // OnecManifestState defines model for OnecManifest.State.
 type OnecManifestState string
 
+// OnecOSFamily Семейство ОС по названию из снимка состояния.
+type OnecOSFamily string
+
 // OnecPreflight defines model for OnecPreflight.
 type OnecPreflight struct {
 	// AlreadyCurrent Эталонная платформа уже стоит на машине (по последнему списку ПО).
@@ -766,6 +795,9 @@ type OnecPreflight struct {
 
 	// FreeBytes Свободно на системном диске машины; `null` — не прочитано.
 	FreeBytes *int64 `json:"free_bytes"`
+
+	// Kind Вид задачи — `update` (на машине есть 1С, эталонной нет) или `install` (платформы 1С нет совсем).
+	Kind OnecJobKind `json:"kind"`
 
 	// MachineId Идентификатор машины (UUIDv7).
 	MachineId MachineID `json:"machine_id"`
@@ -859,6 +891,9 @@ type OnecUpdateJob struct {
 
 	// Id Идентификатор задачи (32 шестнадцатеричных знака); он же имя файлов на машине.
 	Id string `json:"id"`
+
+	// Kind Вид задачи — `update` (на машине есть 1С, эталонной нет) или `install` (платформы 1С нет совсем).
+	Kind OnecJobKind `json:"kind"`
 
 	// MachineId Идентификатор машины (UUIDv7).
 	MachineId MachineID         `json:"machine_id"`
@@ -1597,6 +1632,10 @@ type RefreshMachineFirewallParams struct {
 
 // GetMachineOnecPreflightParams defines parameters for GetMachineOnecPreflight.
 type GetMachineOnecPreflightParams struct {
+	// Kind Вид задачи. Не задан — определяется сервером по состоянию машины (`none` → `install`, иначе `update`).
+	// Заданный вид, не совпадающий с определённым, — проверка `kind_mismatch` не пройдена.
+	Kind *OnecJobKind `form:"kind,omitempty" json:"kind,omitempty"`
+
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
@@ -1795,7 +1834,7 @@ type CheckOnecParams struct {
 
 // ListOnecMachinesParams defines parameters for ListOnecMachines.
 type ListOnecMachinesParams struct {
-	// Status Только машины с этим статусом.
+	// Status Только машины с этим статусом (`none` — кандидаты на установку с нуля).
 	Status *OnecStatus `form:"status,omitempty" json:"status,omitempty"`
 
 	// Group Только машины этой группы (точное совпадение).
@@ -1804,7 +1843,7 @@ type ListOnecMachinesParams struct {
 	// Q Подстрока имени или IP машины (без учёта регистра).
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// IncludeNone Вернуть и машины без 1С (`none`).
+	// IncludeNone Вернуть и машины без 1С (`none`); для совместимости, предпочтительнее `status=none`.
 	IncludeNone *bool `form:"include_none,omitempty" json:"include_none,omitempty"`
 
 	// Limit Размер страницы (по умолчанию 50, не больше 500).
@@ -2028,7 +2067,7 @@ type ServerInterface interface {
 	// Опросить брандмауэр одной машины по SSH
 	// (POST /v1/machines/{machine_id}/firewall/refresh)
 	RefreshMachineFirewall(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineFirewallParams)
-	// Проверка готовности машины к обновлению 1С (шаг 10.16b)
+	// Проверка готовности машины к обновлению или установке 1С (шаги 10.16b, 10.16c)
 	// (GET /v1/machines/{machine_id}/onec/preflight)
 	GetMachineOnecPreflight(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecPreflightParams)
 	// Последняя задача обновления 1С на машине (шаг 10.16b)
@@ -3268,6 +3307,14 @@ func (siw *ServerInterfaceWrapper) GetMachineOnecPreflight(w http.ResponseWriter
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetMachineOnecPreflightParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "kind", r.URL.Query(), &params.Kind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		return
+	}
 
 	headers := r.Header
 
@@ -8932,7 +8979,7 @@ type StrictServerInterface interface {
 	// Опросить брандмауэр одной машины по SSH
 	// (POST /v1/machines/{machine_id}/firewall/refresh)
 	RefreshMachineFirewall(ctx context.Context, request RefreshMachineFirewallRequestObject) (RefreshMachineFirewallResponseObject, error)
-	// Проверка готовности машины к обновлению 1С (шаг 10.16b)
+	// Проверка готовности машины к обновлению или установке 1С (шаги 10.16b, 10.16c)
 	// (GET /v1/machines/{machine_id}/onec/preflight)
 	GetMachineOnecPreflight(ctx context.Context, request GetMachineOnecPreflightRequestObject) (GetMachineOnecPreflightResponseObject, error)
 	// Последняя задача обновления 1С на машине (шаг 10.16b)

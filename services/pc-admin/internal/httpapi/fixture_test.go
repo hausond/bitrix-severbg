@@ -47,17 +47,18 @@ const statusJSON = `{"hostname":"TESTPC","os":{"name":"Microsoft Windows 11 Pro"
 	`"boot_time":"2026-11-01T08:00:00Z","uptime_seconds":345600,"network":[{"ipv4":["11.100.0.10"],"mac":"` + testMAC + `"}]}`
 
 type fixtureOpts struct {
-	writeMode    domain.WriteMode // пусто — off
-	noPassword   bool             // у сервиса нет пароля SSH
-	noKey        bool             // служебный ключ не настроен
-	concurrency  int              // по умолчанию 4
-	cmdTimeout   time.Duration    // по умолчанию 3 с
-	serverPasswd string           // пароль, который принимает поддельный сервер; пусто — sshPassword
-	autoInstall  bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
-	noSecretKey  bool             // ключ шифрования паролей машин не задан
-	polling      *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
-	withOneC     bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
-	withUpdate   bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
+	writeMode     domain.WriteMode // пусто — off
+	noPassword    bool             // у сервиса нет пароля SSH
+	noKey         bool             // служебный ключ не настроен
+	concurrency   int              // по умолчанию 4
+	cmdTimeout    time.Duration    // по умолчанию 3 с
+	serverPasswd  string           // пароль, который принимает поддельный сервер; пусто — sshPassword
+	autoInstall   bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
+	noSecretKey   bool             // ключ шифрования паролей машин не задан
+	polling       *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
+	withOneC      bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
+	allowServerOS bool             // PC_ADMIN_1C_ALLOW_SERVER_OS=true
+	withUpdate    bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -98,6 +99,9 @@ type sshFixture struct {
 	// Обновление 1С (шаг 10.16b): onecFacts — ответ onec_preflight (пусто — onecFactsDefault), onecRuns — сколько раз запускали.
 	onecFacts string
 	onecRuns  atomic.Int64
+	// onecKind — kind из параметров последнего onec_preflight; osName — название ОС в ответе system_status (пусто — Windows 11 Pro).
+	onecKind string
+	osName   string
 	// sched — планировщик автоопроса теста (nil — не запущен): отсюда берётся last_tick_at.
 	sched atomic.Pointer[poller.Scheduler]
 }
@@ -321,6 +325,7 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 		s.onecRuns.Add(1)
 		s.mu.Lock()
 		facts := s.onecFacts
+		s.onecKind = params["kind"]
 		s.mu.Unlock()
 		if facts == "" {
 			facts = onecFactsDefault
@@ -330,7 +335,13 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 		if gate != nil {
 			<-gate
 		}
-		return sshxtest.Reply{Stdout: []byte("noise before\n" + statusJSON + "\n")}
+		s.mu.Lock()
+		out := statusJSON
+		if s.osName != "" {
+			out = strings.Replace(out, "Microsoft Windows 11 Pro", s.osName, 1)
+		}
+		s.mu.Unlock()
+		return sshxtest.Reply{Stdout: []byte("noise before\n" + out + "\n")}
 	case strings.Contains(script, "# catalog:install_service_key"):
 		if install == "drop" {
 			return sshxtest.Reply{Drop: true}
@@ -431,7 +442,8 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	if o.withOneC && o.withUpdate {
 		us, uerr := onecupdate.New(onecupdate.Options{Store: st, Remote: sf.remote, Share: oc.(*onec.Service), Guard: guard,
 			Update: config.OneCUpdate{Concurrency: 2, StageTimeout: time.Minute, InstallTimeout: time.Minute,
-				StagingDir: `C:\ProgramData\bitrix-auto\onec`, ManifestMaxFiles: 50, ManifestMaxBytes: 1 << 20, StaleDays: 7},
+				StagingDir: `C:\ProgramData\bitrix-auto\onec`, ManifestMaxFiles: 50, ManifestMaxBytes: 1 << 20, StaleDays: 7,
+				AllowServerOS: o.allowServerOS},
 			Metrics: reg, Logger: log})
 		if uerr != nil {
 			t.Fatal(uerr)

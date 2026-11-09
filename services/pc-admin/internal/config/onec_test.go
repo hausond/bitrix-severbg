@@ -157,3 +157,20 @@ func TestOneC_DotEnvCyrillicWithSpace(t *testing.T) {
 		t.Fatalf("%+v %v", o, err)
 	}
 }
+
+func TestOneCUpdate_AllowServerOS(t *testing.T) {
+	c, err := loadOneC(onecEnv(nil))
+	if err != nil || c.Update.AllowServerOS {
+		t.Fatalf("по умолчанию выключено: %v %v", c.Update.AllowServerOS, err)
+	}
+	for v, want := range map[string]bool{"true": true, "1": true, "false": false} {
+		c, err := loadOneC(onecEnv(map[string]string{EnvOneCAllowServerOS: v}))
+		if err != nil || c.Update.AllowServerOS != want {
+			t.Errorf("%s: %v %v", v, c.Update.AllowServerOS, err)
+		}
+	}
+	if _, err := loadOneC(onecEnv(map[string]string{EnvOneCAllowServerOS: "maybe"})); err == nil || !strings.Contains(err.Error(), EnvOneCAllowServerOS) ||
+		strings.Contains(err.Error(), "maybe") {
+		t.Errorf("неверное значение — ошибка с именем параметра без значения: %v", err)
+	}
+}

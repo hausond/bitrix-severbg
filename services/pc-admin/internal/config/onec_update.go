@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"bitrix-auto/services/pc-admin/internal/domain"
@@ -18,6 +20,8 @@ const (
 	EnvOneCManifestMaxFiles  = Prefix + "_1C_MANIFEST_MAX_FILES"
 	EnvOneCManifestMaxBytes  = Prefix + "_1C_MANIFEST_MAX_BYTES"
 	EnvOneCStaleDays         = Prefix + "_1C_STALE_DAYS"
+	// EnvOneCAllowServerOS разрешает установку 1С с нуля на машины с серверной ОС (по умолчанию false).
+	EnvOneCAllowServerOS = Prefix + "_1C_ALLOW_SERVER_OS"
 )
 
 // Значения по умолчанию и границы.
@@ -59,6 +63,8 @@ type OneCUpdate struct {
 	ManifestMaxBytes int64
 	// StaleDays — сколько суток оставлять каталог подготовки после неудачи; чистится следующей успешной задачей.
 	StaleDays int
+	// AllowServerOS — разрешить установку с нуля на серверные ОС (терминальные серверы и службы); по умолчанию нет.
+	AllowServerOS bool
 }
 
 func loadOneCUpdate(getenv func(string) string) (OneCUpdate, error) {
@@ -83,6 +89,11 @@ func loadOneCUpdate(getenv func(string) string) (OneCUpdate, error) {
 	u.ManifestMaxBytes = int64(maxBytes)
 	if u.StaleDays, err = intEnv(getenv, EnvOneCStaleDays, DefaultOneCStaleDays); err != nil {
 		return OneCUpdate{}, err
+	}
+	if v := strings.TrimSpace(getenv(EnvOneCAllowServerOS)); v != "" {
+		if u.AllowServerOS, err = strconv.ParseBool(v); err != nil {
+			return OneCUpdate{}, fmt.Errorf("%s: ожидается true или false", EnvOneCAllowServerOS)
+		}
 	}
 	return u, u.validate()
 }

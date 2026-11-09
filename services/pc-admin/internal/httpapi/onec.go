@@ -133,6 +133,10 @@ func (s *Server) ListOnecMachines(ctx context.Context, req gen.ListOnecMachinesR
 	if err != nil {
 		return nil, err
 	}
+	blocker, err := s.o.OneCUpdate.InstallBlocker(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := gen.OnecMachineList{Items: make([]gen.OnecMachine, 0, len(rows))}
 	if next > 0 {
 		c := strconv.Itoa(next)
@@ -143,6 +147,10 @@ func (s *Server) ListOnecMachines(ctx context.Context, req gen.ListOnecMachinesR
 			Id: r.Machine.ID, Name: r.Machine.Name, Ip: r.Machine.IP, Group: r.Machine.Group, Online: r.Machine.Online,
 			Status: gen.OnecStatus(r.Class.Status), StatusReason: optString(r.Class.Reason),
 			SoftwareCollectedAt: formatOptTime(r.CollectedAt), Installed: make([]gen.OnecInstall, 0, len(r.Installed)),
+			OsFamily: gen.OnecOSFamily(domain.ClassifyOS(r.OSName)), OsCaption: optString(domain.OSCaption(r.OSName)),
+		}
+		if r.Class.Status == domain.OneCNone {
+			item.InstallBlockedReason = optString(blocker(r.Machine, r.OSName))
 		}
 		if j, ok := jobs[r.Machine.ID]; ok {
 			lj := toOnecJob(j)

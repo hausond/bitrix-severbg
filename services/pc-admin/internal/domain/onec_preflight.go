@@ -37,6 +37,9 @@ type PreflightFacts struct {
 	ClientRunning bool  `json:"client_running"`
 	ServerRunning bool  `json:"server_running"`
 	MSIBusy       bool  `json:"msi_busy"`
+	// OnecPresent — на самом ПК найдена платформа 1С (каталог 1cv8, запись об удалении, профили пользователей); читается
+	// только для kind=install.
+	OnecPresent bool `json:"onec_present"`
 }
 
 // ParsePreflightFacts разбирает вывод onec_preflight: JSON в последней строке. Имён процессов в выводе нет.
@@ -57,6 +60,11 @@ func ParsePreflightFacts(out []byte) (PreflightFacts, error) {
 
 // Checks оценивает факты. required — нужно свободного места (RequiredFreeBytes). Порядок — порядок выбора причины 409.
 func (f PreflightFacts) Checks(required int64) []PreflightCheck {
+	return f.ChecksFor(KindUpdate, required)
+}
+
+// ChecksFor — Checks для вида задачи: при установке с нуля добавляется проверка «платформы 1С на ПК нет».
+func (f PreflightFacts) ChecksFor(kind JobKind, required int64) []PreflightCheck {
 	disk := PreflightCheck{Code: UpdErrDiskSpace, OK: f.FreeBytes >= required}
 	switch {
 	case f.FreeBytes < 0:
@@ -64,13 +72,17 @@ func (f PreflightFacts) Checks(required int64) []PreflightCheck {
 	case !disk.OK:
 		disk.Detail = "free_mb=" + strconv.FormatInt(f.FreeBytes>>20, 10) + " need_mb=" + strconv.FormatInt(required>>20, 10)
 	}
-	return []PreflightCheck{
+	out := []PreflightCheck{
 		{Code: UpdErrUnsupportedOS, OK: f.OS64 && f.SmbMapping, Detail: osDetail(f)},
 		{Code: UpdErrServerPresent, OK: !f.ServerRunning},
 		{Code: UpdErrApplicationRunning, OK: !f.ClientRunning},
 		{Code: UpdErrInstallerBusy, OK: !f.MSIBusy},
 		disk,
 	}
+	if kind == KindInstall {
+		out = append(out, PreflightCheck{Code: UpdErrAlreadyPresent, OK: !f.OnecPresent})
+	}
+	return out
 }
 
 func osDetail(f PreflightFacts) string {

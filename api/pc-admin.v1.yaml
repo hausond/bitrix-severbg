@@ -1418,13 +1418,16 @@ paths:
         эталонная версия; `outdated` — 1С есть, эталонной нет, самая новая установленная меньше эталона; `ahead` —
         самая новая установленная больше эталона; `no_data` — списка ПО нет, последний опрос ПО не удался или эталон не
         определён (причина — `status_reason`); `none` — платформы 1С нет. По умолчанию машины без 1С (`none`) не
-        возвращаются. Порядок: сначала `outdated`, остальные — по имени. Ответственные за машины в ответ не
-        попадают. По SSH и SMB не ходит.
+        возвращаются; их список — `status=none` (`include_none=true` оставлен для совместимости). Порядок: сначала
+        `outdated`, остальные — по имени; при `status=none` — сначала онлайн, затем по имени. Для каждой машины
+        даны `os_family`, `os_caption` (по сохранённому снимку состояния) и, для `none`, `install_blocked_reason`
+        (почему установка с нуля сейчас недоступна; `null` — доступна). Ответственные за машины в ответ не попадают.
+        По SSH и SMB не ходит.
       parameters:
         - name: status
           in: query
           required: false
-          description: Только машины с этим статусом.
+          description: Только машины с этим статусом (`none` — кандидаты на установку с нуля).
           schema:
             $ref: "#/components/schemas/OnecStatus"
         - name: group
@@ -1446,7 +1449,7 @@ paths:
         - name: include_none
           in: query
           required: false
-          description: Вернуть и машины без 1С (`none`).
+          description: Вернуть и машины без 1С (`none`); для совместимости, предпочтительнее `status=none`.
           schema:
             type: boolean
             default: false
@@ -1512,7 +1515,16 @@ paths:
     get:
       tags: [onec]
       operationId: getMachineOnecPreflight
-      summary: Проверка готовности машины к обновлению 1С (шаг 10.16b)
+      summary: Проверка готовности машины к обновлению или установке 1С (шаги 10.16b, 10.16c)
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: |
+            Вид задачи. Не задан — определяется сервером по состоянию машины (`none` → `install`, иначе `update`).
+            Заданный вид, не совпадающий с определённым, — проверка `kind_mismatch` не пройдена.
+          schema:
+            $ref: "#/components/schemas/OnecJobKind"
       description: |
         **Чтение по SSH** (каталог: `onec_preflight`), на машине ничего не меняется; режимом записи и `read_only` не
         ограничено. Каждая проверка названа кодом причины, по которому её отказ превращается в `409` при запуске
@@ -1521,6 +1533,9 @@ paths:
         командлетом `New-SmbMapping`), `disk_space` (свободно не меньше трёх размеров дистрибутива и не меньше 2 ГБ),
         `application_running` (нет процессов клиента 1С), `onec_server_present` (нет серверных процессов 1С: сервер 1С
         сервис не трогает), `installer_busy` (нет другой установки MSI).
+        Для `kind=install` (машина без 1С) добавляются: `server_os` (ОС не серверная; серверную разрешает только
+        `PC_ADMIN_1C_ALLOW_SERVER_OS`), `os_unknown` (ОС известна по снимку состояния), `onec_already_present` (на самом
+        ПК нет каталогов `1cv8` и записей об удалении 1С: Program Files, оба раздела реестра, профили пользователей).
         `ready` — все проверки пройдены. `already_current` сообщает, что эталонная платформа уже стоит. Недоступная
         машина — `502 ssh_unreachable` и т. п. Тот же набор проверок повторно выполняется перед установкой.
       responses:
@@ -1599,7 +1614,13 @@ paths:
         Коды `409` (поле `code` ответа): `reference_unknown`, `manifest_not_ready`, `smb_auth_failed`,
         `machine_offline`, `application_running`, `disk_space`, `installer_busy`,
         `onec_server_present`, `unsupported_os`, `smb_credentials_conflict`, `update_in_progress`,
-        `outcome_unknown_unresolved`, `onec_not_configured`.
+        `outcome_unknown_unresolved`, `onec_not_configured`; для установки с нуля — `server_os`, `os_unknown`,
+        `onec_already_present`.
+
+        Вид задачи (`kind`) определяет сервер по состоянию машины в момент запроса: статус `none` — `install`
+        (установка платформы с нуля), иначе — `update`; клиент его не задаёт. Установка с нуля не настраивает список
+        информационных баз, не вводит лицензии и ключи, не копирует ярлыки и шаблоны. Остальные правила (защита,
+        проверки, копирование, отделённая установка, перезагрузки нет) те же, что у обновления.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Actor"
@@ -3187,9 +3208,22 @@ components:
         arch:
           type: integer
           enum: [32, 64]
+    OnecJobKind:
+      type: string
+      enum: [update, install]
+      description: Вид задачи — `update` (на машине есть 1С, эталонной нет) или `install` (платформы 1С нет совсем).
+    OnecOSFamily:
+      type: string
+      enum: [client, server, unknown]
+      description: Семейство ОС по названию из снимка состояния.
+    OnecInstallBlockedReason:
+      type: string
+      enum: [server_os, os_unknown, offline, read_only, write_mode_off, reference_unknown, manifest_not_ready, smb_paused]
+      description: Почему установка с нуля сейчас недоступна.
     OnecMachine:
       type: object
-      required: [id, name, ip, group, online, installed, status, status_reason, software_collected_at]
+      required: [id, name, ip, group, online, installed, status, status_reason, software_collected_at, os_family, os_caption,
+                 install_blocked_reason]
       properties:
         id:
           $ref: "#/components/schemas/MachineID"
@@ -3222,6 +3256,18 @@ components:
           x-go-type: "*string"
           format: date-time
           description: Когда собран список ПО, по которому считан статус (RFC 3339 UTC); `null` — списка нет.
+        os_family:
+          $ref: "#/components/schemas/OnecOSFamily"
+        os_caption:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Короткое название ОС без версий сборки; `null` — снимка состояния нет.
+        install_blocked_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Только для `status=none`: код из `OnecInstallBlockedReason`, почему установка недоступна; `null` — доступна
+            (и для остальных статусов).
         last_update:
           $ref: "#/components/schemas/OnecUpdateJob"
     OnecMachineList:
@@ -3283,12 +3329,14 @@ components:
     OnecUpdateJob:
       type: object
       description: Задача обновления платформы 1С на машине. Логи установщика в задачу не копируются.
-      required: [id, machine_id, version, mode, state, phase, created_at, started_at, finished_at, exit_code,
+      required: [id, machine_id, kind, version, mode, state, phase, created_at, started_at, finished_at, exit_code,
                  error_code, warning, reboot_required, verified, actor]
       properties:
         id:
           type: string
           description: Идентификатор задачи (32 шестнадцатеричных знака); он же имя файлов на машине.
+        kind:
+          $ref: "#/components/schemas/OnecJobKind"
         machine_id:
           $ref: "#/components/schemas/MachineID"
         version:
@@ -3366,10 +3414,12 @@ components:
           description: Короткое пояснение без путей и имён процессов (например, `free_gb=3`).
     OnecPreflight:
       type: object
-      required: [machine_id, version, ready, already_current, checks, distribution_bytes, required_free_bytes, free_bytes]
+      required: [machine_id, kind, version, ready, already_current, checks, distribution_bytes, required_free_bytes, free_bytes]
       properties:
         machine_id:
           $ref: "#/components/schemas/MachineID"
+        kind:
+          $ref: "#/components/schemas/OnecJobKind"
         version:
           type: [string, "null"]
           x-go-type: "*string"

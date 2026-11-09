@@ -27,12 +27,12 @@ func (r *jobRun) preflight(ctx context.Context) bool {
 		}
 		return false
 	}
-	facts, err := r.s.o.Remote.OnecPreflight(ctx, r.m)
+	facts, err := r.s.o.Remote.OnecPreflight(ctx, r.m, r.job.Kind)
 	if err != nil {
 		r.readFailed(ctx, err)
 		return false
 	}
-	checks := machineChecks(facts, domain.RequiredFreeBytes(man.Bytes), r.job.Mode == domain.ModeStageOnly)
+	checks := machineChecks(facts, domain.RequiredFreeBytes(man.Bytes), r.job.Mode == domain.ModeStageOnly, r.job.Kind)
 	if c, bad := domain.FirstFailed(checks); bad {
 		r.fail(ctx, c.Code)
 		return false
@@ -188,12 +188,32 @@ func (r *jobRun) install(ctx context.Context, resumed bool) bool {
 			started = true
 		}
 	}
-	if !started && !r.startInstall(ctx) {
+	if !started && (!r.recheckInstall(ctx) || !r.startInstall(ctx)) {
 		return false
 	}
 	r.job.RemoteJobID = r.job.ID
 	r.save(ctx, nil)
 	return r.waitInstall(ctx, deadline)
+}
+
+// recheckInstall — перед установкой с нуля ещё раз проверяется, что платформы 1С на ПК нет и другая установка не идёт
+// (с проверки в начале задачи прошло время копирования). Для обновления проверка не нужна.
+func (r *jobRun) recheckInstall(ctx context.Context) bool {
+	if r.job.Kind != domain.KindInstall {
+		return true
+	}
+	facts, err := r.s.o.Remote.OnecPreflight(ctx, r.m, domain.KindInstall)
+	if err != nil {
+		r.readFailed(ctx, err)
+		return false
+	}
+	for _, c := range facts.ChecksFor(domain.KindInstall, 0) {
+		if !c.OK && (c.Code == domain.UpdErrAlreadyPresent || c.Code == domain.UpdErrInstallerBusy) {
+			r.fail(ctx, c.Code)
+			return false
+		}
+	}
+	return true
 }
 
 // startInstall запускает установку на машине. Скрипт идемпотентен по идентификатору задачи (already_started), а после
