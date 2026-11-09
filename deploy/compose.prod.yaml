@@ -30,6 +30,9 @@ services:
   # %ProgramData%\bitrix-auto\pc-admin\secret_key (создаётся один раз командой pc-admin secret-keygen, см. README);
   # release.ps1 передаёт путь в PC_ADMIN_SECRET_HOST_FILE. Без файла боевой выкат остановится: иначе пароль
   # машине задать было бы нельзя, а уже сохранённые остались бы открытым текстом.
+  # Контроль версий 1С (шаг 10.16a, только чтение): настройки обменки (PC_ADMIN_SMB_*, PC_ADMIN_1C_SHARE_*,
+  # PC_ADMIN_1C_CHECK_INTERVAL) приходят из services/pc-admin/.env (env_file в compose.yaml), как пароль SSH: в образ
+  # и в этот файл они не попадают. Ничего добавлять сюда не нужно.
   pc-admin:
     environment:
       PC_ADMIN_WRITE_MODE: "all"
