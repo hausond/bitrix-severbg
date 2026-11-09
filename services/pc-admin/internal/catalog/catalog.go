@@ -1,12 +1,18 @@
 package catalog
 
 import (
+	"context"
 	_ "embed" // go:embed скриптов каталога
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/sshx"
 )
 
 //go:embed system_status.ps1
@@ -17,6 +23,18 @@ var installServiceKeyScript string
 
 //go:embed software_inventory.ps1
 var softwareInventoryScript string
+
+//go:embed ports_listening.ps1
+var portsListeningScript string
+
+//go:embed firewall_rules.ps1
+var firewallRulesScript string
+
+//go:embed port_close.ps1
+var portCloseScript string
+
+//go:embed service_start.ps1
+var serviceStartScript string
 
 // Kind — тип команды.
 type Kind string
@@ -45,6 +63,18 @@ type Command struct {
 	Params      []ParamSpec
 	// Script — текст скрипта из файла каталога.
 	Script string
+	// Timeout — свой срок выполнения вместо PC_ADMIN_SSH_CMD_TIMEOUT (0 — общий); не больше MaxCommandTimeout.
+	Timeout time.Duration
+	// MaxOutput — свой предел вывода в байтах вместо общего (0 — общий).
+	MaxOutput int
+}
+
+// MaxCommandTimeout — наибольший собственный срок команды каталога.
+const MaxCommandTimeout = 60 * time.Second
+
+// Own возвращает контекст с собственными сроком и пределом вывода команды (если они заданы).
+func (c Command) Own(ctx context.Context) context.Context {
+	return sshx.WithLimits(ctx, min(c.Timeout, MaxCommandTimeout), c.MaxOutput)
 }
 
 // Invocation — команда с проверенными параметрами, готовая к запуску на машине.
@@ -54,8 +84,40 @@ type Invocation struct {
 	Params map[string]string
 }
 
-// Команды каталога этапов а и г.
+// Команды каталога этапов а, б (часть 1) и г.
 var (
+	// PortsListening — слушающие порты TCP и UDP-конечные точки с процессами и службами, только чтение (этап б).
+	PortsListening = Command{
+		Name: "ports_listening", Kind: Read,
+		Description: "слушающие порты: протокол, адрес, порт, имя процесса и его службы (без путей, командных строк и подключений)",
+		Script:      portsListeningScript, Timeout: 45 * time.Second, MaxOutput: 2 << 20,
+	}
+	// FirewallRules — профили и правила брандмауэра, только чтение (этап б). Свой срок: на PowerShell 5.1 команда медленная.
+	FirewallRules = Command{
+		Name: "firewall_rules", Kind: Read,
+		Description: "профили и правила брандмауэра Windows (программа — только имя файла)",
+		Script:      firewallRulesScript, Timeout: MaxCommandTimeout, MaxOutput: 6 << 20,
+	}
+	// PortClose — закрыть порт остановкой службы или процесса (запись, этап б).
+	PortClose = Command{
+		Name: "port_close", Kind: Write,
+		Description: "остановить службу или процесс, который держит порт (владелец порта проверяется на машине заново)",
+		Params: []ParamSpec{
+			{Name: ParamProtocol, Description: "tcp или udp", Validate: validateProtocol},
+			{Name: ParamPort, Description: "номер порта 1–65535", Validate: validatePort},
+			{Name: ParamExpectedProcess, Description: "ожидаемое имя процесса", Validate: validateProcess},
+			{Name: ParamAction, Description: "stop_service или stop_process", Validate: validateAction},
+			{Name: ParamServiceName, Description: "имя службы для stop_service, иначе пусто", Validate: validateServiceOrEmpty},
+		},
+		Script: portCloseScript, Timeout: MaxCommandTimeout,
+	}
+	// ServiceStart — запустить службу (запись, откат закрытия порта).
+	ServiceStart = Command{
+		Name: "service_start", Kind: Write,
+		Description: "запустить службу по имени (откат остановки)",
+		Params:      []ParamSpec{{Name: ParamServiceName, Description: "имя службы", Validate: validateService}},
+		Script:      serviceStartScript, Timeout: MaxCommandTimeout,
+	}
 	// SoftwareInventory — список установленных программ из реестра, только чтение (этап г).
 	SoftwareInventory = Command{
 		Name: "software_inventory", Kind: Read,
@@ -83,9 +145,61 @@ var (
 // ParamPublicKey — параметр install_service_key.
 const ParamPublicKey = "public_key"
 
+// Параметры port_close и service_start.
+const (
+	ParamProtocol        = "protocol"
+	ParamPort            = "port"
+	ParamExpectedProcess = "expected_process"
+	ParamAction          = "action"
+	ParamServiceName     = "service_name"
+)
+
+func validateProtocol(v string) (string, error) {
+	if !domain.ValidProtocol(v) {
+		return "", fmt.Errorf("ожидается tcp или udp")
+	}
+	return v, nil
+}
+
+func validatePort(v string) (string, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || !domain.ValidPort(n) || strconv.Itoa(n) != v {
+		return "", fmt.Errorf("ожидается число от 1 до 65535")
+	}
+	return v, nil
+}
+
+func validateProcess(v string) (string, error) {
+	if !domain.ProcessNameOK(v) {
+		return "", fmt.Errorf("недопустимое имя процесса")
+	}
+	return v, nil
+}
+
+func validateAction(v string) (string, error) {
+	if v != domain.ActionStopService && v != domain.ActionStopProcess {
+		return "", fmt.Errorf("ожидается stop_service или stop_process")
+	}
+	return v, nil
+}
+
+func validateService(v string) (string, error) {
+	if !domain.ServiceNameOK(v) {
+		return "", fmt.Errorf("недопустимое имя службы")
+	}
+	return v, nil
+}
+
+func validateServiceOrEmpty(v string) (string, error) {
+	if v == "" {
+		return v, nil
+	}
+	return validateService(v)
+}
+
 // All возвращает команды каталога, упорядоченные по имени.
 func All() []Command {
-	cmds := []Command{SystemStatus, InstallServiceKey, SoftwareInventory}
+	cmds := []Command{SystemStatus, InstallServiceKey, SoftwareInventory, PortsListening, FirewallRules, PortClose, ServiceStart}
 	sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 	return cmds
 }

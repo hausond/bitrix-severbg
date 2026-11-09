@@ -9,13 +9,16 @@ info:
     «запись»); произвольных команд через API нет. Ключ SSH видит только сервис — панель шлёт запросы с Bearer.
     Здесь описан только контракт сервиса.
 
-    **Состояние контракта (шаг 10.13).** Реализованы служебные эндпоинты, реестр машин
+    **Состояние контракта (шаг 10.14).** Реализованы служебные эндпоинты, реестр машин
     (`/v1/machines`, импорт CSV), аудит (`/v1/audit`), этап а: SSH-подключение, состояние и характеристики машин
     (`/status`, `/status/refresh`, `/v1/machines/refresh`), установка служебного ключа (`/ssh/install-key`),
-    сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`, и этап г —
+    сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`, этап г —
     инвентаризация ПО (`GET /v1/machines/{machine_id}/software`, `…/software/refresh`, `/v1/software/refresh`,
-    `/v1/software`, `/v1/software/machines`). Эндпоинты этапов б, в, д, е (порты и фаервол, установка ПО, скан сети,
-    файлы) описаны, но сервер отвечает на них `501 not_implemented`.
+    `/v1/software`, `/v1/software/machines`) и этап б, часть 1 — порты и брандмауэр: просмотр (`…/ports`,
+    `…/firewall`, опросы `…/ports/refresh`, `…/firewall/refresh`, `/v1/ports/refresh`, поиск `/v1/ports/search`) и
+    закрытие порта остановкой службы или процесса (`…/ports/close`, откат `…/services/start`). Правка правил
+    брандмауэра (`POST …/firewall`), установка ПО (этап в), скан сети (д) и файлы (е) описаны, но сервер отвечает на
+    них `501 not_implemented`.
 
     **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
     (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
@@ -61,7 +64,7 @@ tags:
   - name: ssh
     description: Служебный ключ SSH на машинах и запомненные отпечатки хостов.
   - name: firewall
-    description: Этап б — порты и фаервол (пока 501).
+    description: Этап б, часть 1 — порты и брандмауэр (просмотр) и закрытие порта остановкой службы; правка правил — следующий шаг (501).
   - name: software
     description: Этап г — инвентаризация установленного ПО (чтение); этап в — установка ПО (пока 501).
   - name: scans
@@ -649,11 +652,42 @@ paths:
     get:
       tags: [firewall]
       operationId: listMachinePorts
-      summary: Что слушает машина (этап б)
-      description: "Прослушиваемые порты с процессами. **Заготовка: отвечает `501 not_implemented`.**"
+      summary: Что слушает машина — последний сохранённый снимок (этап б)
+      description: |
+        Снимок прослушиваемых портов (TCP в состоянии Listen и UDP-конечные точки), собранный последним удачным
+        опросом (`…/ports/refresh`, `/v1/ports/refresh`); по SSH не ходит. Машину ещё не опрашивали —
+        `collected_at = null`, `count = 0`, `items = []`. Последний опрос не удался — прежний снимок остаётся, причина
+        в `error_code`. Фильтры: `proto`, `scope` (`all` — все интерфейсы, `loopback` — только локально, `specific` —
+        конкретный адрес), `q` — подстрока имени процесса, службы или номера порта без учёта регистра. Порядок — по
+        порту, протоколу, адресу. Для каждой строки сервис считает `close_options` — как порт можно закрыть
+        остановкой службы или процесса — или `close_blocked` — причину отказа защитного списка. Не собираются:
+        командные строки, пути процессов, владельцы процессов, удалённые подключения.
+      parameters:
+        - name: proto
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tcp, udp]
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, loopback, specific]
+        - name: q
+          in: query
+          required: false
+          description: Часть имени процесса, службы или номер порта (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
-          description: Список портов.
+          description: Страница снимка портов.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
@@ -661,10 +695,239 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PortList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/ports/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [firewall]
+      operationId: refreshMachinePorts
+      summary: Опросить порты одной машины по SSH
+      description: |
+        Выполняет команду каталога `ports_listening` (чтение) и атомарно заменяет сохранённый снимок машины.
+        Машина недоступна, не приняла пароль или ключ, ответ не разобран — это не ошибка запроса: ответ `200`, прежний
+        снимок остаётся, в `error_code` причина. `409 conflict` — нет способа войти. Каждое обращение пишется в аудит
+        (`machine.ports_refresh`, без списков и значений). Команда чтения: режимом записи и `read_only` не ограничена.
+        Предел снимка — 5000 портов на машину.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Состояние снимка после опроса.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortsState"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/ports/close:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [firewall]
+      operationId: closeMachinePort
+      summary: Закрыть порт — остановить службу или процесс, который его держит (этап б)
+      description: |
+        **Команда записи** (каталог: `port_close`). Порядок: защита (`PC_ADMIN_WRITE_MODE=all` и машина без
+        `read_only`, иначе `403 forbidden_by_guard`) → защитный список (`403 forbidden_by_guard`: порт `tcp/22`, службы
+        и процессы, остановка которых ломает систему или управление) → запись «начато» в аудит → выполнение → повторное
+        чтение портов и проверка, что порт больше не слушается → обновление снимка → запись результата в аудит.
+
+        Сервис не верит снимку вслепую: скрипт на машине заново находит владельца порта и отказывает
+        (`409 conflict`, «владелец порта изменился»), если процесс или служба не совпадают с ожидаемыми
+        (`expected_process`, `service_name`). PID в запрос не передаётся и не принимается. `stop_service` — остановка
+        службы по имени без `-Force` (`Stop-Service`); `stop_process` — остановка процесса, у которого нет службы.
+        Результат `outcome`: `closed` — порт больше не слушается; `still_open` — служба или процесс остановлены, но
+        порт слушается (например, служба перезапустилась); `unknown` — остановка выполнена, повторное чтение портов не
+        удалось. Обрыв после отправки команды — `504 outcome_unknown`: повтор вслепую запрещён, сначала проверить
+        машину; тот же `Idempotency-Key` вернёт сохранённый `504`.
+
+        **Остановка службы действует до перезагрузки или перезапуска службы.** Надёжное закрытие порта — правило
+        брандмауэра или отключение запуска службы (следующий шаг).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PortCloseRequest"
+      responses:
+        "200":
+          description: Действие выполнено; итог — в `outcome`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortCloseResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/machines/{machine_id}/services/start:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [firewall]
+      operationId: startMachineService
+      summary: Запустить службу — откат закрытия порта (этап б)
+      description: |
+        **Команда записи** (каталог: `service_start`, `Start-Service`). Порядок защиты и аудита — как у закрытия порта
+        (`403 forbidden_by_guard` в режиме `off`, на машине `read_only` и для службы из защитного списка). Служба уже
+        работает — `state = already_running`. Службы нет на машине — `409 conflict`. Обрыв после отправки команды —
+        `504 outcome_unknown`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceStartRequest"
+      responses:
+        "200":
+          description: Служба запущена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceStartResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/ports/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [firewall]
+      operationId: refreshAllPorts
+      summary: Опросить порты всех машин по SSH (в фоне)
+      description: |
+        Запускает в фоне опрос портов всех машин реестра и сразу отвечает `202`. Пока предыдущий такой опрос идёт,
+        повторный запуск — `409 conflict`. Одновременно к машинам подключается не больше `PC_ADMIN_SSH_CONCURRENCY`
+        сессий (общих с остальными опросами). Машины с `read_only` опрашиваются (команда чтения). Недоступная машина не
+        прерывает опрос: прежний снимок остаётся, причина записывается в состояние снимка машины и в аудит. Машины
+        без способа войти пропускаются с причиной `ssh_not_configured`; опрашивать некого — `409 conflict`.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "202":
+          description: Опрос запущен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshStarted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/ports/search:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [firewall]
+      operationId: searchPorts
+      summary: На каких машинах слушается порт
+      description: |
+        Машины, в сохранённых снимках которых порт `port` слушается (по снимкам, по SSH не ходит). Строка на каждую
+        слушающую точку: машина с одним портом на двух адресах даёт две строки. Порядок — по имени машины, IP,
+        протоколу, адресу. Ответственные за машины в ответ не попадают.
+      parameters:
+        - name: port
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 65535
+        - name: proto
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tcp, udp]
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница найденных машин.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PortMachineList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
 
   /v1/machines/{machine_id}/firewall:
     parameters:
@@ -673,29 +936,68 @@ paths:
     get:
       tags: [firewall]
       operationId: listFirewallRules
-      summary: Правила брандмауэра (этап б)
-      description: "Правила Windows Defender Firewall. **Заготовка: отвечает `501 not_implemented`.**"
+      summary: Профили и правила брандмауэра — последний сохранённый снимок (этап б)
+      description: |
+        Профили Windows Defender Firewall (Domain, Private, Public: включён ли, действия по умолчанию) и правила
+        (имя, направление, действие, включено, профили, протокол, локальные и удалённые порты, **имя файла**
+        программы без пути, группа), собранные последним удачным опросом (`…/firewall/refresh`); по SSH не ходит.
+        Машину ещё не опрашивали — `collected_at = null`, `profiles = []`, `items = []`. Фильтры: `direction`, `action`,
+        `enabled`, `q` — подстрока названия, группы или программы без учёта регистра. Порядок — по названию. Только
+        просмотр: правки правил в этой части нет.
+      parameters:
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [inbound, outbound]
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [allow, block]
+        - name: enabled
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: q
+          in: query
+          required: false
+          description: Часть названия правила, группы или программы (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
-          description: Правила.
+          description: Профили и страница правил.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FirewallRuleList"
+                $ref: "#/components/schemas/FirewallList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
     post:
       tags: [firewall]
       operationId: createFirewallRule
-      summary: Добавить правило брандмауэра (этап б)
+      summary: Добавить правило брандмауэра (следующий шаг)
       description: |
         Команда записи: в каталоге помечена как запись, требует `PC_ADMIN_WRITE_MODE=all`, подтверждения в панели и
-        машины без `read_only`. **Заготовка: отвечает `501 not_implemented`.**
+        машины без `read_only`. **Заготовка: отвечает `501 not_implemented` — правка правил брандмауэра
+        появится на следующем шаге.**
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Actor"
@@ -719,6 +1021,43 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "501":
           $ref: "#/components/responses/NotImplemented"
+
+  /v1/machines/{machine_id}/firewall/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [firewall]
+      operationId: refreshMachineFirewall
+      summary: Опросить брандмауэр одной машины по SSH
+      description: |
+        Выполняет команду каталога `firewall_rules` (чтение, срок команды до 60 с) и атомарно заменяет сохранённый
+        снимок профилей и правил машины. Недоступная машина — не ошибка запроса: `200`, прежний снимок остаётся,
+        причина в `error_code`. `409 conflict` — нет способа войти. Запись в аудит — `machine.firewall_refresh`, без
+        списков и значений. Предел снимка — 5000 правил на машину. Команда чтения: режимом записи и `read_only` не
+        ограничена.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Состояние снимка после опроса.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FirewallState"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
 
   /v1/machines/{machine_id}/software:
     parameters:
@@ -1748,10 +2087,120 @@ components:
         system:
           $ref: "#/components/schemas/SystemInfo"
 
+    PortCloseOption:
+      type: object
+      description: Допустимый способ закрыть порт (после проверки защитным списком).
+      required: [action, service_name]
+      properties:
+        action:
+          type: string
+          enum: [stop_service, stop_process]
+        service_name:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Имя службы для `stop_service`; для `stop_process` — `null`.
     Port:
       type: object
-      required: [protocol, address, port, process]
+      description: Слушающая точка машины. PID, командная строка и путь процесса не собираются.
+      required: [protocol, address, port, process, services, scope, close_options, close_blocked]
       properties:
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        address:
+          type: string
+          description: Локальный адрес (`0.0.0.0`, `::`, `127.0.0.1`, `::1`, `11.100.0.10`).
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        process:
+          type: string
+          description: Имя процесса, который слушает порт (без пути).
+        services:
+          type: array
+          description: Службы этого процесса (у `svchost` их может быть несколько).
+          items:
+            type: string
+        scope:
+          type: string
+          enum: [all, loopback, specific]
+          description: "`all` — все интерфейсы (`0.0.0.0`, `::`), `loopback` — только локально, `specific` — конкретный адрес."
+        close_options:
+          type: array
+          description: Как порт можно закрыть; пусто — нельзя (причина в `close_blocked`).
+          items:
+            $ref: "#/components/schemas/PortCloseOption"
+        close_blocked:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Причина отказа защитного списка; `null` — закрыть можно.
+    PortsState:
+      type: object
+      description: Состояние сохранённого снимка портов машины.
+      required: [machine_id, collected_at, count, truncated, error_code]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда собран сохранённый снимок (RFC 3339 UTC); `null` — ни одного удачного опроса.
+        count:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+          description: Снимок обрезан по пределу 5000 портов на машину.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему последний опрос не удался: `ssh_unreachable`, `ssh_auth_failed`, `host_key_mismatch`,
+            `command_timeout`, `script_failed`, `output_too_large`, `bad_output`, `ssh_not_configured`; `null` —
+            последний опрос удался или опросов не было. Прежний снимок при ошибке остаётся.
+    PortList:
+      type: object
+      description: Страница снимка портов и состояние снимка.
+      required: [machine_id, collected_at, count, truncated, error_code, items, next_cursor]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        count:
+          type: integer
+          minimum: 0
+          description: Сколько портов в сохранённом снимке (всего, не в странице).
+        truncated:
+          type: boolean
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Port"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+    PortMachine:
+      type: object
+      description: Слушающая точка на машине. Ответственный не входит в ответ.
+      required: [id, name, ip, group, protocol, address, port, process, scope]
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        name:
+          type: string
+        ip:
+          type: string
+        group:
+          type: [string, "null"]
+          x-go-type: "*string"
         protocol:
           type: string
           enum: [tcp, udp]
@@ -1763,16 +2212,105 @@ components:
           maximum: 65535
         process:
           type: string
-          description: Имя процесса, который слушает порт.
-    PortList:
+        scope:
+          type: string
+          enum: [all, loopback, specific]
+    PortMachineList:
       type: object
-      required: [items]
+      required: [items, next_cursor]
       properties:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/Port"
+            $ref: "#/components/schemas/PortMachine"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+    PortCloseRequest:
+      type: object
+      description: |
+        Какой порт и чем закрыть. `expected_process` — имя процесса из снимка: скрипт на машине сверяет его с
+        настоящим владельцем порта. PID не передаётся.
+      required: [protocol, port, expected_process, action]
+      properties:
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        expected_process:
+          type: string
+          minLength: 1
+          maxLength: 100
+        action:
+          type: string
+          enum: [stop_service, stop_process]
+        service_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Имя службы; обязательно для `stop_service`, для `stop_process` не передаётся.
+    PortCloseResult:
+      type: object
+      required: [machine_id, protocol, port, action, service_name, outcome]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        port:
+          type: integer
+        action:
+          type: string
+          enum: [stop_service, stop_process]
+        service_name:
+          type: [string, "null"]
+          x-go-type: "*string"
+        outcome:
+          type: string
+          enum: [closed, still_open, unknown]
+          description: |
+            `closed` — после остановки порт не слушается; `still_open` — порт слушается (служба могла
+            перезапуститься, порт держит другой процесс); `unknown` — остановка выполнена, повторное чтение портов не удалось.
+    ServiceStartRequest:
+      type: object
+      required: [service_name]
+      properties:
+        service_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+    ServiceStartResult:
+      type: object
+      required: [machine_id, service_name, state]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        service_name:
+          type: string
+        state:
+          type: string
+          enum: [started, already_running]
 
+    FirewallProfile:
+      type: object
+      description: Профиль брандмауэра Windows.
+      required: [profile, enabled, default_inbound, default_outbound]
+      properties:
+        profile:
+          type: string
+          enum: [domain, private, public]
+        enabled:
+          type: boolean
+        default_inbound:
+          type: string
+          enum: [allow, block, not_configured]
+        default_outbound:
+          type: string
+          enum: [allow, block, not_configured]
     FirewallRuleSpec:
       type: object
       required: [name, direction, action, protocol]
@@ -1800,9 +2338,15 @@ components:
           maxLength: 100
     FirewallRule:
       type: object
-      required: [name, direction, action, protocol, enabled]
+      description: |
+        Правило брандмауэра. Программа — только имя файла без пути. Пустая строка — не задано (любой порт,
+        любая программа, нет группы).
+      required: [name, display_name, direction, action, enabled, profile, protocol, local_ports, remote_ports, program, group]
       properties:
         name:
+          type: string
+          description: Внутреннее имя правила (уникально на машине).
+        display_name:
           type: string
         direction:
           type: string
@@ -1810,23 +2354,77 @@ components:
         action:
           type: string
           enum: [allow, block]
-        protocol:
-          type: string
-          enum: [tcp, udp, any]
-        local_port:
-          type: string
-        remote_address:
-          type: string
         enabled:
           type: boolean
-    FirewallRuleList:
+        profile:
+          type: string
+          description: "`any` или список через запятую из `domain`, `private`, `public`."
+        protocol:
+          type: string
+          description: "`tcp`, `udp`, `icmpv4`, `icmpv6`, `any` или номер протокола."
+        local_ports:
+          type: string
+          description: "Порты и диапазоны через запятую (`3389`, `8000-8010`), `any` — любые."
+        remote_ports:
+          type: string
+        program:
+          type: string
+          description: Имя исполняемого файла без пути.
+        group:
+          type: string
+    FirewallState:
       type: object
-      required: [items]
+      description: Состояние сохранённого снимка брандмауэра машины.
+      required: [machine_id, collected_at, count, truncated, error_code]
       properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        count:
+          type: integer
+          minimum: 0
+          description: Сколько правил в сохранённом снимке.
+        truncated:
+          type: boolean
+          description: Снимок обрезан по пределу 5000 правил на машину.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Причина неудачи последнего опроса (см. `PortsState`); `null` — удался или опросов не было.
+    FirewallList:
+      type: object
+      description: Профили, страница правил и состояние снимка.
+      required: [machine_id, collected_at, count, truncated, error_code, profiles, items, next_cursor]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        count:
+          type: integer
+          minimum: 0
+          description: Сколько правил в сохранённом снимке (всего, не в странице).
+        truncated:
+          type: boolean
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        profiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/FirewallProfile"
         items:
           type: array
           items:
             $ref: "#/components/schemas/FirewallRule"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
 
     SoftwareItem:
       type: object

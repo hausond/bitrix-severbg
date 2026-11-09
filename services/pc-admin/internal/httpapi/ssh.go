@@ -23,6 +23,11 @@ func who(ctx context.Context, actor string) remote.Who {
 	return remote.Who{Actor: actor, Caller: caller, RequestID: reqid.FromContext(ctx)}
 }
 
+// whoFrom собирает сведения о действии из шаблона записи аудита, который передаёт idempotent.
+func whoFrom(a domain.AuditRecord) remote.Who {
+	return remote.Who{Actor: a.Actor, Caller: a.Caller, RequestID: a.RequestID}
+}
+
 // GetInfo — настройки сервиса без секретов.
 func (s *Server) GetInfo(_ context.Context, _ gen.GetInfoRequestObject) (gen.GetInfoResponseObject, error) {
 	i := s.o.Info

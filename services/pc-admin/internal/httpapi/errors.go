@@ -108,6 +108,8 @@ func classifyRemote(err error) (spec, bool) {
 		unknown *remote.OutcomeUnknownError
 		verify  *remote.VerifyError
 		script  *remote.ScriptError
+		cmdErr  *remote.CommandError
+		confl   *remote.ConflictError
 		se      *sshx.Error
 	)
 	switch {
@@ -120,6 +122,14 @@ func classifyRemote(err error) (spec, bool) {
 	case errors.As(err, &script):
 		return spec{status: http.StatusBadGateway, code: problem.CodeUpstreamUnavailable, title: "Скрипт завершился с ошибкой",
 			detail: "скрипт установки ключа завершился с ошибкой; запись не выполнена, повтор безопасен"}, true
+	case errors.As(err, &confl):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния", detail: confl.Detail}, true
+	case errors.As(err, &cmdErr):
+		return spec{status: http.StatusBadGateway, code: problem.CodeUpstreamUnavailable, title: "Команда завершилась с ошибкой на машине",
+			detail: "команда не выполнена или не довела действие до конца; обновите порты и проверьте состояние машины"}, true
+	case errors.Is(err, remote.ErrPortsBulkRunning):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "опрос портов всех машин уже идёт"}, true
 	case errors.Is(err, remote.ErrNotConfigured):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "SSH не настроен: для способа входа этой машины у сервиса нет пароля или ключа"}, true

@@ -43,6 +43,12 @@ type Store interface {
 	ListSoftware(ctx context.Context, machineID string) ([]domain.SoftwareItem, error)
 	SoftwareVersions(ctx context.Context) ([]domain.SoftwareVersionRow, map[string]int, error)
 	SoftwareMachines(ctx context.Context, name string, version *string) ([]domain.SoftwareMachine, error)
+	// Порты и брандмауэр (этап б, часть 1): чтение сохранённых снимков.
+	GetPortsState(ctx context.Context, machineID string) (domain.PortsState, error)
+	ListPorts(ctx context.Context, machineID string) ([]domain.PortEntry, error)
+	PortMachines(ctx context.Context, port int, proto string) ([]domain.PortMachine, error)
+	GetFirewallState(ctx context.Context, machineID string) (domain.FirewallState, error)
+	ListFirewall(ctx context.Context, machineID string) ([]domain.FirewallProfile, []domain.FirewallRule, error)
 	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
 	CountLegacyPasswords(ctx context.Context) (int, error)
 }
@@ -55,6 +61,12 @@ type Remote interface {
 	RefreshSoftware(ctx context.Context, who remote.Who, m domain.Machine) (domain.SoftwareState, error)
 	RefreshAllSoftware(who remote.Who) (int, error)
 	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
+	// Порты и брандмауэр (этап б, часть 1): опросы (чтение) и команды записи.
+	RefreshPorts(ctx context.Context, who remote.Who, m domain.Machine) (domain.PortsState, error)
+	RefreshAllPorts(who remote.Who) (int, error)
+	RefreshFirewall(ctx context.Context, who remote.Who, m domain.Machine) (domain.FirewallState, error)
+	ClosePort(ctx context.Context, who remote.Who, m domain.Machine, req domain.PortCloseRequest) (domain.PortCloseOutcome, error)
+	StartService(ctx context.Context, who remote.Who, m domain.Machine, name string) (string, error)
 	// AutoInstall в фоне кладёт служебный ключ на только что добавленные машины (если включено настройкой).
 	AutoInstall(who remote.Who, machines []domain.Machine)
 }

@@ -19,8 +19,8 @@ var ErrSoftwareBulkRunning = errors.New("опрос ПО всех машин у�
 // codeSaveFailed — в аудите и метриках: ответ машины получен, но сохранить список не удалось.
 const codeSaveFailed = "save_failed"
 
-// softwarePoll — итог опроса ПО одной машины.
-type softwarePoll struct {
+// snapshotPoll — итог опроса ПО одной машины.
+type snapshotPoll struct {
 	// canceled — опрос прерван отменой контекста: список и состояние не менялись, аудита нет.
 	canceled bool
 	// code — причина неудачи; пусто — список заменён.
@@ -49,7 +49,7 @@ func (s *Service) RefreshSoftware(ctx context.Context, who Who, m domain.Machine
 // pollSoftware выполняет software_inventory и сохраняет результат: удачный ответ заменяет
 // список целиком, неудачный оставляет прежний и записывает код причины. Вывод скрипта,
 // названия программ и их число в журнал, аудит и метрики не попадают.
-func (s *Service) pollSoftware(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth, password string) (softwarePoll, error) {
+func (s *Service) pollSoftware(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth, password string) (snapshotPoll, error) {
 	start := s.o.Now()
 	res, runErr := s.o.Transport.Run(ctx, target(m, auth, password, m.SSHHostKeySHA256), catalog.SoftwareInventory.Script, nil)
 	s.pinHostKey(ctx, m, res)
@@ -66,20 +66,20 @@ func (s *Service) pollSoftware(ctx context.Context, who Who, m domain.Machine, a
 		}
 	}
 	if code == string(sshx.CodeCanceled) {
-		return softwarePoll{canceled: true}, nil
+		return snapshotPoll{canceled: true}, nil
 	}
 	saveErr := s.saveSoftware(context.WithoutCancel(ctx), m.ID, start, code, inv)
 	if saveErr != nil && !errors.Is(saveErr, store.ErrNotFound) {
 		s.o.Logger.ErrorContext(ctx, "список ПО машины не сохранён", "machine_id", m.ID, "request_id", who.RequestID)
 		s.observe(catalog.SoftwareInventory.Name, codeSaveFailed, start)
 		s.audit(ctx, who, m.ID, domain.ActionSoftwareRefresh, false, codeSaveFailed, "")
-		return softwarePoll{code: codeSaveFailed}, saveErr
+		return snapshotPoll{code: codeSaveFailed}, saveErr
 	}
 	s.observe(catalog.SoftwareInventory.Name, code, start)
 	s.audit(ctx, who, m.ID, domain.ActionSoftwareRefresh, code == "", code, "опрос установленного ПО")
 	s.o.Logger.InfoContext(ctx, "опрос ПО машины", "machine_id", m.ID, "ok", code == "", "error_code", code,
 		"request_id", who.RequestID)
-	return softwarePoll{code: code}, saveErr
+	return snapshotPoll{code: code}, saveErr
 }
 
 // saveSoftware заменяет список (code пуст) или записывает причину неудачи, не трогая список.

@@ -75,3 +75,33 @@ func (j jsonResponse) VisitSearchSoftwareResponse(w http.ResponseWriter) error {
 func (j jsonResponse) VisitListSoftwareMachinesResponse(w http.ResponseWriter) error {
 	return j.visit(w)
 }
+
+// VisitRefreshMachinePortsResponse пишет ответ.
+func (j jsonResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRefreshAllPortsResponse пишет ответ.
+func (j jsonResponse) VisitRefreshAllPortsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitSearchPortsResponse пишет ответ.
+func (j jsonResponse) VisitSearchPortsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRefreshMachineFirewallResponse пишет ответ.
+func (j jsonResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitCloseMachinePortResponse пишет ответ.
+func (j jsonResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitStartMachineServiceResponse пишет ответ.
+func (j jsonResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListMachinePortsResponse пишет ответ.
+func (j jsonResponse) VisitListMachinePortsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListFirewallRulesResponse пишет ответ.
+func (j jsonResponse) VisitListFirewallRulesResponse(w http.ResponseWriter) error { return j.visit(w) }

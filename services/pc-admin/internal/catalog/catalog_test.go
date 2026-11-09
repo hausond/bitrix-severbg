@@ -25,11 +25,22 @@ func newPublicKeyLine(t *testing.T) string {
 
 func TestCatalog_Commands(t *testing.T) {
 	cmds := All()
-	if len(cmds) != 3 || cmds[0].Name != "install_service_key" || cmds[1].Name != "software_inventory" || cmds[2].Name != "system_status" {
-		t.Fatalf("команды каталога: %+v", cmds)
+	var names []string
+	for _, c := range cmds {
+		names = append(names, c.Name)
 	}
-	if SystemStatus.Kind != Read || SoftwareInventory.Kind != Read || InstallServiceKey.Kind != Write {
-		t.Error("system_status и software_inventory — чтение, install_service_key — запись")
+	if got := strings.Join(names, ","); got != "firewall_rules,install_service_key,port_close,ports_listening,service_start,software_inventory,system_status" {
+		t.Fatalf("команды каталога: %s", got)
+	}
+	for _, c := range []Command{SystemStatus, SoftwareInventory, PortsListening, FirewallRules} {
+		if c.Kind != Read {
+			t.Errorf("%s — команда чтения", c.Name)
+		}
+	}
+	for _, c := range []Command{InstallServiceKey, PortClose, ServiceStart} {
+		if c.Kind != Write {
+			t.Errorf("%s — команда записи", c.Name)
+		}
 	}
 	for _, c := range cmds {
 		if got, ok := Lookup(c.Name); !ok || got.Name != c.Name {

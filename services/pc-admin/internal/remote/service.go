@@ -35,6 +35,8 @@ var (
 
 // Store — база сервиса (реализация — store.Store).
 type Store interface {
+	// Снимки портов и брандмауэра (этап б).
+	commandStore
 	ListMachines(ctx context.Context, f store.MachineFilter) ([]domain.Machine, error)
 	SaveStatus(ctx context.Context, st domain.MachineStatus) error
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
@@ -90,6 +92,8 @@ type Service struct {
 	running atomic.Bool
 	// swRunning — идёт фоновый опрос ПО всех машин (отдельный от опроса состояния).
 	swRunning atomic.Bool
+	// portsRunning — идёт фоновый опрос портов всех машин.
+	portsRunning atomic.Bool
 }
 
 // New создаёт сервис. Фоновые задачи живут, пока не вызван Close.

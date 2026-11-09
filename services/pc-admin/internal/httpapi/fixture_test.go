@@ -3,10 +3,12 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +66,119 @@ type sshFixture struct {
 	sw     []byte
 	swGate chan struct{}
 	swRuns atomic.Int64
+	// Порты и брандмауэр (шаг 10.14): ports — «слушающие точки» машин (nil — portsDefault), закрытие порта убирает
+	// точку; portsOut — готовый вывод скрипта вместо ports; fwOut — вывод firewall_rules (пусто — fwDefault);
+	// fwFail — скрипт firewall_rules завершается ошибкой; closeReply/startReply — ответ скриптов записи;
+	// closeKeep — после «stopped» порт остаётся (проверка still_open); writeDrop — обрыв при записи.
+	portsMu    sync.Mutex
+	ports      []fxPort
+	portsSet   bool
+	portsOut   string
+	portsGate  chan struct{}
+	portsRuns  atomic.Int64
+	fwOut      string
+	fwFail     bool
+	fwRuns     atomic.Int64
+	closeReply string
+	closeKeep  bool
+	closeRuns  atomic.Int64
+	closeArgs  map[string]string
+	startReply string
+	startRuns  atomic.Int64
+	startArgs  map[string]string
+	writeDrop  bool
+}
+
+// noiseLine — строка постороннего вывода перед JSON и перевод строки (скрипты на машинах шумят до ответа).
+const (
+	noiseLine = "noise before\n"
+	nl        = byte(10)
+)
+
+// fxPort — слушающая точка поддельной машины.
+type fxPort struct {
+	Proto    string   `json:"proto"`
+	Address  string   `json:"address"`
+	Port     int      `json:"port"`
+	PID      int      `json:"pid"`
+	Process  string   `json:"process"`
+	Services []string `json:"services"`
+}
+
+func portsDefault() []fxPort {
+	return []fxPort{
+		{"tcp", "0.0.0.0", 3389, 900, "svchost", []string{"TermService"}},
+		{"tcp", "0.0.0.0", 445, 4, "System", []string{}},
+		{"tcp", "0.0.0.0", 22, 700, "sshd", []string{"sshd"}},
+		{"tcp", "127.0.0.1", 8080, 1200, "myapp", []string{}},
+		{"tcp", "0.0.0.0", 135, 800, "svchost", []string{"RpcSs", "RpcEptMapper"}},
+		{"udp", "0.0.0.0", 123, 810, "svchost", []string{"W32Time"}},
+		{"tcp", "0.0.0.0", 9100, 1300, "spoolsv", []string{"Spooler"}},
+	}
+}
+
+// fwDefault — вывод скрипта брандмауэра по умолчанию: выдуманные правила.
+const fwDefault = `{"profiles":[{"profile":"Domain","enabled":true,"default_inbound":"Block","default_outbound":"Allow"},` +
+	`{"profile":"Private","enabled":true,"default_inbound":"Block","default_outbound":"Allow"},` +
+	`{"profile":"Public","enabled":false,"default_inbound":"Block","default_outbound":"Allow"}],` +
+	`"rules":[{"name":"{A1}","display_name":"Удалённый рабочий стол","direction":"Inbound","action":"Allow","enabled":true,"profile":"Domain, Private","protocol":"TCP","local_ports":"3389","remote_ports":"Any","program":"C:\\Users\\someone\\app.exe","group":"Remote Desktop"},` +
+	`{"name":"{B2}","display_name":"Block telnet","direction":"Outbound","action":"Block","enabled":false,"profile":"Any","protocol":"TCP","local_ports":"Any","remote_ports":"23","program":"Any","group":""}]}`
+
+func (s *sshFixture) setPorts(p []fxPort) {
+	s.portsMu.Lock()
+	s.ports, s.portsSet, s.portsOut = p, true, ""
+	s.portsMu.Unlock()
+}
+
+func (s *sshFixture) setPortsOut(out string) {
+	s.portsMu.Lock()
+	s.portsOut = out
+	s.portsMu.Unlock()
+}
+
+func (s *sshFixture) setPortsGate(g chan struct{}) {
+	s.portsMu.Lock()
+	s.portsGate = g
+	s.portsMu.Unlock()
+}
+
+// portsJSON — текущий вывод скрипта ports_listening.
+func (s *sshFixture) portsJSON() []byte {
+	s.portsMu.Lock()
+	defer s.portsMu.Unlock()
+	if s.portsOut != "" {
+		return []byte(s.portsOut)
+	}
+	p := s.ports
+	if !s.portsSet {
+		p = portsDefault()
+	}
+	b, _ := json.Marshal(struct {
+		Items []fxPort `json:"items"`
+	}{append([]fxPort{}, p...)})
+	return b
+}
+
+// dropPort убирает слушающую точку (порт закрыт остановкой).
+func (s *sshFixture) dropPort(proto string, port int) {
+	s.portsMu.Lock()
+	defer s.portsMu.Unlock()
+	if !s.portsSet {
+		s.ports, s.portsSet = portsDefault(), true
+	}
+	kept := s.ports[:0:0]
+	for _, e := range s.ports {
+		if !(e.Proto == proto && e.Port == port) {
+			kept = append(kept, e)
+		}
+	}
+	s.ports = kept
+}
+
+func (s *sshFixture) setWrite(closeReply, startReply string, keep, drop bool) {
+	s.mu.Lock()
+	s.closeReply, s.startReply, s.closeKeep, s.writeDrop = closeReply, startReply, keep, drop
+	s.mu.Unlock()
 }
 
 // softwareDefault — вывод скрипта инвентаризации по умолчанию: выдуманные программы.
@@ -134,6 +249,57 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 			sw = []byte(softwareDefault)
 		}
 		return sshxtest.Reply{Stdout: append([]byte("noise before\n"), append(sw, '\n')...)}
+	case strings.Contains(script, "# catalog:ports_listening"):
+		s.portsRuns.Add(1)
+		s.portsMu.Lock()
+		pg := s.portsGate
+		s.portsMu.Unlock()
+		if pg != nil {
+			<-pg
+		}
+		return sshxtest.Reply{Stdout: append([]byte(noiseLine), append(s.portsJSON(), nl)...)}
+	case strings.Contains(script, "# catalog:firewall_rules"):
+		s.fwRuns.Add(1)
+		s.mu.Lock()
+		out, fail := s.fwOut, s.fwFail
+		s.mu.Unlock()
+		if fail {
+			return sshxtest.Reply{Exit: 5, Stderr: []byte("Access is denied" + string(nl))}
+		}
+		if out == "" {
+			out = fwDefault
+		}
+		return sshxtest.Reply{Stdout: []byte(noiseLine + out + string(nl))}
+	case strings.Contains(script, "# catalog:port_close"):
+		s.closeRuns.Add(1)
+		s.mu.Lock()
+		reply, keep, drop := s.closeReply, s.closeKeep, s.writeDrop
+		s.closeArgs = params
+		s.mu.Unlock()
+		if drop {
+			return sshxtest.Reply{Drop: true}
+		}
+		if reply == "" {
+			reply = `{"status":"stopped"}`
+		}
+		if !keep && strings.Contains(reply, `"stopped"`) {
+			port, _ := strconv.Atoi(params["port"])
+			s.dropPort(params["protocol"], port)
+		}
+		return sshxtest.Reply{Stdout: []byte(noiseLine + reply + string(nl))}
+	case strings.Contains(script, "# catalog:service_start"):
+		s.startRuns.Add(1)
+		s.mu.Lock()
+		reply, drop := s.startReply, s.writeDrop
+		s.startArgs = params
+		s.mu.Unlock()
+		if drop {
+			return sshxtest.Reply{Drop: true}
+		}
+		if reply == "" {
+			reply = `{"status":"started"}`
+		}
+		return sshxtest.Reply{Stdout: []byte(noiseLine + reply + string(nl))}
 	case strings.Contains(script, "# catalog:system_status"):
 		if gate != nil {
 			<-gate

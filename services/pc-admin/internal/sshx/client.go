@@ -91,6 +91,22 @@ type Result struct {
 	HostKeySHA256 string
 }
 
+type limitsKey struct{}
+
+type limits struct {
+	timeout   time.Duration
+	maxOutput int
+}
+
+// WithLimits задаёт запуску собственные срок команды и предел вывода (ноль — общие из Config). Нужно
+// медленным командам каталога (брандмауэр) и командам с большим выводом.
+func WithLimits(ctx context.Context, timeout time.Duration, maxOutput int) context.Context {
+	if timeout <= 0 && maxOutput <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, limitsKey{}, limits{timeout: timeout, maxOutput: maxOutput})
+}
+
 // Runner запускает скрипт каталога на машине. Реализация — Client.
 type Runner interface {
 	Run(ctx context.Context, t Target, script string, params any) (Result, error)
@@ -309,10 +325,19 @@ func (c *Client) exec(ctx context.Context, client *ssh.Client, cmdline string, s
 	}
 	defer sess.Close()
 
-	cctx, cancel := context.WithTimeout(ctx, c.cfg.CmdTimeout)
+	timeout, maxOutput := c.cfg.CmdTimeout, c.cfg.MaxOutput
+	if l, ok := ctx.Value(limitsKey{}).(limits); ok {
+		if l.timeout > 0 {
+			timeout = l.timeout
+		}
+		if l.maxOutput > 0 {
+			maxOutput = l.maxOutput
+		}
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var tooLarge atomic.Bool
-	out := &capBuffer{max: c.cfg.MaxOutput, onFull: func() { tooLarge.Store(true); cancel() }}
+	out := &capBuffer{max: maxOutput, onFull: func() { tooLarge.Store(true); cancel() }}
 	errBuf := &capBuffer{max: maxStderr, onFull: func() {}}
 	sess.Stdin, sess.Stdout, sess.Stderr = bytes.NewReader(stdin), out, errBuf
 
