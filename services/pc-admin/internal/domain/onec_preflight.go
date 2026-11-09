@@ -36,7 +36,6 @@ type PreflightFacts struct {
 	FreeBytes     int64 `json:"free_bytes"`
 	ClientRunning bool  `json:"client_running"`
 	ServerRunning bool  `json:"server_running"`
-	RebootPending bool  `json:"reboot_pending"`
 	MSIBusy       bool  `json:"msi_busy"`
 }
 
@@ -69,7 +68,6 @@ func (f PreflightFacts) Checks(required int64) []PreflightCheck {
 		{Code: UpdErrUnsupportedOS, OK: f.OS64 && f.SmbMapping, Detail: osDetail(f)},
 		{Code: UpdErrServerPresent, OK: !f.ServerRunning},
 		{Code: UpdErrApplicationRunning, OK: !f.ClientRunning},
-		{Code: UpdErrRebootPending, OK: !f.RebootPending},
 		{Code: UpdErrInstallerBusy, OK: !f.MSIBusy},
 		disk,
 	}

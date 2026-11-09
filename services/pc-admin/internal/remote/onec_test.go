@@ -187,7 +187,7 @@ func TestOnecWrite_CancelIsNotAFailureOfTheMachine(t *testing.T) {
 func TestOnecPreflightAndStatus_Read(t *testing.T) {
 	// Чтение выполняется и при выключенной записи.
 	facts := `{"os_build":19045,"os64":true,"smb_mapping":true,"free_bytes":1000,"client_running":true,"server_running":false,` +
-		`"reboot_pending":false,"msi_busy":false}` + "\n"
+		`"msi_busy":false}` + "\n"
 	tr := &fakeTransport{canAuth: true, res: sshx.Result{Stdout: []byte(facts)}}
 	s := newService(t, tr, domain.WriteOff)
 	f, err := s.OnecPreflight(context.Background(), machine(true))

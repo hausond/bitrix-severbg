@@ -214,7 +214,6 @@ var refusalDetails = map[string]string{
 	domain.UpdErrSMBCredentialsConflict: "на машине уже есть подключение к этому серверу под другой учётной записью",
 	domain.UpdErrMachineOffline:         "машина не в сети по последнему опросу",
 	domain.UpdErrApplicationRunning:     "на машине запущен клиент 1С",
-	domain.UpdErrRebootPending:          "на машине ожидается перезагрузка",
 	domain.UpdErrDiskSpace:              "на системном диске машины не хватает места",
 	domain.UpdErrInstallerBusy:          "на машине выполняется другая установка",
 	domain.UpdErrServerPresent:          "на машине работает сервер 1С: сервис его не трогает",

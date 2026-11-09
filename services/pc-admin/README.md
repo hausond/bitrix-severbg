@@ -388,7 +388,7 @@ Windows-1251 не поддерживается: Excel сохраняет «CSV U
   манифеста или копировании на машине хранится только в памяти: после перезапуска сервис сделает ещё одну попытку.
   Отказ записывается в аудит одной записью от `system`.
 - **Коды `409`:** `reference_unknown`, `manifest_not_ready`, `smb_auth_failed`, `machine_offline`,
-  `application_running` (запущен клиент 1С), `onec_server_present` (сервер 1С сервис не трогает), `reboot_pending`,
+  `application_running` (запущен клиент 1С), `onec_server_present` (сервер 1С сервис не трогает),
   `disk_space` (свободно не меньше трёх размеров дистрибутива и не меньше 2 ГБ), `installer_busy`, `unsupported_os`,
   `smb_credentials_conflict`, `update_in_progress`, `outcome_unknown_unresolved`, `onec_not_configured`.
 - **Аудит:** `onec.update` — «начато» (актор, машина, режим) и итог: `ok` — выполнено, `error` — `failed` или

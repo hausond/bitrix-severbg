@@ -79,11 +79,6 @@ func TestRequest_Refusals(t *testing.T) {
 			e.rem.preflight = func() (domain.PreflightFacts, error) { f := goodFacts(); f.ServerRunning = true; return f, nil }
 			return e.addMachine(m1, nil, false)
 		}, domain.UpdErrServerPresent, true},
-		{"ожидается перезагрузка", func(e *env) domain.Machine {
-			e.ready()
-			e.rem.preflight = func() (domain.PreflightFacts, error) { f := goodFacts(); f.RebootPending = true; return f, nil }
-			return e.addMachine(m1, nil, false)
-		}, domain.UpdErrRebootPending, true},
 		{"другая установка MSI", func(e *env) domain.Machine {
 			e.ready()
 			e.rem.preflight = func() (domain.PreflightFacts, error) { f := goodFacts(); f.MSIBusy = true; return f, nil }
@@ -192,7 +187,6 @@ func TestRequest_StageOnlyIgnoresRunningClient(t *testing.T) {
 	e.rem.preflight = func() (domain.PreflightFacts, error) {
 		f := goodFacts()
 		f.ClientRunning = true
-		f.RebootPending = true
 		return f, nil
 	}
 	acc := e.request(m, true)
@@ -245,7 +239,7 @@ func TestPreflight_ReportsSizesAndChecks(t *testing.T) {
 	}
 	for _, want := range []string{domain.UpdErrReferenceUnknown, domain.UpdErrManifestNotReady, domain.UpdErrSMBAuthFailed,
 		domain.UpdErrMachineOffline, domain.UpdErrInProgress, domain.UpdErrUnknownUnresolved, domain.UpdErrUnsupportedOS,
-		domain.UpdErrServerPresent, domain.UpdErrApplicationRunning, domain.UpdErrRebootPending, domain.UpdErrInstallerBusy,
+		domain.UpdErrServerPresent, domain.UpdErrApplicationRunning, domain.UpdErrInstallerBusy,
 		domain.UpdErrDiskSpace} {
 		if ok, found := codes[want]; !found || !ok {
 			t.Errorf("проверка %s: найдена=%v ok=%v", want, found, ok)

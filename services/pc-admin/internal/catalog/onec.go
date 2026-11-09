@@ -35,7 +35,7 @@ var (
 	// OnecPreflight — факты о машине перед обновлением (чтение).
 	OnecPreflight = Command{
 		Name: "onec_preflight", Kind: Read,
-		Description: "факты о машине перед обновлением 1С: ОС, свободное место, процессы 1С, ожидающая перезагрузка, другая установка MSI",
+		Description: "факты о машине перед обновлением 1С: ОС, свободное место, процессы 1С, другая установка MSI",
 		Script:      onecPreflightScript, Timeout: 45 * time.Second, MaxOutput: 16 << 10,
 	}
 	// OnecStage — копирование дистрибутива с обменки и сверка sha256 (запись; срок задаёт PC_ADMIN_1C_STAGE_TIMEOUT).

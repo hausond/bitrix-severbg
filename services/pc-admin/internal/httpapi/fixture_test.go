@@ -104,7 +104,7 @@ type sshFixture struct {
 
 // onecFactsDefault — исправная машина для onec_preflight: 64-разрядная ОС, 100 ГБ свободно, всё остальное в порядке.
 const onecFactsDefault = `{"os_build":19045,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":false,` +
-	`"server_running":false,"reboot_pending":false,"msi_busy":false}`
+	`"server_running":false,"msi_busy":false}`
 
 // noiseLine — строка постороннего вывода перед JSON и перевод строки (скрипты на машинах шумят до ответа).
 const (

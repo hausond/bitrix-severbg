@@ -72,7 +72,6 @@ const (
 	UpdErrSMBUnreachable         = OneCErrUnreachable
 	UpdErrMachineOffline         = "machine_offline"
 	UpdErrApplicationRunning     = "application_running"
-	UpdErrRebootPending          = "reboot_pending"
 	UpdErrDiskSpace              = "disk_space"
 	UpdErrInstallerBusy          = "installer_busy"
 	UpdErrServerPresent          = "onec_server_present"

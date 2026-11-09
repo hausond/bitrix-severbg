@@ -1,7 +1,7 @@
 # catalog:onec_preflight
 # Чтение: факты о машине перед обновлением платформы 1С. Ничего не меняет. Только Windows PowerShell 5.1.
 # Результат - один JSON: os_build, os64, smb_mapping, free_bytes (системный диск, -1 - не прочитано), client_running,
-# server_running, reboot_pending, msi_busy. Имён процессов и путей в результате нет: решение принимает сервис.
+# server_running, msi_busy. Имён процессов и путей в результате нет: решение принимает сервис.
 param($P)
 $ErrorActionPreference = 'Stop'
 
@@ -27,13 +27,6 @@ foreach ($n in @('1cv8', '1cv8c', '1cv8s', '1cv8ctl')) { if ($running.ContainsKe
 $server = $false
 foreach ($n in @('ragent', 'rphost', 'rmngr')) { if ($running.ContainsKey($n)) { $server = $true } }
 
-# Ожидающая перезагрузка: CBS, Windows Update, отложенные операции с файлами.
-$reboot = $false
-if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reboot = $true }
-if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reboot = $true }
-$pfro = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
-if (@($pfro | Where-Object { $_ }).Count -gt 0) { $reboot = $true }
-
 # Другая установка MSI: движок держит мьютекс Global\_MSIExecute. Не открылся по другой причине - считаем занятым.
 $msiBusy = $false
 $mutex = $null
@@ -50,5 +43,5 @@ try {
 
 [ordered]@{
     os_build = $build; os64 = $os64; smb_mapping = $smb; free_bytes = $free
-    client_running = $client; server_running = $server; reboot_pending = $reboot; msi_busy = $msiBusy
+    client_running = $client; server_running = $server; msi_busy = $msiBusy
 }
