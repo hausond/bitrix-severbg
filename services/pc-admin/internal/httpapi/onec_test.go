@@ -281,15 +281,6 @@ func TestOnec_MachinesValidation(t *testing.T) {
 	}
 }
 
-func TestOnec_UpdateIsStub(t *testing.T) {
-	f := newFixtureOpts(t, fixtureOpts{withOneC: true})
-	id := f.addMachine(t, "11.100.0.70")
-	r := f.do(t, call{method: "POST", path: "/v1/machines/" + id + "/onec/update", headers: write("panel:machine:" + id + ":onec-update:1")})
-	if r.status != 501 || r.json(t)["code"] != "not_implemented" {
-		t.Errorf("%d %s", r.status, r.body)
-	}
-}
-
 func TestOnec_NoSecretsAnywhere(t *testing.T) {
 	f := newFixtureOpts(t, fixtureOpts{withOneC: true})
 	f.share.Set(onecFile("setup_8_3_27_2342.rar"))

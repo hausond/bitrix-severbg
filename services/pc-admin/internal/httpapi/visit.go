@@ -123,3 +123,16 @@ func (j jsonResponse) VisitCheckOnecResponse(w http.ResponseWriter) error { retu
 
 // VisitUpdateMachineOnecResponse пишет ответ.
 func (j jsonResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetMachineOnecPreflightResponse пишет ответ.
+func (j jsonResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetMachineOnecUpdateResponse пишет ответ.
+func (j jsonResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListOnecUpdatesResponse пишет ответ.
+func (j jsonResponse) VisitListOnecUpdatesResponse(w http.ResponseWriter) error { return j.visit(w) }

@@ -8,6 +8,7 @@ import (
 	"bitrix-auto/libs/go/reqid"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
+	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
@@ -69,6 +70,8 @@ func classify(err error) spec {
 		re *replayedError
 		ge *domain.GuardError
 		ni *notImplementedError
+		ru *onecupdate.RefusedError
+		nu noUpdateError
 	)
 	if sp, ok := classifyRemote(err); ok {
 		return sp
@@ -94,6 +97,10 @@ func classify(err error) spec {
 		return spec{status: re.status, code: re.code, title: "Повтор запроса", detail: re.detail}
 	case errors.As(err, &ge):
 		return spec{status: http.StatusForbidden, code: problem.CodeForbiddenByGuard, title: "Действие запрещено защитой", detail: ge.Reason}
+	case errors.As(err, &ru):
+		return refusalSpec(ru.Code)
+	case errors.As(err, &nu):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("onec_update"), title: "Задач обновления нет", detail: nu.Error()}
 	case errors.As(err, &ni):
 		return spec{status: http.StatusNotImplemented, code: CodeNotImplemented, title: "Не реализовано", detail: ni.detail}
 	}
@@ -109,6 +116,7 @@ func classifyRemote(err error) (spec, bool) {
 		verify  *remote.VerifyError
 		script  *remote.ScriptError
 		cmdErr  *remote.CommandError
+		runErr  *remote.RunError
 		confl   *remote.ConflictError
 		se      *sshx.Error
 	)
@@ -127,6 +135,8 @@ func classifyRemote(err error) (spec, bool) {
 	case errors.As(err, &cmdErr):
 		return spec{status: http.StatusBadGateway, code: problem.CodeUpstreamUnavailable, title: "Команда завершилась с ошибкой на машине",
 			detail: "команда не выполнена или не довела действие до конца; обновите порты и проверьте состояние машины"}, true
+	case errors.As(err, &runErr):
+		return sshSpec(sshx.Code(runErr.Code)), true
 	case errors.Is(err, remote.ErrPortsBulkRunning):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "опрос портов всех машин уже идёт"}, true

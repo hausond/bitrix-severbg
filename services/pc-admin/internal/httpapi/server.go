@@ -107,8 +107,10 @@ type Options struct {
 	Remote Remote
 	// OneC — контроль версий 1С (шаг 10.16a); nil — функция выключена.
 	OneC OneC
-	Info Info
-	Auth *bearer.Authenticator
+	// OneCUpdate — обновление платформы 1С на машинах (шаг 10.16b); nil — функция выключена.
+	OneCUpdate OneCUpdater
+	Info       Info
+	Auth       *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
@@ -152,6 +154,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	if o.OneC == nil {
 		o.OneC = disabledOneC{}
 	}
+	if o.OneCUpdate == nil {
+		o.OneCUpdate = disabledUpdater{}
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -170,7 +175,7 @@ func NewHandler(o Options) (http.Handler, error) {
 		BaseRouter:       mux,
 		ErrorHandlerFunc: s.paramError,
 	})
-	var h http.Handler = mux
+	var h http.Handler = s.strictOnecBody(mux)
 	h = s.limitBody(h)
 	h = s.authV1(h)
 	h = s.observe(h)

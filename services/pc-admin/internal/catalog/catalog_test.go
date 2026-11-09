@@ -29,15 +29,15 @@ func TestCatalog_Commands(t *testing.T) {
 	for _, c := range cmds {
 		names = append(names, c.Name)
 	}
-	if got := strings.Join(names, ","); got != "firewall_rules,install_service_key,port_close,ports_listening,service_start,software_inventory,system_status" {
+	if got := strings.Join(names, ","); got != "firewall_rules,install_service_key,onec_cleanup,onec_install_start,onec_job_status,onec_preflight,onec_stage,port_close,ports_listening,service_start,software_inventory,system_status" {
 		t.Fatalf("команды каталога: %s", got)
 	}
-	for _, c := range []Command{SystemStatus, SoftwareInventory, PortsListening, FirewallRules} {
+	for _, c := range []Command{SystemStatus, SoftwareInventory, PortsListening, FirewallRules, OnecPreflight, OnecJobStatus} {
 		if c.Kind != Read {
 			t.Errorf("%s — команда чтения", c.Name)
 		}
 	}
-	for _, c := range []Command{InstallServiceKey, PortClose, ServiceStart} {
+	for _, c := range []Command{InstallServiceKey, PortClose, ServiceStart, OnecStage, OnecInstallStart, OnecCleanup} {
 		if c.Kind != Write {
 			t.Errorf("%s — команда записи", c.Name)
 		}

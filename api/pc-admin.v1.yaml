@@ -32,8 +32,16 @@ info:
     **Контроль версий 1С (шаг 10.16a).** Сервис читает с SMB-обменки (только чтение) каталог с дистрибутивами
     платформы 1С:Предприятие, определяет эталонную — самую новую — версию (`GET /v1/onec`, проверка по таймеру и
     вручную `POST /v1/onec/check`) и сравнивает с ней версии платформы на машинах, взятые из сохранённых списков ПО
-    (`GET /v1/onec/machines`). На машинах и на обменке ничего не меняется. Обновление платформы на машине
-    (`POST /v1/machines/{machine_id}/onec/update`) — шаг 10.16b, пока `501 not_implemented`.
+    (`GET /v1/onec/machines`). На обменке ничего не меняется никогда (учётная запись только на чтение).
+
+    **Обновление платформы 1С (шаг 10.16b).** Запись на машинах. Ставится всегда текущий эталон (версию, пути и
+    учётные данные запрос не принимает): `GET /v1/machines/{machine_id}/onec/preflight` — проверки готовности машины
+    (чтение), `POST /v1/machines/{machine_id}/onec/update` — задача «подготовить» (`stage_only`) или «обновить»,
+    `GET …/onec/update` и `GET /v1/onec/updates` — задачи. Новая платформа ставится рядом со старыми, старые версии не
+    удаляются, перезагрузка не выполняется (код 3010/1641 — «успешно, требуется перезагрузка»). Дистрибутив машина
+    тянет с обменки сама (временное подключение на время копирования), целостность — по манифесту sha256, который
+    сервис один раз считает для каждой эталонной версии. Первый же отказ учётной записи обменки с любой машины
+    останавливает все обновления и автопроверки до ручной проверки обменки (`POST /v1/onec/check`).
 
     **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
     (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
@@ -83,7 +91,7 @@ tags:
   - name: software
     description: Этап г — инвентаризация установленного ПО (чтение); этап в — установка ПО (пока 501).
   - name: onec
-    description: Шаг 10.16a — эталонная версия платформы 1С на SMB-обменке и контроль версий на машинах (только чтение); обновление — шаг 10.16b (пока 501).
+    description: Шаги 10.16a–b — эталонная версия платформы 1С на SMB-обменке, контроль версий на машинах и обновление платформы (запись на машинах).
   - name: scans
     description: Этап д — скан сети (пока 501).
   - name: files
@@ -1497,33 +1505,179 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
-  /v1/machines/{machine_id}/onec/update:
+  /v1/machines/{machine_id}/onec/preflight:
     parameters:
       - $ref: "#/components/parameters/RequestID"
       - $ref: "#/components/parameters/MachineID"
-    post:
+    get:
       tags: [onec]
-      operationId: updateMachineOnec
-      summary: Обновить платформу 1С на машине (шаг 10.16b)
+      operationId: getMachineOnecPreflight
+      summary: Проверка готовности машины к обновлению 1С (шаг 10.16b)
       description: |
-        Команда записи. **Заготовка: отвечает `501 not_implemented`** — обновление появится в шаге 10.16b.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - $ref: "#/components/parameters/Actor"
+        **Чтение по SSH** (каталог: `onec_preflight`), на машине ничего не меняется; режимом записи и `read_only` не
+        ограничено. Каждая проверка названа кодом причины, по которому её отказ превращается в `409` при запуске
+        обновления: `reference_unknown` (эталон известен), `manifest_not_ready` (манифест эталонной версии готов),
+        `smb_auth_failed` (обмен не остановлен после отказа учётной записи), `unsupported_os` (64-разрядная Windows с
+        командлетом `New-SmbMapping`), `disk_space` (свободно не меньше трёх размеров дистрибутива и не меньше 2 ГБ),
+        `application_running` (нет процессов клиента 1С), `onec_server_present` (нет серверных процессов 1С: сервер 1С
+        сервис не трогает), `reboot_pending` (нет ожидающей перезагрузки), `installer_busy` (нет другой установки MSI).
+        `ready` — все проверки пройдены. `already_current` сообщает, что эталонная платформа уже стоит. Недоступная
+        машина — `502 ssh_unreachable` и т. п. Тот же набор проверок повторно выполняется перед установкой.
       responses:
-        "202":
-          description: Обновление принято.
+        "200":
+          description: Результат проверок (в том числе непройденных).
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OnecUpdate"
+                $ref: "#/components/schemas/OnecPreflight"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "501":
-          $ref: "#/components/responses/NotImplemented"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/machines/{machine_id}/onec/update:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [onec]
+      operationId: getMachineOnecUpdate
+      summary: Последняя задача обновления 1С на машине (шаг 10.16b)
+      description: Только база сервиса. Задач у машины не было — `404 onec_update_not_found`.
+      responses:
+        "200":
+          description: Последняя задача.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecUpdateJob"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [onec]
+      operationId: updateMachineOnec
+      summary: Обновить платформу 1С на машине (шаг 10.16b)
+      description: |
+        **Запись на машине** (каталог: `onec_stage`, `onec_install_start`, `onec_cleanup`). Ставится всегда текущий
+        эталон; версия, пути, ссылки и учётные данные в теле **не принимаются** (лишнее поле — `400`). Порядок:
+        защита (`PC_ADMIN_WRITE_MODE=all`, машина без `read_only`, иначе `403 forbidden_by_guard`) → эталон известен,
+        манифест готов, обмен не остановлен → машина онлайн по последнему состоянию → платформа эталонной версии уже
+        стоит (`200 already_current`, ничего не делается) → проверки готовности (`409`, причина в `code`, на машине
+        ничего не менялось) → запись «начато» в аудит → задача принята (`202`). Дальше задача идёт в фоне:
+        проверка → копирование дистрибутива с обменки (машина сама подключается к ней отдельной учётной записью только
+        на чтение) → проверка sha256 каждого файла → установка рядом со старыми версиями (отдельный от SSH-сеанса
+        процесс на машине) → проверка по списку ПО → очистка. `stage_only = true` — только копирование и проверка
+        хэшей, без установки. Автоматической перезагрузки нет: код возврата 3010 или 1641 — `succeeded` с
+        `reboot_required = true`. Одна активная задача на машину; число одновременных задач ограничено
+        (`PC_ADMIN_1C_UPDATE_CONCURRENCY`). Недоступность машины в ходе установки (перезагрузка, обрыв сети) — не
+        провал: опрос продолжается до предела, затем задача получает состояние `unknown` (повторять вслепую
+        запрещено; новая задача допускается, когда список ПО машины прочитан после неё). Логи установщика остаются на
+        машине (`%ProgramData%\bitrix-auto\onec\logs\<job_id>.log`) и в сервис не копируются.
+
+        Коды `409` (поле `code` ответа): `reference_unknown`, `manifest_not_ready`, `smb_auth_failed`,
+        `machine_offline`, `application_running`, `reboot_pending`, `disk_space`, `installer_busy`,
+        `onec_server_present`, `unsupported_os`, `smb_credentials_conflict`, `update_in_progress`,
+        `outcome_unknown_unresolved`, `onec_not_configured`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecUpdateRequest"
+      responses:
+        "200":
+          description: Эталонная платформа уже установлена, задача не создана.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecUpdateCurrent"
+        "202":
+          description: Задача принята.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecUpdateJob"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/onec/updates:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: listOnecUpdates
+      summary: Задачи обновления 1С (шаг 10.16b)
+      description: Последние сверху. Только база сервиса.
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: Только задачи в этом состоянии.
+          schema:
+            $ref: "#/components/schemas/OnecUpdateState"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница задач.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecUpdateList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
 
   /v1/machines/{machine_id}/files:
     parameters:
@@ -3016,6 +3170,12 @@ components:
           $ref: "#/components/schemas/OnecReference"
         summary:
           $ref: "#/components/schemas/OnecSummary"
+        manifest:
+          $ref: "#/components/schemas/OnecManifest"
+        active_updates:
+          type: integer
+          minimum: 0
+          description: Сколько задач обновления сейчас в очереди или выполняется (шаг 10.16b).
     OnecInstall:
       type: object
       description: Установленная платформа 1С.
@@ -3062,6 +3222,8 @@ components:
           x-go-type: "*string"
           format: date-time
           description: Когда собран список ПО, по которому считан статус (RFC 3339 UTC); `null` — списка нет.
+        last_update:
+          $ref: "#/components/schemas/OnecUpdateJob"
     OnecMachineList:
       type: object
       required: [items, next_cursor]
@@ -3086,13 +3248,183 @@ components:
           description: Код причины неудачи (см. `OnecReference.error_code`); `null` при `ok`.
         reference:
           $ref: "#/components/schemas/OnecReference"
-    OnecUpdate:
+    OnecUpdateState:
+      type: string
+      enum: [queued, running, succeeded, failed, unknown]
+      description: |
+        `queued` — ждёт свободного места среди одновременных задач; `running` — выполняется (фаза — `phase`);
+        `succeeded` — готово (см. `verified`, `reboot_required`); `failed` — не выполнена, причина в `error_code`;
+        `unknown` — исход неясен (машина не отвечала дольше предела): сначала проверить состояние машины.
+    OnecUpdatePhase:
+      type: string
+      enum: [queued, preflight, stage, install, verify, cleanup, done]
+      description: |
+        Фаза задачи: `preflight` — проверка, `stage` — копирование дистрибутива и проверка хэшей, `install` —
+        установка на машине, `verify` — проверка результата по списку ПО, `cleanup` — очистка.
+    OnecUpdateRequest:
       type: object
-      description: Заготовка шага 10.16b.
-      required: [status]
+      description: |
+        Версия, пути, ссылки и учётные данные не принимаются: ставится текущий эталон. Лишнее поле — `400`.
+      properties:
+        stage_only:
+          type: boolean
+          default: false
+          description: Только скопировать и проверить дистрибутив, без установки.
+    OnecUpdateCurrent:
+      type: object
+      description: Эталонная платформа уже установлена, задача не создавалась.
+      required: [status, version]
       properties:
         status:
           type: string
+          enum: [already_current]
+        version:
+          type: string
+    OnecUpdateJob:
+      type: object
+      description: Задача обновления платформы 1С на машине. Логи установщика в задачу не копируются.
+      required: [id, machine_id, version, mode, state, phase, created_at, started_at, finished_at, exit_code,
+                 error_code, warning, reboot_required, verified, actor]
+      properties:
+        id:
+          type: string
+          description: Идентификатор задачи (32 шестнадцатеричных знака); он же имя файлов на машине.
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        version:
+          type: string
+          description: Версия платформы «8.x.y.z» (эталон на момент создания задачи).
+        mode:
+          type: string
+          enum: [stage_only, install]
+        state:
+          $ref: "#/components/schemas/OnecUpdateState"
+        phase:
+          $ref: "#/components/schemas/OnecUpdatePhase"
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        exit_code:
+          type: [integer, "null"]
+          x-go-type: "*int"
+          description: Код возврата установщика (0, 3010, 1641 — успех); `null` — установка не запускалась или не завершилась.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Причина неудачи: коды предпроверок (см. `POST …/onec/update`), `hash_mismatch`, `smb_auth_failed`,
+            `smb_credentials_conflict`, `smb_unreachable`, `unsupported_os`, `installer_failed` (код — в `exit_code`),
+            `install_not_started`, `stage_failed`, `service_restarted`, `ssh_unreachable`, `ssh_auth_failed`,
+            `command_timeout`, `host_key_mismatch`, `bad_output`, `install_timeout` (для `unknown`).
+        warning:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Предупреждение при `succeeded`: `version_not_listed` — установщик вернул успех, но эталонной версии нет в
+            списке ПО; `verify_failed` — список ПО прочитать не удалось.
+        reboot_required:
+          type: boolean
+          description: Установщик просит перезагрузку (3010/1641); сервис её не выполняет.
+        verified:
+          type: [boolean, "null"]
+          x-go-type: "*bool"
+          description: Эталонная версия появилась в списке ПО машины; `null` — проверка не проводилась (`stage_only`, неудача).
+        actor:
+          type: string
+          description: Логин администратора панели, запустившего задачу.
+    OnecUpdateList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecUpdateJob"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+    OnecPreflightCheck:
+      type: object
+      required: [code, ok]
+      properties:
+        code:
+          type: string
+          description: Код причины, который получит `409` при запуске обновления, если проверка не пройдена.
+        ok:
+          type: boolean
+        detail:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Короткое пояснение без путей и имён процессов (например, `free_gb=3`).
+    OnecPreflight:
+      type: object
+      required: [machine_id, version, ready, already_current, checks, distribution_bytes, required_free_bytes, free_bytes]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        version:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Эталонная версия; `null` — не определена.
+        ready:
+          type: boolean
+          description: Все проверки пройдены.
+        already_current:
+          type: boolean
+          description: Эталонная платформа уже стоит на машине (по последнему списку ПО).
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecPreflightCheck"
+        distribution_bytes:
+          type: [integer, "null"]
+          x-go-type: "*int64"
+          format: int64
+          description: Размер дистрибутива по манифесту; `null` — манифест не готов.
+        required_free_bytes:
+          type: integer
+          format: int64
+        free_bytes:
+          type: [integer, "null"]
+          x-go-type: "*int64"
+          format: int64
+          description: Свободно на системном диске машины; `null` — не прочитано.
+    OnecManifest:
+      type: object
+      description: Манифест целостности эталонной версии (sha256 каждого файла дистрибутива), один на версию.
+      required: [version, state, error_code, files, bytes, built_at]
+      properties:
+        version:
+          type: string
+        state:
+          type: string
+          enum: [pending, ready, failed]
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Для `failed`: `distribution_is_archive` (на обменке только архив), `manifest_too_large`, `manifest_empty`,
+            `unsafe_name`, `no_installer` (в корне каталога нет ровно одного `.msi` и `1049.mst`), `smb_unreachable`,
+            `smb_auth_failed`, `smb_path_not_found`, `read_failed`.
+        files:
+          type: integer
+          minimum: 0
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        built_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
     ScanSpec:
       type: object
       required: [cidr]

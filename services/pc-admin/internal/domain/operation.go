@@ -18,6 +18,8 @@ const (
 	OpStartService Operation = "startMachineService"
 	// OpCheckOnec — ручная проверка обменки 1С (шаг 10.16a, только чтение).
 	OpCheckOnec Operation = "checkOnec"
+	// OpUpdateOnec — задача обновления платформы 1С на машине (шаг 10.16b, запись на машине).
+	OpUpdateOnec Operation = "updateMachineOnec"
 )
 
 // Действия в журнале аудита.
@@ -44,8 +46,11 @@ const (
 	ActionOneCCheck      = "onec.check"
 	ActionOneCReference  = "onec.reference_change"
 	ActionOneCAutoPaused = "onec.auto_check_paused"
-	ActionInstallKey     = "machine.install_key"
-	ActionForgetHostKey  = "machine.forget_host_key"
+	// Обновление платформы 1С (шаг 10.16b): «начато» до выполнения и результат после — актор, машина, версия, режим,
+	// код результата, id задачи; без путей, учётных данных и логов. Проверка готовности (чтение) в аудит не пишется.
+	ActionOneCUpdate    = "onec.update"
+	ActionInstallKey    = "machine.install_key"
+	ActionForgetHostKey = "machine.forget_host_key"
 )
 
 // Результат действия в журнале аудита.

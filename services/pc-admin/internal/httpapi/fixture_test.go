@@ -23,6 +23,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/onec"
 	"bitrix-auto/services/pc-admin/internal/onec/onectest"
+	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/secretbox"
@@ -56,6 +57,7 @@ type fixtureOpts struct {
 	noSecretKey  bool             // ключ шифрования паролей машин не задан
 	polling      *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
 	withOneC     bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
+	withUpdate   bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -93,9 +95,16 @@ type sshFixture struct {
 	startRuns  atomic.Int64
 	startArgs  map[string]string
 	writeDrop  bool
+	// Обновление 1С (шаг 10.16b): onecFacts — ответ onec_preflight (пусто — onecFactsDefault), onecRuns — сколько раз запускали.
+	onecFacts string
+	onecRuns  atomic.Int64
 	// sched — планировщик автоопроса теста (nil — не запущен): отсюда берётся last_tick_at.
 	sched atomic.Pointer[poller.Scheduler]
 }
+
+// onecFactsDefault — исправная машина для onec_preflight: 64-разрядная ОС, 100 ГБ свободно, всё остальное в порядке.
+const onecFactsDefault = `{"os_build":19045,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":false,` +
+	`"server_running":false,"reboot_pending":false,"msi_busy":false}`
 
 // noiseLine — строка постороннего вывода перед JSON и перевод строки (скрипты на машинах шумят до ответа).
 const (
@@ -308,6 +317,15 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 			reply = `{"status":"started"}`
 		}
 		return sshxtest.Reply{Stdout: []byte(noiseLine + reply + string(nl))}
+	case strings.Contains(script, "# catalog:onec_preflight"):
+		s.onecRuns.Add(1)
+		s.mu.Lock()
+		facts := s.onecFacts
+		s.mu.Unlock()
+		if facts == "" {
+			facts = onecFactsDefault
+		}
+		return sshxtest.Reply{Stdout: []byte(noiseLine + facts + string(nl))}
 	case strings.Contains(script, "# catalog:system_status"):
 		if gate != nil {
 			<-gate
@@ -409,8 +427,19 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 		}
 		oc = svc
 	}
+	var upd OneCUpdater
+	if o.withOneC && o.withUpdate {
+		us, uerr := onecupdate.New(onecupdate.Options{Store: st, Remote: sf.remote, Share: oc.(*onec.Service), Guard: guard,
+			Update: config.OneCUpdate{Concurrency: 2, StageTimeout: time.Minute, InstallTimeout: time.Minute,
+				StagingDir: `C:\ProgramData\bitrix-auto\onec`, ManifestMaxFiles: 50, ManifestMaxBytes: 1 << 20, StaleDays: 7},
+			Metrics: reg, Logger: log})
+		if uerr != nil {
+			t.Fatal(uerr)
+		}
+		upd = us
+	}
 	h, err := NewHandler(Options{
-		Store: st, Remote: sf.remote, OneC: oc, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
+		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
 		LastTick: func() (time.Time, bool) {
 			if sch := sf.sched.Load(); sch != nil {
