@@ -38,7 +38,7 @@ remove                  -> 200 OK  (лицо исчезает из list)
 
 ## Реализация
 
-Модуль [`intercom/faces.py`](../intercom/faces.py):
+Модуль [`panel/intercom/faces.py`](../../panel/intercom/faces.py):
 
 - `list_faces`, `get_face_photo` — чтение;
 - `upload_photo(host,user,pwd,img_bytes)` — загрузка фото (multipart);
@@ -53,7 +53,7 @@ remove                  -> 200 OK  (лицо исчезает из list)
 - `POST /api/intercom/faces-add` — принимает multipart-файл (поле `photo`)
   либо путь `photo` на сервере; параметры `id`, `name`, `target=one|all`,
   `gender`, `phone`, `address`. Handler читает файл
-  [`_read_uploaded_photo()`](../dashboard/app.py).
+  [`_read_uploaded_photo()`](../../panel/src/panel/api/routes/).
 - `POST /api/intercom/faces-set-photo` — замена фото лица по id.
 - `POST /api/intercom/faces-remove` — удаление по id.
 - `POST /api/intercom/faces-remove-name` — удаление всех лиц по ФИО со всех панелей.
@@ -68,8 +68,8 @@ remove                  -> 200 OK  (лицо исчезает из list)
 - `GET /api/intercom/faces-reports` — сводка по всем 30 панелям: сколько лиц и
   ссылки на отчёты.
 
-Реализация — [`faces_report()`](../dashboard/app.py) и
-[`faces_report_index()`](../dashboard/app.py). В интерфейсе (вкладка «Доступ лиц»)
+Реализация — [`faces_report()`](../../panel/src/panel/api/routes/) и
+[`faces_report_index()`](../../panel/src/panel/api/routes/). В интерфейсе (вкладка «Доступ лиц»)
 блок «📄 Отчёты по домофонам»: выбор панели, «Открыть отчёт», «Скачать отчёт (HTML)»
 и «Сводка по всем панелям».
 
@@ -86,7 +86,7 @@ remove                  -> 200 OK  (лицо исчезает из list)
 
 ## Автодобавление по заявкам Битрикс
 
-[`intercom/autoadd.py`](../intercom/autoadd.py) читает заявки воронок
+[`panel/intercom/autoadd.py`](../../panel/intercom/autoadd.py) читает заявки воронок
 ДОМОФОНИЯ, берёт ФИО из контакта и фото из поля «Фото в анфас»
 (`UF_CRM_DEAL_1710924284791`), скачивает его и вызывает `faces.add_face(photo_path=...)`.
 С учётом рабочего `upload+add` цепочка добавления лица по заявке теперь проходит.

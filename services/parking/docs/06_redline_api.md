@@ -108,7 +108,7 @@ WWW-Authenticate: Digest realm="device", nonce="<hex>", qop="auth", userhash="tr
 
 **Изменение цвета (проверено):**
 ```bash
-py -3 scripts/redline_api.py 11.100.24.18 plate-mod -U admin -P <пароль> --num A000AA00 --group 1 --color 5
+.venv/Scripts/python -m parking.adapters.redline_api 11.100.24.18 plate-mod -U admin -P <пароль> --num A000AA00 --group 1 --color 5
 ```
 (`PlateColor=5` → «Прочее»; подтверждено чтением `GetById`.)
 
@@ -141,14 +141,14 @@ py -3 scripts/redline_api.py 11.100.24.18 plate-mod -U admin -P <пароль> -
 
 ## Инструмент
 
-Клиент: [`scripts/redline_api.py`](../scripts/redline_api.py)
+Клиент: [`src/parking/adapters/redline_api.py`](../src/parking/adapters/redline_api.py)
 
 ```bash
-py -3 scripts/redline_api.py 11.100.24.18 login    -U admin -P <пароль>
-py -3 scripts/redline_api.py 11.100.24.18 read-all -U admin -P <пароль> --group 1
-py -3 scripts/redline_api.py 11.100.24.18 plate-add -U admin -P <пароль> --num A000AA00 --group 1
-py -3 scripts/redline_api.py 11.100.24.18 plate-del -U admin -P <пароль> --num A000AA00 --group 1
-py -3 scripts/redline_api.py 11.100.24.18 ai --path Plates/Add --data "{...}" -U admin -P <пароль>
+.venv/Scripts/python -m parking.adapters.redline_api 11.100.24.18 login    -U admin -P <пароль>
+.venv/Scripts/python -m parking.adapters.redline_api 11.100.24.18 read-all -U admin -P <пароль> --group 1
+.venv/Scripts/python -m parking.adapters.redline_api 11.100.24.18 plate-add -U admin -P <пароль> --num A000AA00 --group 1
+.venv/Scripts/python -m parking.adapters.redline_api 11.100.24.18 plate-del -U admin -P <пароль> --num A000AA00 --group 1
+.venv/Scripts/python -m parking.adapters.redline_api 11.100.24.18 ai --path Plates/Add --data "{...}" -U admin -P <пароль>
 ```
 
 Вспомогательные исследовательские скрипты реверса хранятся локально и в репозиторий не входят.

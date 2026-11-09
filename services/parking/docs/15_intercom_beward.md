@@ -102,7 +102,7 @@ Terminal · Controller · BWBus
 - вход в веб-интерфейс, ошибки авторизации;
 - SIP-регистрация и её ошибки (например `408`).
 
-**Разбор:** [`intercom/logs.py`](../intercom/logs.py) —
+**Разбор:** [`panel/intercom/logs.py`](../../panel/intercom/logs.py) —
 парсер делит события на категории `sip` / `door` / `call` / `error` / `other`.
 Показываются **все** записи. SIP-настроек в панели нет — только текст лога.
 

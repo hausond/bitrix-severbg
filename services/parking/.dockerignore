@@ -8,7 +8,6 @@
 *.db
 *.db-wal
 *.db-shm
-dashboard/data/
 data/
 
 # Резервные копии и дампы камер
@@ -30,7 +29,6 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
-dashboard/test_*.py
 
 # Git и IDE
 .git/

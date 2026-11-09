@@ -17,7 +17,7 @@
 
 ## Модуль
 
-[`dashboard/sales.py`](../dashboard/sales.py) — `collect(months, max_deals)`:
+[`src/parking/sales.py`](../src/parking/sales.py) — `collect(months, max_deals)`:
 - `services` — список услуг: `count` (число продаж), `qty`, `amount` (выручка);
 - `by_month` / `months` — выручка по услугам в разрезе месяцев (`YYYY-MM`);
 - `totals` — итоги: услуг, продаж, выручка;
@@ -31,8 +31,8 @@
 - `GET /api/sales/report?months=N[&download=1]` — HTML-отчёт: таблица услуг,
   диаграмма по месяцам, итоги; `download=1` — скачать файл.
 
-Реализация — [`App.sales_stats()`](../dashboard/app.py) и
-[`App.sales_report_html()`](../dashboard/app.py).
+Реализация — [`App.sales_stats()`](../../panel/src/panel/api/routes/) и
+[`App.sales_report_html()`](../../panel/src/panel/api/routes/).
 
 ## Интерфейс
 

@@ -7,7 +7,7 @@ backup.py — полный бэкап групп и номеров камеры 
   * файл .sha256 с контрольной суммой JSON.
 
 Использование:
-    py -3 scripts/backup.py 11.100.24.18 -U admin -P <пароль> --out ../backups
+    python -m parking.tools.camera_backup 11.100.24.18 -U admin -P <пароль> --out ../backups
 
 Только stdlib.
 """

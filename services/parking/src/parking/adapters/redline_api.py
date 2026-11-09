@@ -18,12 +18,12 @@ redline_api.py — клиент REST API камеры/контроллера Red
   Login/Range, Web/Login, Web/Logout, Login/DeviceInfo/Get, Login/Heartbeat
 
 Использование:
-    py -3 scripts/redline_api.py 11.100.24.18 range
-    py -3 scripts/redline_api.py 11.100.24.18 auth-probe
-    py -3 scripts/redline_api.py 11.100.24.18 login -U admin -P <CAMERA_PASSWORD>
-    py -3 scripts/redline_api.py 11.100.24.18 plates-groups -U admin -P <CAMERA_PASSWORD>
-    py -3 scripts/redline_api.py 11.100.24.18 plates-count  -U admin -P <CAMERA_PASSWORD>
-    py -3 scripts/redline_api.py 11.100.24.18 call --path Login/TransKey/Get --data "{\\"type\\":[\\"base_salt\\"]}"
+    python -m parking.adapters.redline_api 11.100.24.18 range
+    python -m parking.adapters.redline_api 11.100.24.18 auth-probe
+    python -m parking.adapters.redline_api 11.100.24.18 login -U admin -P <CAMERA_PASSWORD>
+    python -m parking.adapters.redline_api 11.100.24.18 plates-groups -U admin -P <CAMERA_PASSWORD>
+    python -m parking.adapters.redline_api 11.100.24.18 plates-count  -U admin -P <CAMERA_PASSWORD>
+    python -m parking.adapters.redline_api 11.100.24.18 call --path Login/TransKey/Get --data "{\\"type\\":[\\"base_salt\\"]}"
 
 Только stdlib.
 """
