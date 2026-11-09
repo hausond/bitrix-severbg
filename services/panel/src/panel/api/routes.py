@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from panel import __version__
 from panel.accounts import AccountService
 from panel.adapters.parking import ParkingAdapter
 from panel.adapters.video_source import VideoApiSource
@@ -84,12 +85,26 @@ def get_openapi_yaml() -> Response:
 
 
 @router.get("/healthz")
-def healthz() -> dict[str, Any]:
+def healthz(request: Request) -> dict[str, Any]:
+    st = getattr(request.app.state, "settings", None)
     return {
         "status": "ok",
         "service": "panel",
-        "version": "1.0.0",
+        "version": __version__,
+        "build_version": getattr(st, "build_version", "") or "",
+        "build_date": getattr(st, "build_date", "") or "",
         "time": datetime.datetime.now(datetime.UTC).isoformat(),
+    }
+
+
+@router.get("/api/v1/version")
+def app_version(request: Request) -> dict[str, Any]:
+    """Версия приложения и сборки (публично, для шапки UI)."""
+    st = getattr(request.app.state, "settings", None)
+    return {
+        "version": __version__,
+        "build_version": getattr(st, "build_version", "") or "",
+        "build_date": getattr(st, "build_date", "") or "",
     }
 
 
@@ -295,12 +310,14 @@ def auth_me(req: Request, session: Annotated[UserSession | None, Depends(get_ses
 @router.get("/api/system/status")
 @router.get("/system/status")
 def system_status(
+    request: Request,
     _: Annotated[UserSession, Depends(require_operator)],
     store: Annotated[Store, Depends(store_dep)],
     parking: Annotated[ParkingAdapter, Depends(parking_dep)],
     video: Annotated[VideoApiSource, Depends(video_dep)],
 ) -> dict[str, Any]:
     # Сводный системный статус всех компонентов One Dashboard
+    st = request.app.state.settings
     v_stat = video.status()
     try:
         p_stat = parking.get_autosync()
@@ -313,6 +330,9 @@ def system_status(
         "ok": True,
         "panel": {
             "status": "online",
+            "version": __version__,
+            "build_version": getattr(st, "build_version", "") or "",
+            "build_date": getattr(st, "build_date", "") or "",
             "time": datetime.datetime.now(datetime.UTC).isoformat(),
         },
         "parking": {

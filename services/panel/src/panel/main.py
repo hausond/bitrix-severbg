@@ -39,7 +39,14 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        store.log("info", "app", f"сервис panel v{__version__} запущен")
+        store.log(
+            "info",
+            "app",
+            f"сервис panel v{__version__} запущен "
+            f"(сборка {getattr(settings, 'build_version', '') or 'dev'}"
+            + (", " + settings.build_date if getattr(settings, "build_date", "") else "")
+            + ")",
+        )
         try:
             yield
         finally:

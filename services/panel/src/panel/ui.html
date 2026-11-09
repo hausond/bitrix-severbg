@@ -382,6 +382,7 @@ h2.sec .hintwrap{margin-left:auto}
     <span class="pill" id="pillCams"><span class="dot d-off"></span> камеры: —</span>
     <span class="pill" id="pillQueue"><span class="dot d-off"></span> очередь: —</span>
     <span class="pill mut" id="pillUpd">—</span>
+    <span class="pill mut" id="appVersion" title="Версия сборки панели">—</span>
     <button class="sm sec" onclick="btnLoad(this,()=>runCheck())"><svg class="i"><use href="#i-refresh"/></svg>Проверить камеры</button>
   </div>
   <div class="top-actions">
@@ -3477,7 +3478,19 @@ collapseHints();
 authTab('login');
 themeIcon();
 /* После входа: у роли pc_admin есть только «Администрирование ПК» — остальные модули скрыты, парковки не опрашиваются. */
+let APP_VER=null;
+async function loadVersion(){
+  if(APP_VER===null){ try{ APP_VER=await j('/api/v1/version'); }catch(e){ APP_VER={version:'—',build_version:'',build_date:''} } }
+  const el=document.getElementById('appVersion');
+  if(el){
+    const bv=APP_VER.build_version||APP_VER.version||'—';
+    const bd=APP_VER.build_date?(' · '+APP_VER.build_date):'';
+    el.textContent='v'+bv+bd;
+    el.title='Версия сборки панели';
+  }
+}
 function bootAfterAuth(){
+  loadVersion();
   if (CURRENT_USER && CURRENT_USER.role === 'pc_admin') {
     document.querySelectorAll('.modtab:not(.pcadmin-only)').forEach(el => { el.style.display = 'none'; });
     document.getElementById('pills').style.display = 'none';
