@@ -105,6 +105,13 @@ const (
 	N64 OnecInstallArch = 64
 )
 
+// Defines values for OnecManifestState.
+const (
+	OnecManifestStateFailed  OnecManifestState = "failed"
+	OnecManifestStatePending OnecManifestState = "pending"
+	OnecManifestStateReady   OnecManifestState = "ready"
+)
+
 // Defines values for OnecStatus.
 const (
 	Ahead    OnecStatus = "ahead"
@@ -112,6 +119,37 @@ const (
 	NoData   OnecStatus = "no_data"
 	None     OnecStatus = "none"
 	Outdated OnecStatus = "outdated"
+)
+
+// Defines values for OnecUpdateCurrentStatus.
+const (
+	AlreadyCurrent OnecUpdateCurrentStatus = "already_current"
+)
+
+// Defines values for OnecUpdateJobMode.
+const (
+	OnecUpdateJobModeInstall   OnecUpdateJobMode = "install"
+	OnecUpdateJobModeStageOnly OnecUpdateJobMode = "stage_only"
+)
+
+// Defines values for OnecUpdatePhase.
+const (
+	OnecUpdatePhaseCleanup   OnecUpdatePhase = "cleanup"
+	OnecUpdatePhaseDone      OnecUpdatePhase = "done"
+	OnecUpdatePhaseInstall   OnecUpdatePhase = "install"
+	OnecUpdatePhasePreflight OnecUpdatePhase = "preflight"
+	OnecUpdatePhaseQueued    OnecUpdatePhase = "queued"
+	OnecUpdatePhaseStage     OnecUpdatePhase = "stage"
+	OnecUpdatePhaseVerify    OnecUpdatePhase = "verify"
+)
+
+// Defines values for OnecUpdateState.
+const (
+	OnecUpdateStateFailed    OnecUpdateState = "failed"
+	OnecUpdateStateQueued    OnecUpdateState = "queued"
+	OnecUpdateStateRunning   OnecUpdateState = "running"
+	OnecUpdateStateSucceeded OnecUpdateState = "succeeded"
+	OnecUpdateStateUnknown   OnecUpdateState = "unknown"
 )
 
 // Defines values for PortProtocol.
@@ -627,6 +665,9 @@ type OnecCheck struct {
 
 // OnecInfo `reference` отсутствует, если функция не настроена или проверок ещё не было.
 type OnecInfo struct {
+	// ActiveUpdates Сколько задач обновления сейчас в очереди или выполняется (шаг 10.16b).
+	ActiveUpdates *int `json:"active_updates,omitempty"`
+
 	// AutoCheckPausedReason Почему автопроверки остановлены: `smb_auth_failed` — учётная запись не принята (повторные неверные пароли
 	// блокируют учётку на файловом сервере); возобновляются ручной проверкой или перезапуском с новыми
 	// настройками. `null` — не остановлены.
@@ -637,6 +678,9 @@ type OnecInfo struct {
 
 	// Configured Заданы настройки обменки (`PC_ADMIN_SMB_*`, `PC_ADMIN_1C_SHARE_*`); нет — функция выключена.
 	Configured bool `json:"configured"`
+
+	// Manifest Манифест целостности эталонной версии (sha256 каждого файла дистрибутива), один на версию.
+	Manifest *OnecManifest `json:"manifest,omitempty"`
 
 	// Reference Эталонная версия платформы 1С на обменке (последняя известная).
 	Reference *OnecReference `json:"reference,omitempty"`
@@ -667,7 +711,10 @@ type OnecMachine struct {
 	// Installed Установленные платформы 1С, от новых к старым (несколько версий на машине — штатная ситуация).
 	Installed []OnecInstall `json:"installed"`
 	Ip        string        `json:"ip"`
-	Name      string        `json:"name"`
+
+	// LastUpdate Задача обновления платформы 1С на машине. Логи установщика в задачу не копируются.
+	LastUpdate *OnecUpdateJob `json:"last_update,omitempty"`
+	Name       string         `json:"name"`
 
 	// Online Состояние по последнему снимку; `null` — машину ещё не опрашивали.
 	Online *bool `json:"online"`
@@ -689,6 +736,56 @@ type OnecMachine struct {
 type OnecMachineList struct {
 	Items      []OnecMachine `json:"items"`
 	NextCursor *string       `json:"next_cursor"`
+}
+
+// OnecManifest Манифест целостности эталонной версии (sha256 каждого файла дистрибутива), один на версию.
+type OnecManifest struct {
+	BuiltAt *string `json:"built_at"`
+	Bytes   int64   `json:"bytes"`
+
+	// ErrorCode Для `failed`: `distribution_is_archive` (на обменке только архив), `manifest_too_large`, `manifest_empty`,
+	// `unsafe_name`, `no_installer` (в корне каталога нет ровно одного `.msi` и `1049.mst`), `smb_unreachable`,
+	// `smb_auth_failed`, `smb_path_not_found`, `read_failed`.
+	ErrorCode *string           `json:"error_code"`
+	Files     int               `json:"files"`
+	State     OnecManifestState `json:"state"`
+	Version   string            `json:"version"`
+}
+
+// OnecManifestState defines model for OnecManifest.State.
+type OnecManifestState string
+
+// OnecPreflight defines model for OnecPreflight.
+type OnecPreflight struct {
+	// AlreadyCurrent Эталонная платформа уже стоит на машине (по последнему списку ПО).
+	AlreadyCurrent bool                 `json:"already_current"`
+	Checks         []OnecPreflightCheck `json:"checks"`
+
+	// DistributionBytes Размер дистрибутива по манифесту; `null` — манифест не готов.
+	DistributionBytes *int64 `json:"distribution_bytes"`
+
+	// FreeBytes Свободно на системном диске машины; `null` — не прочитано.
+	FreeBytes *int64 `json:"free_bytes"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// Ready Все проверки пройдены.
+	Ready             bool  `json:"ready"`
+	RequiredFreeBytes int64 `json:"required_free_bytes"`
+
+	// Version Эталонная версия; `null` — не определена.
+	Version *string `json:"version"`
+}
+
+// OnecPreflightCheck defines model for OnecPreflightCheck.
+type OnecPreflightCheck struct {
+	// Code Код причины, который получит `409` при запуске обновления, если проверка не пройдена.
+	Code string `json:"code"`
+
+	// Detail Короткое пояснение без путей и имён процессов (например, `free_gb=3`).
+	Detail **string `json:"detail,omitempty"`
+	Ok     bool     `json:"ok"`
 }
 
 // OnecReference Эталонная версия платформы 1С на обменке (последняя известная).
@@ -735,10 +832,85 @@ type OnecSummary struct {
 	Total    int `json:"total"`
 }
 
-// OnecUpdate Заготовка шага 10.16b.
-type OnecUpdate struct {
-	Status string `json:"status"`
+// OnecUpdateCurrent Эталонная платформа уже установлена, задача не создавалась.
+type OnecUpdateCurrent struct {
+	Status  OnecUpdateCurrentStatus `json:"status"`
+	Version string                  `json:"version"`
 }
+
+// OnecUpdateCurrentStatus defines model for OnecUpdateCurrent.Status.
+type OnecUpdateCurrentStatus string
+
+// OnecUpdateJob Задача обновления платформы 1С на машине. Логи установщика в задачу не копируются.
+type OnecUpdateJob struct {
+	// Actor Логин администратора панели, запустившего задачу.
+	Actor     string    `json:"actor"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// ErrorCode Причина неудачи: коды предпроверок (см. `POST …/onec/update`), `hash_mismatch`, `smb_auth_failed`,
+	// `smb_credentials_conflict`, `smb_unreachable`, `unsupported_os`, `installer_failed` (код — в `exit_code`),
+	// `install_not_started`, `stage_failed`, `service_restarted`, `ssh_unreachable`, `ssh_auth_failed`,
+	// `command_timeout`, `host_key_mismatch`, `bad_output`, `install_timeout` (для `unknown`).
+	ErrorCode *string `json:"error_code"`
+
+	// ExitCode Код возврата установщика (0, 3010, 1641 — успех); `null` — установка не запускалась или не завершилась.
+	ExitCode   *int    `json:"exit_code"`
+	FinishedAt *string `json:"finished_at"`
+
+	// Id Идентификатор задачи (32 шестнадцатеричных знака); он же имя файлов на машине.
+	Id string `json:"id"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID         `json:"machine_id"`
+	Mode      OnecUpdateJobMode `json:"mode"`
+
+	// Phase Фаза задачи: `preflight` — проверка, `stage` — копирование дистрибутива и проверка хэшей, `install` —
+	// установка на машине, `verify` — проверка результата по списку ПО, `cleanup` — очистка.
+	Phase OnecUpdatePhase `json:"phase"`
+
+	// RebootRequired Установщик просит перезагрузку (3010/1641); сервис её не выполняет.
+	RebootRequired bool    `json:"reboot_required"`
+	StartedAt      *string `json:"started_at"`
+
+	// State `queued` — ждёт свободного места среди одновременных задач; `running` — выполняется (фаза — `phase`);
+	// `succeeded` — готово (см. `verified`, `reboot_required`); `failed` — не выполнена, причина в `error_code`;
+	// `unknown` — исход неясен (машина не отвечала дольше предела): сначала проверить состояние машины.
+	State OnecUpdateState `json:"state"`
+
+	// Verified Эталонная версия появилась в списке ПО машины; `null` — проверка не проводилась (`stage_only`, неудача).
+	Verified *bool `json:"verified"`
+
+	// Version Версия платформы «8.x.y.z» (эталон на момент создания задачи).
+	Version string `json:"version"`
+
+	// Warning Предупреждение при `succeeded`: `version_not_listed` — установщик вернул успех, но эталонной версии нет в
+	// списке ПО; `verify_failed` — список ПО прочитать не удалось.
+	Warning *string `json:"warning"`
+}
+
+// OnecUpdateJobMode defines model for OnecUpdateJob.Mode.
+type OnecUpdateJobMode string
+
+// OnecUpdateList defines model for OnecUpdateList.
+type OnecUpdateList struct {
+	Items      []OnecUpdateJob `json:"items"`
+	NextCursor *string         `json:"next_cursor"`
+}
+
+// OnecUpdatePhase Фаза задачи: `preflight` — проверка, `stage` — копирование дистрибутива и проверка хэшей, `install` —
+// установка на машине, `verify` — проверка результата по списку ПО, `cleanup` — очистка.
+type OnecUpdatePhase string
+
+// OnecUpdateRequest Версия, пути, ссылки и учётные данные не принимаются: ставится текущий эталон. Лишнее поле — `400`.
+type OnecUpdateRequest struct {
+	// StageOnly Только скопировать и проверить дистрибутив, без установки.
+	StageOnly *bool `json:"stage_only,omitempty"`
+}
+
+// OnecUpdateState `queued` — ждёт свободного места среди одновременных задач; `running` — выполняется (фаза — `phase`);
+// `succeeded` — готово (см. `verified`, `reboot_required`); `failed` — не выполнена, причина в `error_code`;
+// `unknown` — исход неясен (машина не отвечала дольше предела): сначала проверить состояние машины.
+type OnecUpdateState string
 
 // PollingInfo Автоопрос машин (шаг 10.15): настройки сервиса и состояние. Автоопрос работает, когда `enabled` и
 // `runtime_enabled` оба `true`. Интервалы — в секундах; `firewall_interval_seconds = 0` — брандмауэр
@@ -1423,6 +1595,18 @@ type RefreshMachineFirewallParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// GetMachineOnecPreflightParams defines parameters for GetMachineOnecPreflight.
+type GetMachineOnecPreflightParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// GetMachineOnecUpdateParams defines parameters for GetMachineOnecUpdate.
+type GetMachineOnecUpdateParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // UpdateMachineOnecParams defines parameters for UpdateMachineOnec.
 type UpdateMachineOnecParams struct {
 	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
@@ -1633,6 +1817,21 @@ type ListOnecMachinesParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// ListOnecUpdatesParams defines parameters for ListOnecUpdates.
+type ListOnecUpdatesParams struct {
+	// State Только задачи в этом состоянии.
+	State *OnecUpdateState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // GetPollingParams defines parameters for GetPolling.
 type GetPollingParams struct {
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
@@ -1761,6 +1960,9 @@ type UpdateMachineJSONRequestBody = MachinePatch
 // CreateFirewallRuleJSONRequestBody defines body for CreateFirewallRule for application/json ContentType.
 type CreateFirewallRuleJSONRequestBody = FirewallRuleSpec
 
+// UpdateMachineOnecJSONRequestBody defines body for UpdateMachineOnec for application/json ContentType.
+type UpdateMachineOnecJSONRequestBody = OnecUpdateRequest
+
 // CloseMachinePortJSONRequestBody defines body for CloseMachinePort for application/json ContentType.
 type CloseMachinePortJSONRequestBody = PortCloseRequest
 
@@ -1826,6 +2028,12 @@ type ServerInterface interface {
 	// Опросить брандмауэр одной машины по SSH
 	// (POST /v1/machines/{machine_id}/firewall/refresh)
 	RefreshMachineFirewall(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineFirewallParams)
+	// Проверка готовности машины к обновлению 1С (шаг 10.16b)
+	// (GET /v1/machines/{machine_id}/onec/preflight)
+	GetMachineOnecPreflight(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecPreflightParams)
+	// Последняя задача обновления 1С на машине (шаг 10.16b)
+	// (GET /v1/machines/{machine_id}/onec/update)
+	GetMachineOnecUpdate(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecUpdateParams)
 	// Обновить платформу 1С на машине (шаг 10.16b)
 	// (POST /v1/machines/{machine_id}/onec/update)
 	UpdateMachineOnec(w http.ResponseWriter, r *http.Request, machineId MachineID, params UpdateMachineOnecParams)
@@ -1871,6 +2079,9 @@ type ServerInterface interface {
 	// Версии 1С на машинах (шаг 10.16a)
 	// (GET /v1/onec/machines)
 	ListOnecMachines(w http.ResponseWriter, r *http.Request, params ListOnecMachinesParams)
+	// Задачи обновления 1С (шаг 10.16b)
+	// (GET /v1/onec/updates)
+	ListOnecUpdates(w http.ResponseWriter, r *http.Request, params ListOnecUpdatesParams)
 	// Автоопрос машин — настройки и состояние
 	// (GET /v1/poll)
 	GetPolling(w http.ResponseWriter, r *http.Request, params GetPollingParams)
@@ -3026,6 +3237,116 @@ func (siw *ServerInterfaceWrapper) RefreshMachineFirewall(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RefreshMachineFirewall(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMachineOnecPreflight operation middleware
+func (siw *ServerInterfaceWrapper) GetMachineOnecPreflight(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMachineOnecPreflightParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMachineOnecPreflight(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMachineOnecUpdate operation middleware
+func (siw *ServerInterfaceWrapper) GetMachineOnecUpdate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMachineOnecUpdateParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMachineOnecUpdate(w, r, machineId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4336,6 +4657,76 @@ func (siw *ServerInterfaceWrapper) ListOnecMachines(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListOnecUpdates operation middleware
+func (siw *ServerInterfaceWrapper) ListOnecUpdates(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOnecUpdatesParams
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "state", r.URL.Query(), &params.State)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOnecUpdates(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetPolling operation middleware
 func (siw *ServerInterfaceWrapper) GetPolling(w http.ResponseWriter, r *http.Request) {
 
@@ -5172,6 +5563,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/firewall", wrapper.ListFirewallRules)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/firewall", wrapper.CreateFirewallRule)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/firewall/refresh", wrapper.RefreshMachineFirewall)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/preflight", wrapper.GetMachineOnecPreflight)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/update", wrapper.GetMachineOnecUpdate)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/onec/update", wrapper.UpdateMachineOnec)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/ports", wrapper.ListMachinePorts)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/ports/close", wrapper.CloseMachinePort)
@@ -5187,6 +5580,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/v1/onec", wrapper.GetOnec)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/onec/check", wrapper.CheckOnec)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/onec/machines", wrapper.ListOnecMachines)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/onec/updates", wrapper.ListOnecUpdates)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/poll", wrapper.GetPolling)
 	m.HandleFunc("PUT "+options.BaseURL+"/v1/poll", wrapper.SetPolling)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/ports/refresh", wrapper.RefreshAllPorts)
@@ -6306,13 +6700,215 @@ func (response RefreshMachineFirewall500ApplicationProblemPlusJSONResponse) Visi
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type GetMachineOnecPreflightRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    GetMachineOnecPreflightParams
+}
+
+type GetMachineOnecPreflightResponseObject interface {
+	VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error
+}
+
+type GetMachineOnecPreflight200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetMachineOnecPreflight200JSONResponse struct {
+	Body    OnecPreflight
+	Headers GetMachineOnecPreflight200ResponseHeaders
+}
+
+func (response GetMachineOnecPreflight200JSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight400ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight401ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight404ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight409ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight500ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight502ApplicationProblemPlusJSONResponse struct {
+	SSHFailedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight502ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecPreflight504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecPreflight504ApplicationProblemPlusJSONResponse) VisitGetMachineOnecPreflightResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecUpdateRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    GetMachineOnecUpdateParams
+}
+
+type GetMachineOnecUpdateResponseObject interface {
+	VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error
+}
+
+type GetMachineOnecUpdate200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetMachineOnecUpdate200JSONResponse struct {
+	Body    OnecUpdateJob
+	Headers GetMachineOnecUpdate200ResponseHeaders
+}
+
+func (response GetMachineOnecUpdate200JSONResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecUpdate400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecUpdate400ApplicationProblemPlusJSONResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecUpdate401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecUpdate401ApplicationProblemPlusJSONResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecUpdate404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecUpdate404ApplicationProblemPlusJSONResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecUpdate500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecUpdate500ApplicationProblemPlusJSONResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type UpdateMachineOnecRequestObject struct {
 	MachineId MachineID `json:"machine_id"`
 	Params    UpdateMachineOnecParams
+	Body      *UpdateMachineOnecJSONRequestBody
 }
 
 type UpdateMachineOnecResponseObject interface {
 	VisitUpdateMachineOnecResponse(w http.ResponseWriter) error
+}
+
+type UpdateMachineOnec200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type UpdateMachineOnec200JSONResponse struct {
+	Body    OnecUpdateCurrent
+	Headers UpdateMachineOnec200ResponseHeaders
+}
+
+func (response UpdateMachineOnec200JSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
 }
 
 type UpdateMachineOnec202ResponseHeaders struct {
@@ -6320,7 +6916,7 @@ type UpdateMachineOnec202ResponseHeaders struct {
 }
 
 type UpdateMachineOnec202JSONResponse struct {
-	Body    OnecUpdate
+	Body    OnecUpdateJob
 	Headers UpdateMachineOnec202ResponseHeaders
 }
 
@@ -6328,6 +6924,18 @@ func (response UpdateMachineOnec202JSONResponse) VisitUpdateMachineOnecResponse(
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type UpdateMachineOnec400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateMachineOnec400ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -6344,14 +6952,74 @@ func (response UpdateMachineOnec401ApplicationProblemPlusJSONResponse) VisitUpda
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
-type UpdateMachineOnec501ApplicationProblemPlusJSONResponse struct {
-	NotImplementedApplicationProblemPlusJSONResponse
+type UpdateMachineOnec403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
 }
 
-func (response UpdateMachineOnec501ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+func (response UpdateMachineOnec403ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
-	w.WriteHeader(501)
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type UpdateMachineOnec404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateMachineOnec404ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type UpdateMachineOnec409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateMachineOnec409ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type UpdateMachineOnec500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateMachineOnec500ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type UpdateMachineOnec502ApplicationProblemPlusJSONResponse struct {
+	SSHFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateMachineOnec502ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type UpdateMachineOnec504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateMachineOnec504ApplicationProblemPlusJSONResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -7524,6 +8192,67 @@ func (response ListOnecMachines500ApplicationProblemPlusJSONResponse) VisitListO
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ListOnecUpdatesRequestObject struct {
+	Params ListOnecUpdatesParams
+}
+
+type ListOnecUpdatesResponseObject interface {
+	VisitListOnecUpdatesResponse(w http.ResponseWriter) error
+}
+
+type ListOnecUpdates200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ListOnecUpdates200JSONResponse struct {
+	Body    OnecUpdateList
+	Headers ListOnecUpdates200ResponseHeaders
+}
+
+func (response ListOnecUpdates200JSONResponse) VisitListOnecUpdatesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecUpdates400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListOnecUpdates400ApplicationProblemPlusJSONResponse) VisitListOnecUpdatesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecUpdates401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListOnecUpdates401ApplicationProblemPlusJSONResponse) VisitListOnecUpdatesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecUpdates500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListOnecUpdates500ApplicationProblemPlusJSONResponse) VisitListOnecUpdatesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type GetPollingRequestObject struct {
 	Params GetPollingParams
 }
@@ -8203,6 +8932,12 @@ type StrictServerInterface interface {
 	// Опросить брандмауэр одной машины по SSH
 	// (POST /v1/machines/{machine_id}/firewall/refresh)
 	RefreshMachineFirewall(ctx context.Context, request RefreshMachineFirewallRequestObject) (RefreshMachineFirewallResponseObject, error)
+	// Проверка готовности машины к обновлению 1С (шаг 10.16b)
+	// (GET /v1/machines/{machine_id}/onec/preflight)
+	GetMachineOnecPreflight(ctx context.Context, request GetMachineOnecPreflightRequestObject) (GetMachineOnecPreflightResponseObject, error)
+	// Последняя задача обновления 1С на машине (шаг 10.16b)
+	// (GET /v1/machines/{machine_id}/onec/update)
+	GetMachineOnecUpdate(ctx context.Context, request GetMachineOnecUpdateRequestObject) (GetMachineOnecUpdateResponseObject, error)
 	// Обновить платформу 1С на машине (шаг 10.16b)
 	// (POST /v1/machines/{machine_id}/onec/update)
 	UpdateMachineOnec(ctx context.Context, request UpdateMachineOnecRequestObject) (UpdateMachineOnecResponseObject, error)
@@ -8248,6 +8983,9 @@ type StrictServerInterface interface {
 	// Версии 1С на машинах (шаг 10.16a)
 	// (GET /v1/onec/machines)
 	ListOnecMachines(ctx context.Context, request ListOnecMachinesRequestObject) (ListOnecMachinesResponseObject, error)
+	// Задачи обновления 1С (шаг 10.16b)
+	// (GET /v1/onec/updates)
+	ListOnecUpdates(ctx context.Context, request ListOnecUpdatesRequestObject) (ListOnecUpdatesResponseObject, error)
 	// Автоопрос машин — настройки и состояние
 	// (GET /v1/poll)
 	GetPolling(ctx context.Context, request GetPollingRequestObject) (GetPollingResponseObject, error)
@@ -8749,12 +9487,73 @@ func (sh *strictHandler) RefreshMachineFirewall(w http.ResponseWriter, r *http.R
 	}
 }
 
+// GetMachineOnecPreflight operation middleware
+func (sh *strictHandler) GetMachineOnecPreflight(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecPreflightParams) {
+	var request GetMachineOnecPreflightRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMachineOnecPreflight(ctx, request.(GetMachineOnecPreflightRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMachineOnecPreflight")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMachineOnecPreflightResponseObject); ok {
+		if err := validResponse.VisitGetMachineOnecPreflightResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMachineOnecUpdate operation middleware
+func (sh *strictHandler) GetMachineOnecUpdate(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecUpdateParams) {
+	var request GetMachineOnecUpdateRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMachineOnecUpdate(ctx, request.(GetMachineOnecUpdateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMachineOnecUpdate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMachineOnecUpdateResponseObject); ok {
+		if err := validResponse.VisitGetMachineOnecUpdateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UpdateMachineOnec operation middleware
 func (sh *strictHandler) UpdateMachineOnec(w http.ResponseWriter, r *http.Request, machineId MachineID, params UpdateMachineOnecParams) {
 	var request UpdateMachineOnecRequestObject
 
 	request.MachineId = machineId
 	request.Params = params
+
+	var body UpdateMachineOnecJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.UpdateMachineOnec(ctx, request.(UpdateMachineOnecRequestObject))
@@ -9165,6 +9964,32 @@ func (sh *strictHandler) ListOnecMachines(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListOnecMachinesResponseObject); ok {
 		if err := validResponse.VisitListOnecMachinesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOnecUpdates operation middleware
+func (sh *strictHandler) ListOnecUpdates(w http.ResponseWriter, r *http.Request, params ListOnecUpdatesParams) {
+	var request ListOnecUpdatesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListOnecUpdates(ctx, request.(ListOnecUpdatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOnecUpdates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOnecUpdatesResponseObject); ok {
+		if err := validResponse.VisitListOnecUpdatesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

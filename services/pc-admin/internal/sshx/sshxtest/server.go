@@ -274,8 +274,19 @@ func DecodeStdin(stdin []byte) (params map[string]string, script string, err err
 	if err != nil {
 		return nil, "", err
 	}
-	if err := json.Unmarshal(raw, &params); err != nil {
+	// Значения-строки остаются строками; числа, булевы и списки (параметры составных команд) — их JSON-текстом.
+	var generic map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &generic); err != nil {
 		return nil, "", err
+	}
+	params = make(map[string]string, len(generic))
+	for k, v := range generic {
+		var str string
+		if json.Unmarshal(v, &str) == nil {
+			params[k] = str
+		} else {
+			params[k] = string(v)
+		}
 	}
 	body, err := base64.StdEncoding.DecodeString(strings.TrimSpace(lines[1]))
 	if err != nil {

@@ -183,7 +183,6 @@ def test_ui_has_onec_tab() -> None:
         "показать машины без 1С",
         "Проверить обменку сейчас",
         "Обновить списки ПО на всех машинах",
-        "Обновление версий — в следующем обновлении",
         "/api/v1/pcadmin/onec/machines",
         "/api/v1/pcadmin/onec/check",
         "/api/v1/pcadmin/onec'",
@@ -204,15 +203,12 @@ def test_ui_onec_values_are_escaped() -> None:
     info = ui[start : ui.index("function ocSetStatus", start)]
     for expr in ("esc(r.version)", "esc(r.source_rel_path)", "esc(pcTime(r.checked_at))", "esc(r.previous_version)"):
         assert expr in info, expr
-    load = ui[ui.index("async function ocLoad()") : ui.index("async function ocCheck")]
+    load = ui[ui.index("async function ocLoad()") : ui.index("/* ---- 1С: обновление платформы")]
     for expr in ("esc(m.name)", "esc(m.ip)", "esc(m.group||'—')", "esc(v.version)", "esc(s[1])"):
         assert expr in load, expr
     assert "${m.name}" not in load and "${m.ip}" not in load
 
 
 @pytest.mark.parametrize("old", ["Проверить обменку", "ocCheck"])
-def test_ui_onec_does_not_call_update(old: str) -> None:
-    """Вкладка только читает: вызова обновления версий в интерфейсе нет."""
-    ui = _ui()
-    assert old in ui
-    assert "/onec/update" not in ui
+def test_ui_onec_keeps_read_actions(old: str) -> None:
+    assert old in _ui()

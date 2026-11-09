@@ -199,7 +199,8 @@ func validateServiceOrEmpty(v string) (string, error) {
 
 // All возвращает команды каталога, упорядоченные по имени.
 func All() []Command {
-	cmds := []Command{SystemStatus, InstallServiceKey, SoftwareInventory, PortsListening, FirewallRules, PortClose, ServiceStart}
+	cmds := []Command{SystemStatus, InstallServiceKey, SoftwareInventory, PortsListening, FirewallRules, PortClose, ServiceStart,
+		OnecPreflight, OnecStage, OnecInstallStart, OnecJobStatus, OnecCleanup}
 	sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 	return cmds
 }

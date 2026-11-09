@@ -160,11 +160,11 @@ func (r *reader) Stat(ctx context.Context, name string) (Entry, error) {
 	return Entry{Name: fi.Name(), IsDir: fi.IsDir(), Size: fi.Size(), ModTime: fi.ModTime()}, nil
 }
 
-// Open открывает файл только на чтение (os.O_RDONLY). Срок операции действует на открытие; чтение ограничивает вызывающий.
+// Open открывает файл только на чтение (os.O_RDONLY). Файл привязан к ctx вызывающего и на всё время чтения: общий срок
+// операции здесь не накладывается (большие файлы читаются дольше), срок ставит вызывающий. Отмена контекста при возврате
+// из Open недопустима — все последующие чтения упали бы с «context canceled».
 func (r *reader) Open(ctx context.Context, name string) (io.ReadCloser, error) {
-	sh, cancel := r.opCtx(ctx)
-	defer cancel()
-	f, err := sh.Open(smbPath(name))
+	f, err := r.share.WithContext(ctx).Open(smbPath(name))
 	if err != nil {
 		return nil, classify(err)
 	}

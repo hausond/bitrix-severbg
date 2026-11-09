@@ -1625,6 +1625,128 @@ paths:
         '502':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/onec/updates:
+    get:
+      tags: [PcAdmin]
+      summary: Задачи обновления платформы 1С (последние сверху)
+      description: >
+        Проксирует GET /v1/onec/updates. Только база pc-admin, на машины не ходит. Состояние: queued, running,
+        succeeded, failed, unknown.
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [queued, running, succeeded, failed, unknown]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/preflight:
+    get:
+      tags: [PcAdmin]
+      summary: Проверка готовности машины к обновлению 1С (чтение по SSH)
+      description: >
+        Проксирует GET /v1/machines/{id}/onec/preflight. На машине ничего не меняется; режимом записи и read_only
+        не ограничено; в аудит панели не пишется. Каждая проверка названа кодом, по которому её отказ становится 409
+        при запуске обновления. Недоступная машина — 502 (ssh_unreachable и др.).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/update:
+    get:
+      tags: [PcAdmin]
+      summary: Последняя задача обновления 1С на машине
+      description: >
+        Проксирует GET /v1/machines/{id}/onec/update. Только база pc-admin. Задач у машины не было — 404
+        onec_update_not_found.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+    post:
+      tags: [PcAdmin]
+      summary: Обновить платформу 1С на машине (запись на машине)
+      description: >
+        Проксирует POST /v1/machines/{id}/onec/update. Ставится всегда текущий эталон: версия, пути, ссылки и
+        учётные данные в теле не принимаются (лишнее поле — 400). Запрос к pc-admin идёт с новым Idempotency-Key на
+        каждое нажатие. Требует режима записи pc-admin `all` и машины без read_only, иначе 403 forbidden_by_guard.
+        Условия не выполнены (эталон не определён, манифест не готов, клиент 1С запущен, мало места, ждёт
+        перезагрузка и др.) — 409, причина в поле `code`; на машине при этом ничего не менялось. Задача принята — 202
+        (дальше идёт в фоне; состояние — GET), эталонная платформа уже стоит — 200 со `status: already_current`.
+        Автоматической перезагрузки нет. В аудит панели попадают действие, машина и режим (install или stage_only);
+        версия, пути и учётные данные — нет. Роли: admin и pc_admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcOnecUpdateRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/machines/{machine_id}/ports:
     get:
       tags: [PcAdmin]
@@ -2073,6 +2195,17 @@ components:
           maxLength: 80
           pattern: '^[A-Za-z0-9_.$-]+$'
           description: Обязательно при stop_service, запрещено при stop_process
+      additionalProperties: false
+
+    PcOnecUpdateRequest:
+      type: object
+      description: >
+        Обновить платформу 1С на машине до текущего эталона. Версия, пути, ссылки и учётные данные не принимаются.
+      properties:
+        stage_only:
+          type: boolean
+          default: false
+          description: Только скопировать дистрибутив на машину и проверить контрольные суммы, без установки.
       additionalProperties: false
 
     PcServiceStartRequest:

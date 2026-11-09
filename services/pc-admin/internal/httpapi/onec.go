@@ -60,8 +60,30 @@ func (s *Server) GetOnec(ctx context.Context, _ gen.GetOnecRequestObject) (gen.G
 	if ov.Reference != nil {
 		r := toOnecReference(*ov.Reference)
 		out.Reference = &r
+		if err := s.addManifest(ctx, &out, ov.Reference.Version); err != nil {
+			return nil, err
+		}
 	}
+	active, err := s.o.OneCUpdate.ActiveCount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out.ActiveUpdates = &active
 	return newJSON(http.StatusOK, out)
+}
+
+// addManifest добавляет состояние манифеста эталонной версии (из базы).
+func (s *Server) addManifest(ctx context.Context, out *gen.OnecInfo, version string) error {
+	if version == "" {
+		return nil
+	}
+	man, ok, err := s.o.OneCUpdate.Manifest(ctx, version)
+	if err != nil || !ok {
+		return err
+	}
+	m := toOnecManifest(man)
+	out.Manifest = &m
+	return nil
 }
 
 func toOnecReference(r domain.OneCReference) gen.OnecReference {
@@ -107,6 +129,10 @@ func (s *Server) ListOnecMachines(ctx context.Context, req gen.ListOnecMachinesR
 	if err != nil {
 		return nil, err
 	}
+	jobs, err := s.o.OneCUpdate.LatestJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := gen.OnecMachineList{Items: make([]gen.OnecMachine, 0, len(rows))}
 	if next > 0 {
 		c := strconv.Itoa(next)
@@ -117,6 +143,10 @@ func (s *Server) ListOnecMachines(ctx context.Context, req gen.ListOnecMachinesR
 			Id: r.Machine.ID, Name: r.Machine.Name, Ip: r.Machine.IP, Group: r.Machine.Group, Online: r.Machine.Online,
 			Status: gen.OnecStatus(r.Class.Status), StatusReason: optString(r.Class.Reason),
 			SoftwareCollectedAt: formatOptTime(r.CollectedAt), Installed: make([]gen.OnecInstall, 0, len(r.Installed)),
+		}
+		if j, ok := jobs[r.Machine.ID]; ok {
+			lj := toOnecJob(j)
+			item.LastUpdate = &lj
 		}
 		for _, in := range r.Installed {
 			item.Installed = append(item.Installed, gen.OnecInstall{Version: in.Version.String(), Arch: gen.OnecInstallArch(in.Arch)})
@@ -151,9 +181,4 @@ func (s *Server) CheckOnec(ctx context.Context, req gen.CheckOnecRequestObject) 
 		return newJSON(http.StatusOK, gen.OnecCheck{Ok: res.ErrorCode == "", ErrorCode: optString(res.ErrorCode),
 			Reference: toOnecReference(res.Reference)})
 	})
-}
-
-// UpdateMachineOnec — обновление платформы 1С на машине (шаг 10.16b).
-func (s *Server) UpdateMachineOnec(_ context.Context, _ gen.UpdateMachineOnecRequestObject) (gen.UpdateMachineOnecResponseObject, error) {
-	return nil, notImplemented("обновление платформы 1С появится в шаге 10.16b")
 }

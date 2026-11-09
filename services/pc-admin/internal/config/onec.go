@@ -52,6 +52,8 @@ type OneC struct {
 	CheckInterval time.Duration
 	// Timeout — срок установки соединения и чтения каталога.
 	Timeout time.Duration
+	// Update — обновление платформы на машинах (шаг 10.16b).
+	Update OneCUpdate
 }
 
 // Configured — заданы все настройки обменки (проверенные Validate).
@@ -80,6 +82,9 @@ func LoadOneC(getenv func(string) string) (OneC, error) {
 		return OneC{}, err
 	}
 	if o.Timeout, err = durationEnv(getenv, EnvSMBTimeout, DefaultSMBTimeout); err != nil {
+		return OneC{}, err
+	}
+	if o.Update, err = loadOneCUpdate(getenv); err != nil {
 		return OneC{}, err
 	}
 	return o, o.validateShape()
