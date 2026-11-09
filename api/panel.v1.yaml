@@ -13,7 +13,7 @@ servers:
   - url: /api/v1
     description: Основной префикс версионированного API v1
   - url: /
-    description: Корневой путь (включая legacy-эндпоинты /api/*)
+    description: Корневой путь (служебные эндпоинты /, /healthz, /readyz, /metrics)
 
 security:
   - cookieAuth: []

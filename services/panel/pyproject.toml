@@ -55,7 +55,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "src/panel/sales_report.py" = ["E501"]
 "src/panel/adapters/video_source.py" = ["S105"]
 "src/panel/store/store.py" = ["S608", "DTZ005", "SIM105"]
-"src/panel/api/routes.py" = ["S110", "DTZ005", "SIM105", "SIM212", "E501", "A002"]
+"src/panel/api/routes/*.py" = ["S110", "DTZ005", "SIM105", "SIM212", "E501", "A002"]
 
 [tool.ruff.format]
 quote-style = "double"
