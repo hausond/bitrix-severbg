@@ -25,11 +25,22 @@ func newPublicKeyLine(t *testing.T) string {
 
 func TestCatalog_Commands(t *testing.T) {
 	cmds := All()
-	if len(cmds) != 2 || cmds[0].Name != "install_service_key" || cmds[1].Name != "system_status" {
-		t.Fatalf("команды каталога: %+v", cmds)
+	var names []string
+	for _, c := range cmds {
+		names = append(names, c.Name)
 	}
-	if SystemStatus.Kind != Read || InstallServiceKey.Kind != Write {
-		t.Error("system_status — чтение, install_service_key — запись")
+	if got := strings.Join(names, ","); got != "firewall_rules,install_service_key,port_close,ports_listening,service_start,software_inventory,system_status" {
+		t.Fatalf("команды каталога: %s", got)
+	}
+	for _, c := range []Command{SystemStatus, SoftwareInventory, PortsListening, FirewallRules} {
+		if c.Kind != Read {
+			t.Errorf("%s — команда чтения", c.Name)
+		}
+	}
+	for _, c := range []Command{InstallServiceKey, PortClose, ServiceStart} {
+		if c.Kind != Write {
+			t.Errorf("%s — команда записи", c.Name)
+		}
 	}
 	for _, c := range cmds {
 		if got, ok := Lookup(c.Name); !ok || got.Name != c.Name {
@@ -115,5 +126,40 @@ func TestValidatePublicKey_Rejects(t *testing.T) {
 				t.Error("значение параметра в тексте ошибки")
 			}
 		})
+	}
+}
+
+// Ни один скрипт каталога не обращается к классу Win32_Product: его перечисление запускает
+// переконфигурацию установленных MSI-пакетов, то есть меняет систему.
+func TestCatalog_NoScriptUsesWin32Product(t *testing.T) {
+	for _, c := range All() {
+		if strings.Contains(strings.ToLower(c.Script), "win32_product") {
+			t.Errorf("%s: скрипт использует Win32_Product", c.Name)
+		}
+	}
+}
+
+// software_inventory читает только ветки Uninstall в HKLM и ничего не пишет и не запускает.
+func TestCatalog_SoftwareInventoryReadsOnlyUninstallKeys(t *testing.T) {
+	s := SoftwareInventory.Script
+	for _, want := range []string{
+		`HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`,
+		`HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("software_inventory не читает ветку %s", want)
+		}
+	}
+	banned := regexp.MustCompile(`(?i)HKCU|HKEY_CURRENT_USER|UninstallString|InstallLocation|InstallSource|Set-ItemProperty|` +
+		`New-Item|Remove-Item|Set-Content|Out-File|Start-Process|Invoke-Expression|Invoke-WebRequest|Get-Content|` +
+		`Get-Process|Win32_Process\b|Get-LocalUser|Win32_LoggedOnUser|\$env:|Get-AppxPackage|msiexec`)
+	if m := banned.FindString(s); m != "" {
+		t.Errorf("software_inventory содержит %q", m)
+	}
+	if _, err := SoftwareInventory.Invoke(nil); err != nil {
+		t.Errorf("software_inventory без параметров: %v", err)
+	}
+	if _, err := SoftwareInventory.Invoke(map[string]string{"x": "y"}); err == nil {
+		t.Error("неизвестный параметр должен отклоняться")
 	}
 }

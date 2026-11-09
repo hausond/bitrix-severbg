@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,9 +35,18 @@ var (
 
 // Store — база сервиса (реализация — store.Store).
 type Store interface {
+	// Снимки портов и брандмауэра (этап б).
+	commandStore
 	ListMachines(ctx context.Context, f store.MachineFilter) ([]domain.Machine, error)
 	SaveStatus(ctx context.Context, st domain.MachineStatus) error
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
+	// RecordPoll записывает итог попытки опроса вида kind и ведёт паузу автоопроса (шаг 10.15).
+	RecordPoll(ctx context.Context, machineID string, kind domain.PollKind, at time.Time, code string) (domain.PollChange, error)
+	// ReplaceSoftware атомарно заменяет список ПО машины; MarkSoftwareError записывает причину неудачи,
+	// не трогая список (этап г).
+	ReplaceSoftware(ctx context.Context, machineID string, at time.Time, inv domain.SoftwareInventory) error
+	MarkSoftwareError(ctx context.Context, machineID, code string) error
+	GetSoftwareState(ctx context.Context, machineID string) (domain.SoftwareState, error)
 	PinHostKey(ctx context.Context, machineID, fingerprint string) (bool, error)
 	// MarkKeyInstalled ставит флаг установки ключа и стирает пароль машины (в одной транзакции).
 	MarkKeyInstalled(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
@@ -73,6 +83,9 @@ type Who struct {
 	Actor     string
 	Caller    string
 	RequestID string
+	// Quiet — опрос по расписанию (автоопрос): обращения в аудит не пишутся (только переходы состояния),
+	// удачные опросы в журнал идут на уровне debug.
+	Quiet bool
 }
 
 // Service — действия на машинах. Безопасен для горутин; Close ждёт фоновый опрос.
@@ -82,6 +95,12 @@ type Service struct {
 	stop    context.CancelFunc
 	wg      sync.WaitGroup
 	running atomic.Bool
+	// swRunning — идёт фоновый опрос ПО всех машин (отдельный от опроса состояния).
+	swRunning atomic.Bool
+	// portsRunning — идёт фоновый опрос портов всех машин.
+	portsRunning atomic.Bool
+	// locks — не больше одного сеанса на машину: ручные действия и автоопрос занимают её по очереди.
+	locks machineLocks
 }
 
 // New создаёт сервис. Фоновые задачи живут, пока не вызван Close.
@@ -152,6 +171,11 @@ func (s *Service) Refresh(ctx context.Context, who Who, m domain.Machine) (domai
 	if !ok {
 		return domain.MachineStatus{}, ErrNotConfigured
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.MachineStatus{}, err
+	}
+	defer unlock()
 	st, ok := s.poll(ctx, who, m, auth, pw)
 	if !ok {
 		return domain.MachineStatus{}, context.Cause(ctx)
@@ -173,7 +197,7 @@ func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx
 	st := domain.MachineStatus{MachineID: m.ID, CollectedAt: start.UTC()}
 	res, err := s.o.Transport.Run(ctx, target(m, auth, password, m.SSHHostKeySHA256), catalog.SystemStatus.Script, nil)
 	s.pinHostKey(ctx, m, res)
-	code := ""
+	code, detail, scriptMsg := "", "опрос состояния", ""
 	if err == nil {
 		sys, perr := domain.ParseSystemStatus(res.Stdout)
 		if perr == nil {
@@ -183,15 +207,23 @@ func (s *Service) poll(ctx context.Context, who Who, m domain.Machine, auth sshx
 		}
 	} else {
 		code = codeOf(err)
+		if code == string(sshx.CodeScriptFailed) {
+			// Причина падения скрипта на машине — для диагностики: сообщение исключения, не вывод скрипта.
+			if scriptMsg = sshx.ScriptMessage(res.Stderr); scriptMsg != "" {
+				detail = code + ": " + scriptMsg
+			}
+		}
 	}
 	if code == string(sshx.CodeCanceled) {
 		return st, false
 	}
 	st.ErrorCode = code
 	s.observe(catalog.SystemStatus.Name, code, start)
-	s.audit(ctx, who, m.ID, domain.ActionStatusRefresh, st.Online, code, "опрос состояния")
-	s.o.Logger.InfoContext(ctx, "опрос машины", "machine_id", m.ID, "online", st.Online, "error_code", code,
-		"request_id", who.RequestID)
+	s.audit(ctx, who, m.ID, domain.ActionStatusRefresh, st.Online, code, detail)
+	s.recordPoll(ctx, m.ID, domain.PollStatus, start, code)
+	s.auditOnlineChange(ctx, m, st)
+	s.logPoll(ctx, who, st.Online, "опрос машины", "machine_id", m.ID, "online", st.Online, "error_code", code,
+		"script_error", scriptMsg, "request_id", who.RequestID)
 	return st, true
 }
 
@@ -227,11 +259,14 @@ func (s *Service) observe(command, code string, start time.Time) {
 // audit пишет обращение по SSH в журнал. Ошибка записи не прерывает действие, но
 // видна в журнале сервиса.
 func (s *Service) audit(ctx context.Context, who Who, machineID, action string, ok bool, code, detail string) {
+	if who.Quiet {
+		return
+	}
 	rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, Action: action, MachineID: machineID,
 		RequestID: who.RequestID, Result: domain.ResultOK, Detail: detail}
 	if !ok {
 		rec.Result = domain.ResultError
-		if code != "" {
+		if code != "" && !strings.HasPrefix(detail, code) {
 			rec.Detail = code
 		}
 	}
@@ -304,6 +339,11 @@ func (s *Service) pollAll(who Who, machines []domain.Machine) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			unlock, err := s.locks.lock(s.bg, m.ID)
+			if err != nil {
+				return
+			}
+			defer unlock()
 			st, ok := s.poll(s.bg, who, m, auth, pw)
 			if !ok {
 				return

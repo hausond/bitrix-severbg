@@ -10,11 +10,13 @@ import uvicorn
 from fastapi import FastAPI
 
 from panel import __version__
+from panel.accounts import AccountService
 from panel.adapters.parking import ParkingAdapter
 from panel.adapters.pc_admin import PcAdminAdapter
 from panel.adapters.video_source import VideoApiConfig, VideoApiSource
 from panel.adapters.video_source import check_config as check_video_config
 from panel.api import errors
+from panel.api.accounts import router as accounts_router
 from panel.api.middleware import RequestContext
 from panel.api.pcadmin import router as pc_admin_router
 from panel.api.routes import router
@@ -33,6 +35,7 @@ def create_app(
     video: VideoApiSource,
     intercom: IntercomService,
     pc_admin: PcAdminAdapter | None = None,
+    accounts: AccountService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -56,10 +59,14 @@ def create_app(
     app.state.parking = parking
     app.state.video = video
     app.state.intercom = intercom
-    app.state.pc_admin = pc_admin or PcAdminAdapter(base_url=settings.pc_admin_url, token="", timeout=settings.pc_admin_timeout)
+    app.state.pc_admin = pc_admin or PcAdminAdapter(
+        base_url=settings.pc_admin_url, token="", timeout=settings.pc_admin_timeout
+    )
+    app.state.accounts = accounts or AccountService(store, auth)
 
     errors.install(app)
     app.include_router(router)
+    app.include_router(accounts_router)
     app.include_router(pc_admin_router)
     app.add_middleware(RequestContext)
     return app

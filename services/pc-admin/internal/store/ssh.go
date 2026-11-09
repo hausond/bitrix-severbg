@@ -105,7 +105,10 @@ func (s *Store) ClearHostKey(ctx context.Context, machineID string, now time.Tim
 		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrNotFound
 		}
-		return appendAudit(ctx, tx, a, machineID, now)
+		if err := appendAudit(ctx, tx, a, machineID, now); err != nil {
+			return err
+		}
+		return resumePoll(ctx, tx, machineID, now, a.RequestID, "отпечаток хоста сброшен")
 	})
 }
 
@@ -132,6 +135,9 @@ func (s *Store) MarkKeyInstalled(ctx context.Context, machineID string, now time
 			return ErrNotFound
 		}
 		if err := appendAudit(ctx, tx, a, machineID, now); err != nil {
+			return err
+		}
+		if err := resumePoll(ctx, tx, machineID, now, a.RequestID, "служебный ключ установлен"); err != nil {
 			return err
 		}
 		if hadPassword == 0 {

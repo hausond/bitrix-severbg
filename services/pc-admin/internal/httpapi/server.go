@@ -38,6 +38,21 @@ type Store interface {
 	ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, error)
 	GetStatus(ctx context.Context, machineID string) (domain.MachineStatus, bool, error)
 	ClearHostKey(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
+	// Инвентаризация ПО (этап г): чтение сохранённых списков.
+	GetSoftwareState(ctx context.Context, machineID string) (domain.SoftwareState, error)
+	ListSoftware(ctx context.Context, machineID string) ([]domain.SoftwareItem, error)
+	SoftwareVersions(ctx context.Context) ([]domain.SoftwareVersionRow, map[string]int, error)
+	SoftwareMachines(ctx context.Context, name string, version *string) ([]domain.SoftwareMachine, error)
+	// Порты и брандмауэр (этап б, часть 1): чтение сохранённых снимков.
+	GetPortsState(ctx context.Context, machineID string) (domain.PortsState, error)
+	ListPorts(ctx context.Context, machineID string) ([]domain.PortEntry, error)
+	PortMachines(ctx context.Context, port int, proto string) ([]domain.PortMachine, error)
+	GetFirewallState(ctx context.Context, machineID string) (domain.FirewallState, error)
+	ListFirewall(ctx context.Context, machineID string) ([]domain.FirewallProfile, []domain.FirewallRule, error)
+	// Автоопрос (шаг 10.15): рабочий выключатель и число машин в паузе.
+	PollRuntimeEnabled(ctx context.Context) (bool, error)
+	SetPollRuntime(ctx context.Context, enabled bool, now time.Time, a domain.AuditRecord) (bool, error)
+	CountPausedMachines(ctx context.Context) (int, error)
 	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
 	CountLegacyPasswords(ctx context.Context) (int, error)
 }
@@ -46,7 +61,16 @@ type Store interface {
 type Remote interface {
 	Refresh(ctx context.Context, who remote.Who, m domain.Machine) (domain.MachineStatus, error)
 	RefreshAll(who remote.Who) (int, error)
+	// RefreshSoftware и RefreshAllSoftware опрашивают установленное ПО (команда чтения, этап г).
+	RefreshSoftware(ctx context.Context, who remote.Who, m domain.Machine) (domain.SoftwareState, error)
+	RefreshAllSoftware(who remote.Who) (int, error)
 	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
+	// Порты и брандмауэр (этап б, часть 1): опросы (чтение) и команды записи.
+	RefreshPorts(ctx context.Context, who remote.Who, m domain.Machine) (domain.PortsState, error)
+	RefreshAllPorts(who remote.Who) (int, error)
+	RefreshFirewall(ctx context.Context, who remote.Who, m domain.Machine) (domain.FirewallState, error)
+	ClosePort(ctx context.Context, who remote.Who, m domain.Machine, req domain.PortCloseRequest) (domain.PortCloseOutcome, error)
+	StartService(ctx context.Context, who remote.Who, m domain.Machine, name string) (string, error)
 	// AutoInstall в фоне кладёт служебный ключ на только что добавленные машины (если включено настройкой).
 	AutoInstall(who remote.Who, machines []domain.Machine)
 }
@@ -62,14 +86,29 @@ type Info struct {
 	KeyFingerprint string
 	// AutoInstallKey — служебный ключ кладётся на машины автоматически при добавлении.
 	AutoInstallKey bool
+	// Polling — настройки автоопроса (шаг 10.15).
+	Polling PollingConfig
+}
+
+// PollingConfig — настройки автоопроса из окружения (для /v1/info и /v1/poll).
+type PollingConfig struct {
+	Enabled          bool
+	StatusInterval   time.Duration
+	PortsInterval    time.Duration
+	SoftwareInterval time.Duration
+	FirewallInterval time.Duration
+	Concurrency      int
+	BackoffMax       time.Duration
 }
 
 // Options — зависимости и настройки HTTP API.
 type Options struct {
-	Store          Store
-	Remote         Remote
-	Info           Info
-	Auth           *bearer.Authenticator
+	Store  Store
+	Remote Remote
+	Info   Info
+	Auth   *bearer.Authenticator
+	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
+	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
 	IdempotencyTTL time.Duration
 	// WriteTimeout — срок изменения; изменение доводится до конца, даже если

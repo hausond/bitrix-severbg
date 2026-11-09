@@ -34,11 +34,16 @@ class UserSession:
     ip_address: str = ""
 
 
+# Число итераций для НОВЫХ хэшей (OWASP, PBKDF2-HMAC-SHA256). Старые хэши хранят своё число
+# в формате pbkdf2_sha256$<итерации>$<соль>$<ключ> и проверяются с ним.
+PBKDF2_ITERATIONS = 600_000
+
+
 def hash_password(password: str) -> str:
-    """Генерирует криптографический хэш пароля PBKDF2-HMAC-SHA256 (100 000 итераций)."""
+    """Генерирует криптографический хэш пароля PBKDF2-HMAC-SHA256 (PBKDF2_ITERATIONS итераций)."""
     salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000)
-    return f"pbkdf2_sha256$100000${salt.hex()}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${dk.hex()}"
 
 
 def verify_password(password: str, stored_hash_or_plain: str) -> bool:

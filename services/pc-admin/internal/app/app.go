@@ -16,6 +16,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
@@ -54,9 +55,24 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer rs.Close()
 
+	// Автоопрос: планировщик живёт до остановки сервиса; перед закрытием базы и SSH-сервиса его дожидаются
+	// (defer-ы выполняются в обратном порядке).
+	sched, err := newScheduler(cfg, st, rs, reg, log)
+	if err != nil {
+		return err
+	}
+	var lastTick func() (time.Time, bool)
+	if sched != nil {
+		pctx, pcancel := context.WithCancel(ctx)
+		pollDone := make(chan struct{})
+		go func() { defer close(pollDone); sched.Run(pctx) }()
+		defer func() { pcancel(); <-pollDone }()
+		lastTick = sched.LastTick
+	}
+
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
-		Metrics: reg, Logger: log,
+		LastTick: lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
 		return err
@@ -98,7 +114,7 @@ func migrateLegacyPasswords(ctx context.Context, st *store.Store, log *slog.Logg
 // стартует (ошибка называет параметр, но не содержимое файла).
 func newRemote(cfg config.Config, st *store.Store, reg *metrics.Registry, log *slog.Logger) (*remote.Service, httpapi.Info, error) {
 	info := httpapi.Info{WriteMode: string(cfg.Guard.Mode()), DeployRole: string(cfg.DeployRole.Role), SSHUser: cfg.SSH.User,
-		AutoInstallKey: cfg.AutoInstallKey}
+		AutoInstallKey: cfg.AutoInstallKey, Polling: pollingInfo(cfg.Poll)}
 	scfg := sshx.Config{
 		User: cfg.SSH.User, Password: cfg.SSH.Password.Reveal(), Port: cfg.SSH.Port,
 		DialTimeout: cfg.SSH.DialTimeout, CmdTimeout: cfg.SSH.CmdTimeout, Concurrency: cfg.SSH.Concurrency,
@@ -125,6 +141,31 @@ func newRemote(cfg config.Config, st *store.Store, reg *metrics.Registry, log *s
 	return rs, info, nil
 }
 
+// pollingInfo переводит настройки автоопроса в то, что показывает /v1/info.
+func pollingInfo(p config.Poll) httpapi.PollingConfig {
+	return httpapi.PollingConfig{Enabled: p.Enabled, StatusInterval: p.StatusInterval, PortsInterval: p.PortsInterval,
+		SoftwareInterval: p.SoftwareInterval, FirewallInterval: p.FirewallInterval, Concurrency: p.Concurrency, BackoffMax: p.BackoffMax}
+}
+
+// newScheduler создаёт планировщик автоопроса; выключен настройкой (PC_ADMIN_POLL_ENABLED) — nil: ни одной горутины,
+// ни одного запроса к машинам.
+func newScheduler(cfg config.Config, st *store.Store, rs *remote.Service, reg *metrics.Registry, log *slog.Logger) (*poller.Scheduler, error) {
+	if !cfg.Poll.Enabled {
+		return nil, nil
+	}
+	return poller.New(poller.Options{
+		Config: poller.Config{
+			Enabled: true,
+			Intervals: map[domain.PollKind]time.Duration{
+				domain.PollStatus: cfg.Poll.StatusInterval, domain.PollPorts: cfg.Poll.PortsInterval,
+				domain.PollSoftware: cfg.Poll.SoftwareInterval, domain.PollFirewall: cfg.Poll.FirewallInterval,
+			},
+			Concurrency: cfg.Poll.Concurrency, BackoffMax: cfg.Poll.BackoffMax,
+		},
+		Store: st, Runner: rs, Metrics: reg, Logger: log,
+	})
+}
+
 func serve(ctx context.Context, srv *http.Server, ln net.Listener) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -149,7 +190,7 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 	log.Info("сервис запущен", "addr", cfg.Addr, "callers", callers, "write_mode", string(cfg.Guard.Mode()),
 		"deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath, "ssh_user", cfg.SSH.User,
 		"ssh_password_configured", cfg.SSH.Password != "", "ssh_key_configured", cfg.SSH.KeyFile != "", "secrets_enabled", cfg.Secrets != nil,
-		"ssh_concurrency", cfg.SSH.Concurrency, "auto_install_key", cfg.AutoInstallKey)
+		"ssh_concurrency", cfg.SSH.Concurrency, "auto_install_key", cfg.AutoInstallKey, "poll_enabled", cfg.Poll.Enabled)
 	if cfg.Guard.Mode() != domain.WriteOff {
 		log.Warn("действия на машинах включены", "write_mode", string(cfg.Guard.Mode()))
 	}

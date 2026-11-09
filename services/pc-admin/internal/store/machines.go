@@ -28,9 +28,14 @@ const sqliteConstraintUnique = 2067
 // online определяется снимком, а не столбцом machines.is_online (он не используется);
 // last_error_code — причина последнего неудачного снимка (ms.error_code). Пароль
 // машины (ssh_password) — секрет: наружу только через Machine.SSHPassword.
+//
+// status_attempted_at — время последней попытки опроса состояния (collected_at снимка пишется и при неудаче);
+// poll_paused_reason — причина паузы автоопроса (poll_pause).
 const machineSelect = `SELECT m.id, m.name, m.ip, m.group_name, m.assignee, m.is_read_only, ms.online, m.last_seen_at,
-	m.ssh_key_installed, m.ssh_host_key_sha256, m.ssh_password, ms.error_code, m.created_at, m.updated_at
-	FROM machines m LEFT JOIN machine_status ms ON ms.machine_id = m.id`
+	m.ssh_key_installed, m.ssh_host_key_sha256, m.ssh_password, ms.error_code, ms.collected_at, pp.reason,
+	m.created_at, m.updated_at
+	FROM machines m LEFT JOIN machine_status ms ON ms.machine_id = m.id
+	LEFT JOIN poll_pause pp ON pp.machine_id = m.id`
 
 // MachineFilter — условия списка машин. AfterID — курсор (машины с большим id).
 type MachineFilter struct {
@@ -130,8 +135,18 @@ func (s *Store) UpdateMachine(ctx context.Context, id string, p domain.MachinePa
 			formatTime(m.UpdatedAt), id); err != nil {
 			return mapWriteError(err)
 		}
+		if err := appendAudit(ctx, tx, a, id, m.UpdatedAt); err != nil {
+			return err
+		}
+		if p.Password != nil {
+			// Новый пароль — новый шанс: пауза автоопроса после отказа во входе снимается.
+			if err := resumePoll(ctx, tx, id, m.UpdatedAt, a.RequestID, "пароль машины изменён"); err != nil {
+				return err
+			}
+			m.PollPausedReason = nil
+		}
 		out = m
-		return appendAudit(ctx, tx, a, id, m.UpdatedAt)
+		return nil
 	})
 	return out, err
 }
@@ -220,12 +235,13 @@ func scanMachine(r rowScanner) (domain.Machine, error) {
 		m                       domain.Machine
 		group, assignee, seen   sql.NullString
 		hostKey, sshPw, lastErr sql.NullString
+		attempted, paused       sql.NullString
 		readOnly, keyInstall    int
 		online                  sql.NullInt64
 		createdAt, updatedAt    string
 	)
 	err := r.Scan(&m.ID, &m.Name, &m.IP, &group, &assignee, &readOnly, &online, &seen, &keyInstall, &hostKey, &sshPw,
-		&lastErr, &createdAt, &updatedAt)
+		&lastErr, &attempted, &paused, &createdAt, &updatedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.Machine{}, ErrNotFound
@@ -236,6 +252,16 @@ func scanMachine(r rowScanner) (domain.Machine, error) {
 	m.SSHPassword = domain.Secret(sshPw.String)
 	if lastErr.Valid {
 		m.LastErrorCode = &lastErr.String
+	}
+	if paused.Valid {
+		m.PollPausedReason = &paused.String
+	}
+	if attempted.Valid {
+		t, err := time.Parse(time.RFC3339Nano, attempted.String)
+		if err != nil {
+			return domain.Machine{}, fmt.Errorf("чтение машины: collected_at: %w", err)
+		}
+		m.StatusAttemptedAt = &t
 	}
 	if group.Valid {
 		m.Group = &group.String

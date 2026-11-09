@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ type fixture struct {
 	ssh  *sshFixture
 	// dbPath — файл базы: тесты смотрят в столбец ssh_password напрямую.
 	dbPath string
+	// pollCtx — контекст планировщика автоопроса теста (startPoller).
+	pollCtx context.Context
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }
@@ -347,10 +350,7 @@ func TestStubs_NotImplemented(t *testing.T) {
 	f := newFixture(t)
 	id := "0192c3a4-5b6c-7d8e-9f00-112233445566"
 	for _, c := range []call{
-		{method: "GET", path: "/v1/machines/" + id + "/ports"},
-		{method: "GET", path: "/v1/machines/" + id + "/firewall"},
 		{method: "POST", path: "/v1/machines/" + id + "/firewall", body: `{"name":"r","direction":"inbound","action":"allow","protocol":"tcp"}`, headers: write("panel:fw:1")},
-		{method: "GET", path: "/v1/machines/" + id + "/software"},
 		{method: "POST", path: "/v1/machines/" + id + "/software", body: `{"source":"winget","package":"Git.Git"}`, headers: write("panel:sw:1")},
 		{method: "GET", path: "/v1/machines/" + id + "/files?q=report"},
 		{method: "GET", path: "/v1/scans"},

@@ -6,28 +6,13 @@ import (
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
 )
 
-// Заготовки этапов б–е: эндпоинты описаны в контракте, но подключений к машинам в
+// Заготовки: правка правил брандмауэра (этап б, следующий шаг), этапы в, д, е: эндпоинты описаны в контракте, но подключений к машинам в
 // сервисе ещё нет — все отвечают 501 not_implemented. Запись на машинах появится
 // вместе с каталогом команд и защитой domain.Guard.
 
-// ListMachinePorts — порты, которые слушает машина (этап б).
-func (s *Server) ListMachinePorts(_ context.Context, _ gen.ListMachinePortsRequestObject) (gen.ListMachinePortsResponseObject, error) {
-	return nil, notImplemented("список портов появится на этапе б")
-}
-
-// ListFirewallRules — правила брандмауэра (этап б).
-func (s *Server) ListFirewallRules(_ context.Context, _ gen.ListFirewallRulesRequestObject) (gen.ListFirewallRulesResponseObject, error) {
-	return nil, notImplemented("правила брандмауэра появятся на этапе б")
-}
-
-// CreateFirewallRule — добавление правила брандмауэра (этап б).
+// CreateFirewallRule — добавление правила брандмауэра (следующий шаг после части 1 этапа б).
 func (s *Server) CreateFirewallRule(_ context.Context, _ gen.CreateFirewallRuleRequestObject) (gen.CreateFirewallRuleResponseObject, error) {
-	return nil, notImplemented("изменение правил брандмауэра появится на этапе б")
-}
-
-// ListSoftware — установленное ПО (этап г).
-func (s *Server) ListSoftware(_ context.Context, _ gen.ListSoftwareRequestObject) (gen.ListSoftwareResponseObject, error) {
-	return nil, notImplemented("инвентаризация ПО появится на этапе г")
+	return nil, notImplemented("изменение правил брандмауэра появится на следующем шаге этапа б")
 }
 
 // InstallSoftware — установка ПО (этап в).

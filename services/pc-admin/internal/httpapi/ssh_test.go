@@ -202,7 +202,11 @@ func TestRefresh_SuccessThenFailureKeepsCharacteristics(t *testing.T) {
 	}
 
 	actions := f.auditActions(t, id)
-	want := []string{"machine.create/ok/<nil>", "machine.status_refresh/ok/опрос состояния", "machine.status_refresh/error/ssh_auth_failed"}
+	// Помимо обращений по SSH в аудите переходы: отказ во входе ставит автоопрос машины на паузу, а онлайн → офлайн —
+	// переход состояния (оба — от имени сервиса, по одному разу).
+	want := []string{"machine.create/ok/<nil>", "machine.status_refresh/ok/опрос состояния", "machine.status_refresh/error/ssh_auth_failed",
+		"poll.pause/error/автоопрос остановлен (ssh_auth_failed): повторные неверные пароли могут заблокировать учётную запись на машине",
+		"poll.machine_offline/error/машина не отвечает: ssh_auth_failed"}
 	if strings.Join(actions, "|") != strings.Join(want, "|") {
 		t.Errorf("аудит:\n got %q\nwant %q", actions, want)
 	}

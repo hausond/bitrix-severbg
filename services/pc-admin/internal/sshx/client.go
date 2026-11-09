@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,6 +91,38 @@ type Result struct {
 	HostKeySHA256 string
 }
 
+type limitsKey struct{}
+
+type limits struct {
+	timeout   time.Duration
+	maxOutput int
+}
+
+// WithLimits задаёт запуску собственные срок команды и предел вывода (ноль — общие из Config). Нужно
+// медленным командам каталога (брандмауэр) и командам с большим выводом.
+func WithLimits(ctx context.Context, timeout time.Duration, maxOutput int) context.Context {
+	if timeout <= 0 && maxOutput <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, limitsKey{}, limits{timeout: timeout, maxOutput: maxOutput})
+}
+
+type backgroundKey struct{}
+
+// WithBackground помечает запуски фоновыми (автоопрос по расписанию): они не занимают последний свободный слот
+// общего лимита сеансов, чтобы ручные действия администратора не ждали автоопрос. Если слотов всего один, резерва нет.
+func WithBackground(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, true)
+}
+
+func isBackground(ctx context.Context) bool {
+	v, _ := ctx.Value(backgroundKey{}).(bool)
+	return v
+}
+
+// backgroundPoll — как часто фоновый запуск проверяет, освободился ли слот сверх резерва.
+const backgroundPoll = 100 * time.Millisecond
+
 // Runner запускает скрипт каталога на машине. Реализация — Client.
 type Runner interface {
 	Run(ctx context.Context, t Target, script string, params any) (Result, error)
@@ -122,6 +155,10 @@ const maxStderr = 16 << 10
 type Client struct {
 	cfg Config
 	sem chan struct{}
+	// reserve — сколько слотов остаётся ручным действиям: фоновые запуски (WithBackground) их не занимают.
+	reserve int
+	// bgMu сериализует проверку резерва фоновыми запусками: иначе два сразу займут «последний» слот.
+	bgMu sync.Mutex
 }
 
 // New создаёт клиент; конфигурацию проверяет.
@@ -139,7 +176,11 @@ func New(cfg Config) (*Client, error) {
 	if cfg.MaxOutput <= 0 {
 		cfg.MaxOutput = DefaultMaxOutput
 	}
-	return &Client{cfg: cfg, sem: make(chan struct{}, cfg.Concurrency)}, nil
+	c := &Client{cfg: cfg, sem: make(chan struct{}, cfg.Concurrency)}
+	if cfg.Concurrency > 1 {
+		c.reserve = 1
+	}
+	return c, nil
 }
 
 // CanAuth сообщает, есть ли у клиента всё нужное для входа способом a на машине
@@ -181,11 +222,38 @@ func (c *Client) Run(ctx context.Context, t Target, script string, params any) (
 }
 
 func (c *Client) acquire(ctx context.Context) error {
+	if isBackground(ctx) {
+		return c.acquireBackground(ctx)
+	}
 	select {
 	case c.sem <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctxError(ctx, false)
+	}
+}
+
+// acquireBackground занимает слот, только если после этого свободным остаётся не меньше reserve слотов.
+func (c *Client) acquireBackground(ctx context.Context) error {
+	timer := time.NewTimer(backgroundPoll)
+	defer timer.Stop()
+	for {
+		c.bgMu.Lock()
+		if len(c.sem) < cap(c.sem)-c.reserve {
+			select {
+			case c.sem <- struct{}{}:
+				c.bgMu.Unlock()
+				return nil
+			default:
+			}
+		}
+		c.bgMu.Unlock()
+		timer.Reset(backgroundPoll)
+		select {
+		case <-ctx.Done():
+			return ctxError(ctx, false)
+		case <-timer.C:
+		}
 	}
 }
 
@@ -308,10 +376,19 @@ func (c *Client) exec(ctx context.Context, client *ssh.Client, cmdline string, s
 	}
 	defer sess.Close()
 
-	cctx, cancel := context.WithTimeout(ctx, c.cfg.CmdTimeout)
+	timeout, maxOutput := c.cfg.CmdTimeout, c.cfg.MaxOutput
+	if l, ok := ctx.Value(limitsKey{}).(limits); ok {
+		if l.timeout > 0 {
+			timeout = l.timeout
+		}
+		if l.maxOutput > 0 {
+			maxOutput = l.maxOutput
+		}
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var tooLarge atomic.Bool
-	out := &capBuffer{max: c.cfg.MaxOutput, onFull: func() { tooLarge.Store(true); cancel() }}
+	out := &capBuffer{max: maxOutput, onFull: func() { tooLarge.Store(true); cancel() }}
 	errBuf := &capBuffer{max: maxStderr, onFull: func() {}}
 	sess.Stdin, sess.Stdout, sess.Stderr = bytes.NewReader(stdin), out, errBuf
 
@@ -391,3 +468,34 @@ func (b *capBuffer) Bytes() []byte {
 
 // String скрывает содержимое: вывод скриптов в журнал не попадает.
 func (b *capBuffer) String() string { return "[вывод скрыт]" }
+
+// scriptMessageMax — предел длины сообщения скрипта в символах.
+const scriptMessageMax = 200
+
+// ScriptMessage возвращает причину падения скрипта каталога: первая строка stderr после
+// метки «script_error: » (её печатает обёртка bootstrap). Текст — сообщение исключения
+// PowerShell на машине, без вывода самого скрипта; управляющие символы убраны, длина
+// ограничена. Нет метки — пустая строка: чужой вывод в журнал не попадает.
+func ScriptMessage(stderr []byte) string {
+	const label = "script_error:"
+	s := string(stderr)
+	i := strings.Index(s, label)
+	if i < 0 {
+		return ""
+	}
+	s = strings.TrimSpace(s[i+len(label):])
+	if j := strings.IndexAny(s, "\r\n"); j >= 0 {
+		s = s[:j]
+	}
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > scriptMessageMax {
+		s = string(r[:scriptMessageMax])
+	}
+	return strings.TrimSpace(s)
+}

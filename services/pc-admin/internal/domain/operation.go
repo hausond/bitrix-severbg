@@ -13,6 +13,9 @@ const (
 	// OpInstallKey и OpForgetHostKey — действия по SSH и над отпечатками хостов.
 	OpInstallKey    Operation = "installMachineKey"
 	OpForgetHostKey Operation = "forgetMachineHostKey"
+	// OpClosePort и OpStartService — закрытие порта остановкой службы или процесса и откат (этап б).
+	OpClosePort    Operation = "closeMachinePort"
+	OpStartService Operation = "startMachineService"
 )
 
 // Действия в журнале аудита.
@@ -25,6 +28,15 @@ const (
 	// Обращения по SSH: каждое пишется в аудит (результат ok/denied/error, без
 	// значений полей, вывода скриптов и секретов).
 	ActionStatusRefresh = "machine.status_refresh"
+	// ActionSoftwareRefresh — опрос установленного ПО (этап г); в аудите только результат и код причины.
+	ActionSoftwareRefresh = "machine.software_refresh"
+	// ActionPortsRefresh и ActionFirewallRefresh — опросы портов и брандмауэра (этап б); в аудите только
+	// результат и код причины, без списков и значений.
+	ActionPortsRefresh    = "machine.ports_refresh"
+	ActionFirewallRefresh = "machine.firewall_refresh"
+	// ActionPortClose и ActionServiceStart — команды записи этапа б: в аудите протокол, порт и действие.
+	ActionPortClose     = "machine.port_close"
+	ActionServiceStart  = "machine.service_start"
 	ActionInstallKey    = "machine.install_key"
 	ActionForgetHostKey = "machine.forget_host_key"
 )

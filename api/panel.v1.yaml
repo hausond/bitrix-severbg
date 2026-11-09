@@ -22,6 +22,8 @@ security:
 tags:
   - name: Auth
     description: Сессионная аутентификация и управление правами доступа (RBAC)
+  - name: Accounts
+    description: Самостоятельная регистрация пользователей и управление учётными записями (только роль admin: встроенная из окружения или назначенная из таблицы)
   - name: System
     description: Liveness/Readiness пробы, сбор метрик Prometheus и сквозной аудит
   - name: Parking Cameras
@@ -189,7 +191,12 @@ paths:
     post:
       tags: [Auth]
       summary: Авторизация пользователя в веб-панели
-      description: Проверяет логин и пароль (PBKDF2). Устанавливает HttpOnly session_id cookie на 8 часов.
+      description: >
+        Проверяет логин и пароль (PBKDF2). Устанавливает HttpOnly session_id cookie на 8 часов.
+        Сначала проверяются встроенные учётные записи из окружения (admin, operator, pc_admin), затем таблица
+        пользователей, зарегистрированных через /auth/register. Неизвестный логин и неверный пароль неразличимы
+        (401, одинаковое время ответа). Пять неудач подряд для пары (логин, IP) блокируют вход с этого IP для
+        этого логина на 15 минут (429), даже с верным паролем.
       security: []
       requestBody:
         required: true
@@ -213,6 +220,24 @@ paths:
                 $ref: '#/components/schemas/LoginResponse'
         '401':
           description: Неверный логин или пароль
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: >
+            Пароль верный, но войти нельзя: учётная запись ожидает назначения роли администратором
+            (code account_pending) или отключена (code account_disabled).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '429':
+          description: Слишком много неудачных попыток входа, вход заблокирован на 15 минут (code rate_limited, заголовок Retry-After)
+          headers:
+            Retry-After:
+              schema:
+                type: integer
           content:
             application/problem+json:
               schema:
@@ -253,6 +278,148 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserSession'
+
+  /auth/register:
+    post:
+      tags: [Accounts]
+      summary: Заявка на доступ (самостоятельная регистрация)
+      description: >
+        Создаёт учётную запись без роли: войти в панель можно будет только после того, как администратор
+        назначит роль. Автоматического входа нет, cookie не выдаётся. Роль в теле запроса не принимается
+        (лишние поля игнорируются). ФИО — персональные данные: хранятся только в таблице пользователей и видны только
+        администраторам в списке учётных записей (в логах, аудите, метриках и сообщениях об ошибках их нет).
+        Ограничения: не более 5 регистраций в час с одного IP (429), не более 50 заявок «ожидает» одновременно (409).
+        Эндпоинт подчиняется ALLOWED_IPS.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Заявка принята
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: Поле не прошло проверку (validation_failed), в detail названо поле и правило, но не значение
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Логин или ФИО уже заняты либо накопилось 50 заявок «ожидает» (code conflict)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '429':
+          description: Больше 5 регистраций в час с этого IP (code rate_limited, заголовок Retry-After)
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+  /admin/users:
+    get:
+      tags: [Accounts]
+      summary: Список учётных записей (по ФИО)
+      description: >
+        Доступен администратору: сессия с ролью admin, встроенной (PANEL_ADMIN_LOGIN) или назначенной пользователю из
+        таблицы; Bearer-вызов не подходит. Логин и хэш пароля не отдаются. Сначала записи «ожидает
+        назначения» (role = null), затем остальные; внутри групп — по ФИО.
+      responses:
+        '200':
+          description: Все учётные записи
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAccountList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/users/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Accounts]
+      summary: Назначить или снять роль, отключить или включить учётную запись
+      description: >
+        Только администратор. Поля необязательные, но хотя бы одно обязательно; role = null снимает доступ.
+        При смене роли и при отключении удаляются все сессии пользователя. Аудит панели: user_role_change
+        (details «роль: было → стало»), user_disable, user_enable; resource_id — id пользователя.
+        Свою запись (администратора из таблицы) менять нельзя — 409 self_change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserAccountUpdate'
+      responses:
+        '200':
+          description: Учётная запись после изменения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAccount'
+        '400':
+          description: Неверная роль или пустое тело (validation_failed)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Пользователя нет (code user_not_found)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Попытка изменить свою запись (code self_change)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+    delete:
+      tags: [Accounts]
+      summary: Удалить учётную запись
+      description: >
+        Только администратор. Все сессии пользователя удаляются. Аудит панели — user_delete. Свою запись удалить нельзя.
+      responses:
+        '204':
+          description: Удалена
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Пользователя нет (code user_not_found)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: Попытка удалить свою запись (code self_change)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
 
   # ---------------------------------------------------------------------------
   # ПАРКОВКИ: КАМЕРЫ И МОНИТОРИНГ
@@ -1172,6 +1339,435 @@ paths:
         '404':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/machines/{machine_id}/software:
+    get:
+      tags: [PcAdmin]
+      summary: Последний сохранённый список установленного ПО машины (по SSH не ходит)
+      description: >
+        Проксирует GET /v1/machines/{id}/software сервиса pc-admin.
+        В ответе collected_at (когда был опрос), count и truncated (список обрезан пределом 5000 записей).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Фильтр по названию программы (подстрока без учёта регистра)
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/software/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить список установленного ПО одной машины по SSH
+      description: >
+        Проксирует POST /v1/machines/{id}/software/refresh. Чтение: режим записи pc-admin не ограничивает,
+        машина в read_only опрашивается. Каждый опрос пишется в аудит панели (действие и машина, без списков ПО).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/software/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить списки ПО на всех машинах в фоне
+      description: >
+        Проксирует POST /v1/software/refresh. Отвечает 202 сразу; повторный запуск, пока идёт опрос, — 409.
+        Офлайн-машины и машины с ошибкой пропускаются с записью причины.
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/software:
+    get:
+      tags: [PcAdmin]
+      summary: Поиск программ по всем машинам (сгруппировано по названию)
+      description: >
+        Проксирует GET /v1/software. Для каждой найденной программы — список версий и число машин.
+        Поиск по подстроке названия без учёта регистра.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока названия программы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/software/machines:
+    get:
+      tags: [PcAdmin]
+      summary: На каких машинах установлена программа
+      description: >
+        Проксирует GET /v1/software/machines. Название и, при необходимости, версия — параметры запроса.
+        Ответ — машины (id, name, ip, group) с указанием версии. Ответственного (assignee) в ответе нет.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Точное название программы (регистр учитывается)
+        - name: version
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Только машины с этой версией программы
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/ports:
+    get:
+      tags: [PcAdmin]
+      summary: Последний сохранённый список открытых портов машины (по SSH не ходит)
+      description: >
+        Проксирует GET /v1/machines/{id}/ports. Для каждой слушающей точки — протокол, адрес, порт, область
+        (all, loopback, specific), процесс (только имя), службы процесса и варианты закрытия (`close_options`) либо
+        причина запрета (`close_blocked`) по защитному списку pc-admin. PID, путей и ответственного в ответе нет.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: proto
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tcp, udp]
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, loopback, specific]
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока порта, процесса или службы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/ports/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить открытые порты одной машины по SSH
+      description: >
+        Проксирует POST /v1/machines/{id}/ports/refresh. Чтение: режим записи pc-admin не ограничивает, машина в
+        read_only опрашивается. Каждый опрос пишется в аудит панели (действие и машина, без списков).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/ports/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить открытые порты на всех машинах в фоне
+      description: >
+        Проксирует POST /v1/ports/refresh. Отвечает 202 сразу; повторный запуск, пока идёт опрос, — 409.
+        Машины без способа входа пропускаются с записью причины.
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/ports/search:
+    get:
+      tags: [PcAdmin]
+      summary: На каких машинах открыт порт (по сохранённым спискам)
+      description: >
+        Проксирует GET /v1/ports/search. Ответ — машины (id, name, ip, group) с протоколом, адресом, процессом
+        и областью. Ответственного (assignee) в ответе нет; машины, которые не опрашивались, в выдачу не попадают.
+      parameters:
+        - name: port
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 65535
+        - name: proto
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tcp, udp]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/ports/close:
+    post:
+      tags: [PcAdmin]
+      summary: Закрыть порт остановкой службы или процесса (команда записи)
+      description: >
+        Проксирует POST /v1/machines/{id}/ports/close. Тело проверяется в панели и ещё раз в pc-admin; запрос
+        к pc-admin идёт с новым Idempotency-Key на каждое нажатие. Требует режима записи pc-admin `all` и машины без
+        read_only, иначе 403 forbidden_by_guard. Защитный список (SSH на порту 22, системные службы и процессы)
+        отказывает 403 до обращения к машине. Владелец порта изменился, порт уже не слушается, служба не найдена —
+        409. Обрыв после отправки команды — 504 outcome_unknown (повторять вслепую нельзя). В аудит панели попадают
+        протокол, порт, действие и имя службы, но не имя процесса.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcPortCloseRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/services/start:
+    post:
+      tags: [PcAdmin]
+      summary: Запустить службу (откат закрытия порта; команда записи)
+      description: >
+        Проксирует POST /v1/machines/{id}/services/start. Те же защита, защитный список, идемпотентность и
+        ответы 403/409/504, что у закрытия порта.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcServiceStartRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/firewall:
+    get:
+      tags: [PcAdmin]
+      summary: Последний сохранённый снимок брандмауэра машины — только просмотр (по SSH не ходит)
+      description: >
+        Проксирует GET /v1/machines/{id}/firewall. Профили (включён ли, действия по умолчанию) и правила.
+        У программы — только имя файла. Правила через панель и pc-admin не создаются и не меняются.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [inbound, outbound]
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [allow, block]
+        - name: enabled
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока названия, группы или программы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/firewall/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить профили и правила брандмауэра одной машины по SSH
+      description: >
+        Проксирует POST /v1/machines/{id}/firewall/refresh (чтение; опрос может идти до минуты). Для чтения нужны
+        права администратора на машине; без них опрос завершается ошибкой в состоянии снимка, прежний остаётся.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/audit:
     get:
       tags: [PcAdmin]
@@ -1228,6 +1824,14 @@ components:
       description: Межсервисная авторизация по статическому Bearer-токену (PANEL_BEARER_TOKEN)
 
   parameters:
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      description: Идентификатор учётной записи (целое число)
+      schema:
+        type: integer
+        minimum: 1
     PcAdminMachineId:
       name: machine_id
       in: path
@@ -1290,6 +1894,44 @@ components:
             request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
 
   schemas:
+    PcPortCloseRequest:
+      type: object
+      description: >
+        Закрыть порт. Панель проверяет форму до обращения к pc-admin. `expected_process` — процесс, который
+        оператор видел владельцем порта: pc-admin заново находит владельца и отказывает (409), если он другой.
+      required: [protocol, port, expected_process, action]
+      properties:
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        expected_process:
+          type: string
+          maxLength: 100
+          description: Имя процесса (буквы, цифры, пробел и _ . ( ) + -)
+        action:
+          type: string
+          enum: [stop_service, stop_process]
+        service_name:
+          type: string
+          maxLength: 80
+          pattern: '^[A-Za-z0-9_.$-]+$'
+          description: Обязательно при stop_service, запрещено при stop_process
+      additionalProperties: false
+
+    PcServiceStartRequest:
+      type: object
+      required: [service_name]
+      properties:
+        service_name:
+          type: string
+          maxLength: 80
+          pattern: '^[A-Za-z0-9_.$-]+$'
+      additionalProperties: false
+
     ProblemDetails:
       type: object
       description: Ошибка по стандарту RFC 9457 Problem Details
@@ -1327,6 +1969,11 @@ components:
             - payload_too_large
             - pc_admin_not_configured
             - pc_admin_auth_failed
+            - forbidden
+            - rate_limited
+            - account_pending
+            - account_disabled
+            - user_not_found
         detail:
           type: string
         request_id:
@@ -1415,11 +2062,15 @@ components:
           example: "admin"
         role:
           type: string
-          enum: [admin, operator]
+          enum: [admin, operator, pc_admin]
           example: "admin"
         expires_at:
           type: integer
           example: 1730016000
+        can_manage_users:
+          type: boolean
+          description: Можно ли управлять учётными записями (true у роли admin: встроенной и назначенной из таблицы)
+          example: true
 
     UserSession:
       type: object
@@ -1435,12 +2086,100 @@ components:
         role:
           type: string
           nullable: true
-          enum: [admin, operator]
+          enum: [admin, operator, pc_admin]
           example: "admin"
         expires_at:
           type: integer
           nullable: true
           example: 1730016000
+        can_manage_users:
+          type: boolean
+          description: true у роли admin (встроенной и назначенной из таблицы); сервер проверяет право сам при каждом вызове /admin/users
+          example: false
+
+    RegisterRequest:
+      type: object
+      required: [full_name, login, password]
+      description: Лишние поля (в том числе role) игнорируются — роль при регистрации всегда не назначена.
+      properties:
+        full_name:
+          type: string
+          description: ФИО, 5–120 символов после схлопывания пробелов; только буквы, пробел, дефис, точка, апостроф. Уникально без учёта регистра и лишних пробелов.
+          minLength: 5
+          maxLength: 120
+          example: "Тестов Тест Тестович"
+        login:
+          type: string
+          description: 3–32 символа из [A-Za-z0-9_.-]; уникален без учёта регистра (хранится в нижнем регистре); не совпадает с PANEL_ADMIN_LOGIN, PANEL_OPERATOR_LOGIN, PANEL_PC_ADMIN_LOGIN и gateway_service.
+          minLength: 3
+          maxLength: 32
+          pattern: '^[A-Za-z0-9_.-]+$'
+          example: "test.user"
+        password:
+          type: string
+          description: 10–128 символов, не равен логину, без пробелов в начале и конце. Хранится только хэш PBKDF2-SHA256.
+          minLength: 10
+          maxLength: 128
+          writeOnly: true
+
+    RegisterResponse:
+      type: object
+      required: [ok, message]
+      properties:
+        ok:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: "Заявка отправлена, доступ даст администратор"
+
+    UserAccount:
+      type: object
+      required: [id, full_name, role, disabled, created_at]
+      description: Учётная запись. Логина и хэша пароля в ответе нет. full_name — персональные данные.
+      properties:
+        id:
+          type: integer
+          example: 7
+        full_name:
+          type: string
+          example: "Тестов Тест Тестович"
+        role:
+          type: [string, "null"]
+          enum: [admin, operator, pc_admin, null]
+          description: null — ожидает назначения роли (доступа нет)
+          x-go-type: "*string"
+        disabled:
+          type: boolean
+          example: false
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-11-06T10:00:00Z"
+
+    UserAccountList:
+      type: object
+      required: [items, pending_count]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserAccount'
+        pending_count:
+          type: integer
+          description: Сколько учётных записей ожидают назначения роли
+          example: 2
+
+    UserAccountUpdate:
+      type: object
+      description: Хотя бы одно поле обязательно. role = null снимает доступ.
+      properties:
+        role:
+          type: [string, "null"]
+          enum: [admin, operator, pc_admin, null]
+          x-go-type: "*string"
+        disabled:
+          type: boolean
 
     CameraStatus:
       type: object

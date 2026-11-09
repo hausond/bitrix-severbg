@@ -29,6 +29,27 @@ const (
 	AuditEntryResultOk     AuditEntryResult = "ok"
 )
 
+// Defines values for FirewallProfileDefaultInbound.
+const (
+	FirewallProfileDefaultInboundAllow         FirewallProfileDefaultInbound = "allow"
+	FirewallProfileDefaultInboundBlock         FirewallProfileDefaultInbound = "block"
+	FirewallProfileDefaultInboundNotConfigured FirewallProfileDefaultInbound = "not_configured"
+)
+
+// Defines values for FirewallProfileDefaultOutbound.
+const (
+	FirewallProfileDefaultOutboundAllow         FirewallProfileDefaultOutbound = "allow"
+	FirewallProfileDefaultOutboundBlock         FirewallProfileDefaultOutbound = "block"
+	FirewallProfileDefaultOutboundNotConfigured FirewallProfileDefaultOutbound = "not_configured"
+)
+
+// Defines values for FirewallProfileProfile.
+const (
+	Domain  FirewallProfileProfile = "domain"
+	Private FirewallProfileProfile = "private"
+	Public  FirewallProfileProfile = "public"
+)
+
 // Defines values for FirewallRuleAction.
 const (
 	FirewallRuleActionAllow FirewallRuleAction = "allow"
@@ -39,13 +60,6 @@ const (
 const (
 	FirewallRuleDirectionInbound  FirewallRuleDirection = "inbound"
 	FirewallRuleDirectionOutbound FirewallRuleDirection = "outbound"
-)
-
-// Defines values for FirewallRuleProtocol.
-const (
-	FirewallRuleProtocolAny FirewallRuleProtocol = "any"
-	FirewallRuleProtocolTcp FirewallRuleProtocol = "tcp"
-	FirewallRuleProtocolUdp FirewallRuleProtocol = "udp"
 )
 
 // Defines values for FirewallRuleSpecAction.
@@ -81,14 +95,71 @@ const (
 
 // Defines values for InfoWriteMode.
 const (
-	All InfoWriteMode = "all"
-	Off InfoWriteMode = "off"
+	InfoWriteModeAll InfoWriteMode = "all"
+	InfoWriteModeOff InfoWriteMode = "off"
 )
 
 // Defines values for PortProtocol.
 const (
-	Tcp PortProtocol = "tcp"
-	Udp PortProtocol = "udp"
+	PortProtocolTcp PortProtocol = "tcp"
+	PortProtocolUdp PortProtocol = "udp"
+)
+
+// Defines values for PortScope.
+const (
+	PortScopeAll      PortScope = "all"
+	PortScopeLoopback PortScope = "loopback"
+	PortScopeSpecific PortScope = "specific"
+)
+
+// Defines values for PortCloseOptionAction.
+const (
+	PortCloseOptionActionStopProcess PortCloseOptionAction = "stop_process"
+	PortCloseOptionActionStopService PortCloseOptionAction = "stop_service"
+)
+
+// Defines values for PortCloseRequestAction.
+const (
+	PortCloseRequestActionStopProcess PortCloseRequestAction = "stop_process"
+	PortCloseRequestActionStopService PortCloseRequestAction = "stop_service"
+)
+
+// Defines values for PortCloseRequestProtocol.
+const (
+	PortCloseRequestProtocolTcp PortCloseRequestProtocol = "tcp"
+	PortCloseRequestProtocolUdp PortCloseRequestProtocol = "udp"
+)
+
+// Defines values for PortCloseResultAction.
+const (
+	StopProcess PortCloseResultAction = "stop_process"
+	StopService PortCloseResultAction = "stop_service"
+)
+
+// Defines values for PortCloseResultOutcome.
+const (
+	Closed    PortCloseResultOutcome = "closed"
+	StillOpen PortCloseResultOutcome = "still_open"
+	Unknown   PortCloseResultOutcome = "unknown"
+)
+
+// Defines values for PortCloseResultProtocol.
+const (
+	PortCloseResultProtocolTcp PortCloseResultProtocol = "tcp"
+	PortCloseResultProtocolUdp PortCloseResultProtocol = "udp"
+)
+
+// Defines values for PortMachineProtocol.
+const (
+	PortMachineProtocolTcp PortMachineProtocol = "tcp"
+	PortMachineProtocolUdp PortMachineProtocol = "udp"
+)
+
+// Defines values for PortMachineScope.
+const (
+	PortMachineScopeAll      PortMachineScope = "all"
+	PortMachineScopeLoopback PortMachineScope = "loopback"
+	PortMachineScopeSpecific PortMachineScope = "specific"
 )
 
 // Defines values for ProblemDetailsType.
@@ -109,6 +180,12 @@ const (
 	ScanStatusRunning ScanStatus = "running"
 )
 
+// Defines values for ServiceStartResultState.
+const (
+	AlreadyRunning ServiceStartResultState = "already_running"
+	Started        ServiceStartResultState = "started"
+)
+
 // Defines values for SoftwareInstallStatus.
 const (
 	SoftwareInstallStatusAccepted  SoftwareInstallStatus = "accepted"
@@ -123,11 +200,42 @@ const (
 	Winget SoftwareInstallSpecSource = "winget"
 )
 
+// Defines values for ListFirewallRulesParamsDirection.
+const (
+	Inbound  ListFirewallRulesParamsDirection = "inbound"
+	Outbound ListFirewallRulesParamsDirection = "outbound"
+)
+
+// Defines values for ListFirewallRulesParamsAction.
+const (
+	Allow ListFirewallRulesParamsAction = "allow"
+	Block ListFirewallRulesParamsAction = "block"
+)
+
+// Defines values for ListMachinePortsParamsProto.
+const (
+	ListMachinePortsParamsProtoTcp ListMachinePortsParamsProto = "tcp"
+	ListMachinePortsParamsProtoUdp ListMachinePortsParamsProto = "udp"
+)
+
+// Defines values for ListMachinePortsParamsScope.
+const (
+	ListMachinePortsParamsScopeAll      ListMachinePortsParamsScope = "all"
+	ListMachinePortsParamsScopeLoopback ListMachinePortsParamsScope = "loopback"
+	ListMachinePortsParamsScopeSpecific ListMachinePortsParamsScope = "specific"
+)
+
+// Defines values for SearchPortsParamsProto.
+const (
+	Tcp SearchPortsParamsProto = "tcp"
+	Udp SearchPortsParamsProto = "udp"
+)
+
 // AuditEntry defines model for AuditEntry.
 type AuditEntry struct {
 	// Action Действие: `machine.create`, `machine.update`, `machine.delete`, `machine.import`; обращения по SSH —
-	// `machine.status_refresh`, `machine.install_key`, `machine.forget_host_key`; на этапах б–е — имена команд
-	// каталога.
+	// `machine.status_refresh`, `machine.software_refresh`, `machine.install_key`, `machine.forget_host_key`;
+	// на этапах б, в, д, е — имена команд каталога.
 	Action string `json:"action"`
 
 	// Actor Администратор (`X-Actor`).
@@ -183,15 +291,63 @@ type FileList struct {
 	NextCursor *string    `json:"next_cursor"`
 }
 
-// FirewallRule defines model for FirewallRule.
+// FirewallList Профили, страница правил и состояние снимка.
+type FirewallList struct {
+	CollectedAt *string `json:"collected_at"`
+
+	// Count Сколько правил в сохранённом снимке (всего, не в странице).
+	Count     int            `json:"count"`
+	ErrorCode *string        `json:"error_code"`
+	Items     []FirewallRule `json:"items"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId  MachineID         `json:"machine_id"`
+	NextCursor *string           `json:"next_cursor"`
+	Profiles   []FirewallProfile `json:"profiles"`
+	Truncated  bool              `json:"truncated"`
+}
+
+// FirewallProfile Профиль брандмауэра Windows.
+type FirewallProfile struct {
+	DefaultInbound  FirewallProfileDefaultInbound  `json:"default_inbound"`
+	DefaultOutbound FirewallProfileDefaultOutbound `json:"default_outbound"`
+	Enabled         bool                           `json:"enabled"`
+	Profile         FirewallProfileProfile         `json:"profile"`
+}
+
+// FirewallProfileDefaultInbound defines model for FirewallProfile.DefaultInbound.
+type FirewallProfileDefaultInbound string
+
+// FirewallProfileDefaultOutbound defines model for FirewallProfile.DefaultOutbound.
+type FirewallProfileDefaultOutbound string
+
+// FirewallProfileProfile defines model for FirewallProfile.Profile.
+type FirewallProfileProfile string
+
+// FirewallRule Правило брандмауэра. Программа — только имя файла без пути. Пустая строка — не задано (любой порт,
+// любая программа, нет группы).
 type FirewallRule struct {
-	Action        FirewallRuleAction    `json:"action"`
-	Direction     FirewallRuleDirection `json:"direction"`
-	Enabled       bool                  `json:"enabled"`
-	LocalPort     *string               `json:"local_port,omitempty"`
-	Name          string                `json:"name"`
-	Protocol      FirewallRuleProtocol  `json:"protocol"`
-	RemoteAddress *string               `json:"remote_address,omitempty"`
+	Action      FirewallRuleAction    `json:"action"`
+	Direction   FirewallRuleDirection `json:"direction"`
+	DisplayName string                `json:"display_name"`
+	Enabled     bool                  `json:"enabled"`
+	Group       string                `json:"group"`
+
+	// LocalPorts Порты и диапазоны через запятую (`3389`, `8000-8010`), `any` — любые.
+	LocalPorts string `json:"local_ports"`
+
+	// Name Внутреннее имя правила (уникально на машине).
+	Name string `json:"name"`
+
+	// Profile `any` или список через запятую из `domain`, `private`, `public`.
+	Profile string `json:"profile"`
+
+	// Program Имя исполняемого файла без пути.
+	Program string `json:"program"`
+
+	// Protocol `tcp`, `udp`, `icmpv4`, `icmpv6`, `any` или номер протокола.
+	Protocol    string `json:"protocol"`
+	RemotePorts string `json:"remote_ports"`
 }
 
 // FirewallRuleAction defines model for FirewallRule.Action.
@@ -199,14 +355,6 @@ type FirewallRuleAction string
 
 // FirewallRuleDirection defines model for FirewallRule.Direction.
 type FirewallRuleDirection string
-
-// FirewallRuleProtocol defines model for FirewallRule.Protocol.
-type FirewallRuleProtocol string
-
-// FirewallRuleList defines model for FirewallRuleList.
-type FirewallRuleList struct {
-	Items []FirewallRule `json:"items"`
-}
 
 // FirewallRuleSpec defines model for FirewallRuleSpec.
 type FirewallRuleSpec struct {
@@ -230,6 +378,26 @@ type FirewallRuleSpecDirection string
 
 // FirewallRuleSpecProtocol defines model for FirewallRuleSpec.Protocol.
 type FirewallRuleSpecProtocol string
+
+// FirewallState Состояние сохранённого снимка брандмауэра машины.
+type FirewallState struct {
+	// AttemptedAt Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
+	AttemptedAt *string `json:"attempted_at"`
+	CollectedAt *string `json:"collected_at"`
+
+	// Count Сколько правил в сохранённом снимке.
+	Count int `json:"count"`
+
+	// ErrorCode Причина неудачи последнего опроса (см. `PortsState`); `null` — удался или опросов не было.
+	ErrorCode *string `json:"error_code"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// Truncated Снимок обрезан по пределу 5000 правил на машину.
+	Truncated bool `json:"truncated"`
+}
 
 // Health defines model for Health.
 type Health struct {
@@ -273,6 +441,11 @@ type Info struct {
 	// KeyConfigured Служебный ключ SSH сервиса загружен (`PC_ADMIN_SSH_KEY_FILE`).
 	KeyConfigured bool `json:"key_configured"`
 
+	// Polling Автоопрос машин (шаг 10.15): настройки сервиса и состояние. Автоопрос работает, когда `enabled` и
+	// `runtime_enabled` оба `true`. Интервалы — в секундах; `firewall_interval_seconds = 0` — брандмауэр
+	// автоматически не опрашивается.
+	Polling PollingInfo `json:"polling"`
+
 	// SshUser Пользователь, под которым сервис входит на машины.
 	SshUser string `json:"ssh_user"`
 
@@ -306,7 +479,11 @@ type Machine struct {
 	// не опрашивали или последний опрос удался. Позволяет списку машин показать, почему машина офлайн.
 	LastErrorCode *string `json:"last_error_code"`
 
-	// LastSeenAt Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу.
+	// LastOnlineAt Последний успешный опрос состояния (RFC 3339 UTC); `null` — ещё ни разу. Список машин по нему показывает
+	// «не отвечает N мин». Совпадает с `last_seen_at` (поле оставлено для совместимости).
+	LastOnlineAt *string `json:"last_online_at"`
+
+	// LastSeenAt Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу. То же значение, что `last_online_at`.
 	LastSeenAt *string `json:"last_seen_at"`
 
 	// Name Имя машины (как её знают в офисе).
@@ -315,6 +492,12 @@ type Machine struct {
 	// Online Состояние по последнему снимку (`/status`): `true` — подключились и скрипт вернул ответ, `false` — нет;
 	// `null` — машину ещё не опрашивали.
 	Online *bool `json:"online"`
+
+	// PollPausedReason Почему автоопрос эту машину не опрашивает: `ssh_auth_failed` — пароль или ключ не приняты, `host_key_mismatch` —
+	// отпечаток ключа хоста не совпал; `null` — не остановлен. Повторные неверные пароли могут заблокировать
+	// учётную запись на самой машине, поэтому после отказа автоопрос ждёт: ручной опрос, смена пароля машины,
+	// сброс отпечатка хоста или установка ключа снимают паузу.
+	PollPausedReason *string `json:"poll_paused_reason"`
 
 	// ReadOnly На машине с `read_only = true` сервис ничего не меняет.
 	ReadOnly bool `json:"read_only"`
@@ -327,9 +510,14 @@ type Machine struct {
 	SshKeyInstalled bool `json:"ssh_key_installed"`
 
 	// SshPasswordSet У машины задан свой пароль SSH (`password` при добавлении или изменении): `false` — вход идёт эталонным
-	// паролем из окружения сервиса. Сам пароль — секрет и в API не возвращается.
-	SshPasswordSet bool      `json:"ssh_password_set"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	// паролем из окружения сервиса. После установки служебного ключа пароль стирается и признак сбрасывается.
+	// Сам пароль — секрет и в API не возвращается.
+	SshPasswordSet bool `json:"ssh_password_set"`
+
+	// StatusAttemptedAt Когда состояние опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. По нему список показывает свежесть данных.
+	StatusAttemptedAt *string   `json:"status_attempted_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // MachineCreate defines model for MachineCreate.
@@ -410,22 +598,192 @@ type NetworkAdapter struct {
 	Mac string `json:"mac"`
 }
 
-// Port defines model for Port.
-type Port struct {
-	Address string `json:"address"`
-	Port    int    `json:"port"`
+// PollingInfo Автоопрос машин (шаг 10.15): настройки сервиса и состояние. Автоопрос работает, когда `enabled` и
+// `runtime_enabled` оба `true`. Интервалы — в секундах; `firewall_interval_seconds = 0` — брандмауэр
+// автоматически не опрашивается.
+type PollingInfo struct {
+	// BackoffMaxSeconds Предел паузы между опросами недоступной машины (`PC_ADMIN_POLL_BACKOFF_MAX`).
+	BackoffMaxSeconds int `json:"backoff_max_seconds"`
 
-	// Process Имя процесса, который слушает порт.
+	// Concurrency Сколько SSH-сеансов автоопрос занимает одновременно (`PC_ADMIN_POLL_CONCURRENCY`).
+	Concurrency int `json:"concurrency"`
+
+	// Enabled Автоопрос включён настройкой сервиса (`PC_ADMIN_POLL_ENABLED`). Выключен — `PUT /v1/poll` отвечает `409`.
+	Enabled bool `json:"enabled"`
+
+	// FirewallIntervalSeconds Как часто опрашивается брандмауэр (`PC_ADMIN_POLL_FIREWALL_INTERVAL`); `0` — не опрашивается.
+	FirewallIntervalSeconds int `json:"firewall_interval_seconds"`
+
+	// LastTickAt Когда планировщик в последний раз проверял, кого пора опрашивать; `null` — ещё не проверял.
+	LastTickAt *string `json:"last_tick_at"`
+
+	// PausedMachines Сколько машин автоопрос не опрашивает из-за отказа во входе (`ssh_auth_failed`, `host_key_mismatch`).
+	PausedMachines int `json:"paused_machines"`
+
+	// PortsIntervalSeconds Как часто опрашиваются порты (`PC_ADMIN_POLL_PORTS_INTERVAL`).
+	PortsIntervalSeconds int `json:"ports_interval_seconds"`
+
+	// RuntimeEnabled Рабочий выключатель (`PUT /v1/poll`); по умолчанию `true`. Хранится в базе.
+	RuntimeEnabled bool `json:"runtime_enabled"`
+
+	// SoftwareIntervalSeconds Как часто опрашивается список ПО (`PC_ADMIN_POLL_SOFTWARE_INTERVAL`).
+	SoftwareIntervalSeconds int `json:"software_interval_seconds"`
+
+	// StatusIntervalSeconds Как часто опрашивается состояние (`PC_ADMIN_POLL_STATUS_INTERVAL`).
+	StatusIntervalSeconds int `json:"status_interval_seconds"`
+}
+
+// PollingToggle defines model for PollingToggle.
+type PollingToggle struct {
+	// Enabled `false` — поставить автоопрос на паузу, `true` — возобновить. Поле обязательное: тело без него — 400.
+	Enabled *bool `json:"enabled"`
+}
+
+// Port Слушающая точка машины. PID, командная строка и путь процесса не собираются.
+type Port struct {
+	// Address Локальный адрес (`0.0.0.0`, `::`, `127.0.0.1`, `::1`, `11.100.0.10`).
+	Address string `json:"address"`
+
+	// CloseBlocked Причина отказа защитного списка; `null` — закрыть можно.
+	CloseBlocked *string `json:"close_blocked"`
+
+	// CloseOptions Как порт можно закрыть; пусто — нельзя (причина в `close_blocked`).
+	CloseOptions []PortCloseOption `json:"close_options"`
+	Port         int               `json:"port"`
+
+	// Process Имя процесса, который слушает порт (без пути).
 	Process  string       `json:"process"`
 	Protocol PortProtocol `json:"protocol"`
+
+	// Scope `all` — все интерфейсы (`0.0.0.0`, `::`), `loopback` — только локально, `specific` — конкретный адрес.
+	Scope PortScope `json:"scope"`
+
+	// Services Службы этого процесса (у `svchost` их может быть несколько).
+	Services []string `json:"services"`
 }
 
 // PortProtocol defines model for Port.Protocol.
 type PortProtocol string
 
-// PortList defines model for PortList.
+// PortScope `all` — все интерфейсы (`0.0.0.0`, `::`), `loopback` — только локально, `specific` — конкретный адрес.
+type PortScope string
+
+// PortCloseOption Допустимый способ закрыть порт (после проверки защитным списком).
+type PortCloseOption struct {
+	Action PortCloseOptionAction `json:"action"`
+
+	// ServiceName Имя службы для `stop_service`; для `stop_process` — `null`.
+	ServiceName *string `json:"service_name"`
+}
+
+// PortCloseOptionAction defines model for PortCloseOption.Action.
+type PortCloseOptionAction string
+
+// PortCloseRequest Какой порт и чем закрыть. `expected_process` — имя процесса из снимка: скрипт на машине сверяет его с
+// настоящим владельцем порта. PID не передаётся.
+type PortCloseRequest struct {
+	Action          PortCloseRequestAction   `json:"action"`
+	ExpectedProcess string                   `json:"expected_process"`
+	Port            int                      `json:"port"`
+	Protocol        PortCloseRequestProtocol `json:"protocol"`
+
+	// ServiceName Имя службы; обязательно для `stop_service`, для `stop_process` не передаётся.
+	ServiceName *string `json:"service_name,omitempty"`
+}
+
+// PortCloseRequestAction defines model for PortCloseRequest.Action.
+type PortCloseRequestAction string
+
+// PortCloseRequestProtocol defines model for PortCloseRequest.Protocol.
+type PortCloseRequestProtocol string
+
+// PortCloseResult defines model for PortCloseResult.
+type PortCloseResult struct {
+	Action PortCloseResultAction `json:"action"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// Outcome `closed` — после остановки порт не слушается; `still_open` — порт слушается (служба могла
+	// перезапуститься, порт держит другой процесс); `unknown` — остановка выполнена, повторное чтение портов не удалось.
+	Outcome     PortCloseResultOutcome  `json:"outcome"`
+	Port        int                     `json:"port"`
+	Protocol    PortCloseResultProtocol `json:"protocol"`
+	ServiceName *string                 `json:"service_name"`
+}
+
+// PortCloseResultAction defines model for PortCloseResult.Action.
+type PortCloseResultAction string
+
+// PortCloseResultOutcome `closed` — после остановки порт не слушается; `still_open` — порт слушается (служба могла
+// перезапуститься, порт держит другой процесс); `unknown` — остановка выполнена, повторное чтение портов не удалось.
+type PortCloseResultOutcome string
+
+// PortCloseResultProtocol defines model for PortCloseResult.Protocol.
+type PortCloseResultProtocol string
+
+// PortList Страница снимка портов и состояние снимка.
 type PortList struct {
-	Items []Port `json:"items"`
+	CollectedAt *string `json:"collected_at"`
+
+	// Count Сколько портов в сохранённом снимке (всего, не в странице).
+	Count     int     `json:"count"`
+	ErrorCode *string `json:"error_code"`
+	Items     []Port  `json:"items"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId  MachineID `json:"machine_id"`
+	NextCursor *string   `json:"next_cursor"`
+	Truncated  bool      `json:"truncated"`
+}
+
+// PortMachine Слушающая точка на машине. Ответственный не входит в ответ.
+type PortMachine struct {
+	Address string  `json:"address"`
+	Group   *string `json:"group"`
+
+	// Id Идентификатор машины (UUIDv7).
+	Id       MachineID           `json:"id"`
+	Ip       string              `json:"ip"`
+	Name     string              `json:"name"`
+	Port     int                 `json:"port"`
+	Process  string              `json:"process"`
+	Protocol PortMachineProtocol `json:"protocol"`
+	Scope    PortMachineScope    `json:"scope"`
+}
+
+// PortMachineProtocol defines model for PortMachine.Protocol.
+type PortMachineProtocol string
+
+// PortMachineScope defines model for PortMachine.Scope.
+type PortMachineScope string
+
+// PortMachineList defines model for PortMachineList.
+type PortMachineList struct {
+	Items      []PortMachine `json:"items"`
+	NextCursor *string       `json:"next_cursor"`
+}
+
+// PortsState Состояние сохранённого снимка портов машины.
+type PortsState struct {
+	// AttemptedAt Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
+	AttemptedAt *string `json:"attempted_at"`
+
+	// CollectedAt Когда собран сохранённый снимок (RFC 3339 UTC); `null` — ни одного удачного опроса.
+	CollectedAt *string `json:"collected_at"`
+	Count       int     `json:"count"`
+
+	// ErrorCode Почему последний опрос не удался: `ssh_unreachable`, `ssh_auth_failed`, `host_key_mismatch`,
+	// `command_timeout`, `script_failed`, `output_too_large`, `bad_output`, `ssh_not_configured`; `null` —
+	// последний опрос удался или опросов не было. Прежний снимок при ошибке остаётся.
+	ErrorCode *string `json:"error_code"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// Truncated Снимок обрезан по пределу 5000 портов на машину.
+	Truncated bool `json:"truncated"`
 }
 
 // ProblemDetails Ошибка по RFC 9457.
@@ -512,6 +870,22 @@ type ScanSpec struct {
 	Cidr string `json:"cidr"`
 }
 
+// ServiceStartRequest defines model for ServiceStartRequest.
+type ServiceStartRequest struct {
+	ServiceName string `json:"service_name"`
+}
+
+// ServiceStartResult defines model for ServiceStartResult.
+type ServiceStartResult struct {
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId   MachineID               `json:"machine_id"`
+	ServiceName string                  `json:"service_name"`
+	State       ServiceStartResultState `json:"state"`
+}
+
+// ServiceStartResultState defines model for ServiceStartResult.State.
+type ServiceStartResultState string
+
 // SoftwareInstall defines model for SoftwareInstall.
 type SoftwareInstall struct {
 	InstallId string                `json:"install_id"`
@@ -536,16 +910,106 @@ type SoftwareInstallSpec struct {
 // SoftwareInstallSpecSource `winget` — пакет из winget; `share` — установщик с шары из каталога (MSI/EXE).
 type SoftwareInstallSpecSource string
 
-// SoftwareItem defines model for SoftwareItem.
+// SoftwareItem Установленная программа из ветки `Uninstall` реестра. Путь установки, команда удаления, ключ реестра и
+// пользователи не собираются. Ключ записи — название, версия, разрядность.
 type SoftwareItem struct {
-	Name      string  `json:"name"`
-	Publisher *string `json:"publisher,omitempty"`
-	Version   string  `json:"version"`
+	// Arch Разрядность по ветке реестра — 32 (`WOW6432Node`) или 64.
+	Arch int `json:"arch"`
+
+	// InstallDate Дата установки (`YYYY-MM-DD`); `null` — не указана или некорректна.
+	InstallDate *string `json:"install_date"`
+	Name        string  `json:"name"`
+
+	// Publisher Издатель; пустая строка — не указан.
+	Publisher string `json:"publisher"`
+
+	// Version Версия (`DisplayVersion`); пустая строка — не указана.
+	Version string `json:"version"`
 }
 
-// SoftwareList defines model for SoftwareList.
+// SoftwareList Страница сохранённого списка ПО машины и состояние списка.
 type SoftwareList struct {
-	Items []SoftwareItem `json:"items"`
+	// CollectedAt Когда собран сохранённый список; `null` — ни одного удачного опроса.
+	CollectedAt *string `json:"collected_at"`
+
+	// Count Сколько программ в сохранённом списке (всего, не в странице).
+	Count int `json:"count"`
+
+	// ErrorCode Причина неудачи последнего опроса (см. `SoftwareState`); `null` — удался или опросов не было.
+	ErrorCode *string        `json:"error_code"`
+	Items     []SoftwareItem `json:"items"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId  MachineID `json:"machine_id"`
+	NextCursor *string   `json:"next_cursor"`
+	Truncated  bool      `json:"truncated"`
+}
+
+// SoftwareMachine Машина, на которой стоит программа. Ответственный не входит в ответ.
+type SoftwareMachine struct {
+	Group *string `json:"group"`
+
+	// Id Идентификатор машины (UUIDv7).
+	Id   MachineID `json:"id"`
+	Ip   string    `json:"ip"`
+	Name string    `json:"name"`
+
+	// Version Версия, стоящая на машине.
+	Version string `json:"version"`
+}
+
+// SoftwareMachineList defines model for SoftwareMachineList.
+type SoftwareMachineList struct {
+	Items []SoftwareMachine `json:"items"`
+}
+
+// SoftwareSearchItem Программа по всем машинам.
+type SoftwareSearchItem struct {
+	// Machines На скольких машинах стоит программа (любая версия).
+	Machines int    `json:"machines"`
+	Name     string `json:"name"`
+
+	// Versions Версии в порядке строк (сравнение побайтовое).
+	Versions []SoftwareVersionCount `json:"versions"`
+}
+
+// SoftwareSearchList defines model for SoftwareSearchList.
+type SoftwareSearchList struct {
+	Items      []SoftwareSearchItem `json:"items"`
+	NextCursor *string              `json:"next_cursor"`
+}
+
+// SoftwareState Состояние сохранённого списка ПО машины.
+type SoftwareState struct {
+	// AttemptedAt Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
+	AttemptedAt *string `json:"attempted_at"`
+
+	// CollectedAt Когда собран список, который сейчас сохранён (RFC 3339 UTC); `null` — ни одного удачного опроса.
+	CollectedAt *string `json:"collected_at"`
+
+	// Count Сколько программ в сохранённом списке.
+	Count int `json:"count"`
+
+	// ErrorCode Почему последний опрос не удался: `ssh_unreachable`, `ssh_auth_failed`, `host_key_mismatch`,
+	// `command_timeout`, `script_failed`, `output_too_large`, `bad_output`, `ssh_not_configured`; `null` —
+	// последний опрос удался или опросов не было. Прежний список при ошибке остаётся.
+	ErrorCode *string `json:"error_code"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// Truncated Список обрезан по пределу 5000 записей на машину.
+	Truncated bool `json:"truncated"`
+}
+
+// SoftwareVersionCount defines model for SoftwareVersionCount.
+type SoftwareVersionCount struct {
+	// Machines На скольких машинах стоит эта версия.
+	Machines int `json:"machines"`
+
+	// Version Версия; пустая строка — не указана.
+	Version string `json:"version"`
 }
 
 // SystemInfo Характеристики и состояние машины из команды каталога `system_status`. Вошедшие пользователи, процессы,
@@ -769,9 +1233,28 @@ type ListMachineFilesParams struct {
 
 // ListFirewallRulesParams defines parameters for ListFirewallRules.
 type ListFirewallRulesParams struct {
+	Direction *ListFirewallRulesParamsDirection `form:"direction,omitempty" json:"direction,omitempty"`
+	Action    *ListFirewallRulesParamsAction    `form:"action,omitempty" json:"action,omitempty"`
+	Enabled   *bool                             `form:"enabled,omitempty" json:"enabled,omitempty"`
+
+	// Q Часть названия правила, группы или программы (без учёта регистра).
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
+
+// ListFirewallRulesParamsDirection defines parameters for ListFirewallRules.
+type ListFirewallRulesParamsDirection string
+
+// ListFirewallRulesParamsAction defines parameters for ListFirewallRules.
+type ListFirewallRulesParamsAction string
 
 // CreateFirewallRuleParams defines parameters for CreateFirewallRule.
 type CreateFirewallRuleParams struct {
@@ -788,14 +1271,91 @@ type CreateFirewallRuleParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// RefreshMachineFirewallParams defines parameters for RefreshMachineFirewall.
+type RefreshMachineFirewallParams struct {
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // ListMachinePortsParams defines parameters for ListMachinePorts.
 type ListMachinePortsParams struct {
+	Proto *ListMachinePortsParamsProto `form:"proto,omitempty" json:"proto,omitempty"`
+	Scope *ListMachinePortsParamsScope `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// Q Часть имени процесса, службы или номер порта (без учёта регистра).
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// ListMachinePortsParamsProto defines parameters for ListMachinePorts.
+type ListMachinePortsParamsProto string
+
+// ListMachinePortsParamsScope defines parameters for ListMachinePorts.
+type ListMachinePortsParamsScope string
+
+// CloseMachinePortParams defines parameters for CloseMachinePort.
+type CloseMachinePortParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// RefreshMachinePortsParams defines parameters for RefreshMachinePorts.
+type RefreshMachinePortsParams struct {
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// StartMachineServiceParams defines parameters for StartMachineService.
+type StartMachineServiceParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
 // ListSoftwareParams defines parameters for ListSoftware.
 type ListSoftwareParams struct {
+	// Q Часть названия программы (без учёта регистра).
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
@@ -807,6 +1367,16 @@ type InstallSoftwareParams struct {
 	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// RefreshMachineSoftwareParams defines parameters for RefreshMachineSoftware.
+type RefreshMachineSoftwareParams struct {
 	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
 	// вход и роль `pc_admin`; сервис записывает имя в аудит.
 	XActor Actor `json:"X-Actor"`
@@ -861,6 +1431,55 @@ type RefreshMachineStatusParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// GetPollingParams defines parameters for GetPolling.
+type GetPollingParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// SetPollingParams defines parameters for SetPolling.
+type SetPollingParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// RefreshAllPortsParams defines parameters for RefreshAllPorts.
+type RefreshAllPortsParams struct {
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// SearchPortsParams defines parameters for SearchPorts.
+type SearchPortsParams struct {
+	Port  int                     `form:"port" json:"port"`
+	Proto *SearchPortsParamsProto `form:"proto,omitempty" json:"proto,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// SearchPortsParamsProto defines parameters for SearchPorts.
+type SearchPortsParamsProto string
+
 // ListScansParams defines parameters for ListScans.
 type ListScansParams struct {
 	// Limit Размер страницы (по умолчанию 50, не больше 500).
@@ -888,6 +1507,43 @@ type StartScanParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// SearchSoftwareParams defines parameters for SearchSoftware.
+type SearchSoftwareParams struct {
+	// Q Часть названия программы (без учёта регистра).
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// ListSoftwareMachinesParams defines parameters for ListSoftwareMachines.
+type ListSoftwareMachinesParams struct {
+	// Name Точное название программы.
+	Name string `form:"name" json:"name"`
+
+	// Version Версия программы; пустая строка — версия не указана в реестре машины. Не передан — любая.
+	Version *string `form:"version,omitempty" json:"version,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// RefreshAllSoftwareParams defines parameters for RefreshAllSoftware.
+type RefreshAllSoftwareParams struct {
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // GetSSHPublicKeyParams defines parameters for GetSSHPublicKey.
 type GetSSHPublicKeyParams struct {
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
@@ -903,8 +1559,17 @@ type UpdateMachineJSONRequestBody = MachinePatch
 // CreateFirewallRuleJSONRequestBody defines body for CreateFirewallRule for application/json ContentType.
 type CreateFirewallRuleJSONRequestBody = FirewallRuleSpec
 
+// CloseMachinePortJSONRequestBody defines body for CloseMachinePort for application/json ContentType.
+type CloseMachinePortJSONRequestBody = PortCloseRequest
+
+// StartMachineServiceJSONRequestBody defines body for StartMachineService for application/json ContentType.
+type StartMachineServiceJSONRequestBody = ServiceStartRequest
+
 // InstallSoftwareJSONRequestBody defines body for InstallSoftware for application/json ContentType.
 type InstallSoftwareJSONRequestBody = SoftwareInstallSpec
+
+// SetPollingJSONRequestBody defines body for SetPolling for application/json ContentType.
+type SetPollingJSONRequestBody = PollingToggle
 
 // StartScanJSONRequestBody defines body for StartScan for application/json ContentType.
 type StartScanJSONRequestBody = ScanSpec
@@ -950,21 +1615,36 @@ type ServerInterface interface {
 	// Поиск по индексу файлов машины (этап е)
 	// (GET /v1/machines/{machine_id}/files)
 	ListMachineFiles(w http.ResponseWriter, r *http.Request, machineId MachineID, params ListMachineFilesParams)
-	// Правила брандмауэра (этап б)
+	// Профили и правила брандмауэра — последний сохранённый снимок (этап б)
 	// (GET /v1/machines/{machine_id}/firewall)
 	ListFirewallRules(w http.ResponseWriter, r *http.Request, machineId MachineID, params ListFirewallRulesParams)
-	// Добавить правило брандмауэра (этап б)
+	// Добавить правило брандмауэра (следующий шаг)
 	// (POST /v1/machines/{machine_id}/firewall)
 	CreateFirewallRule(w http.ResponseWriter, r *http.Request, machineId MachineID, params CreateFirewallRuleParams)
-	// Что слушает машина (этап б)
+	// Опросить брандмауэр одной машины по SSH
+	// (POST /v1/machines/{machine_id}/firewall/refresh)
+	RefreshMachineFirewall(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineFirewallParams)
+	// Что слушает машина — последний сохранённый снимок (этап б)
 	// (GET /v1/machines/{machine_id}/ports)
 	ListMachinePorts(w http.ResponseWriter, r *http.Request, machineId MachineID, params ListMachinePortsParams)
-	// Установленное ПО (этап г)
+	// Закрыть порт — остановить службу или процесс, который его держит (этап б)
+	// (POST /v1/machines/{machine_id}/ports/close)
+	CloseMachinePort(w http.ResponseWriter, r *http.Request, machineId MachineID, params CloseMachinePortParams)
+	// Опросить порты одной машины по SSH
+	// (POST /v1/machines/{machine_id}/ports/refresh)
+	RefreshMachinePorts(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachinePortsParams)
+	// Запустить службу — откат закрытия порта (этап б)
+	// (POST /v1/machines/{machine_id}/services/start)
+	StartMachineService(w http.ResponseWriter, r *http.Request, machineId MachineID, params StartMachineServiceParams)
+	// Установленное ПО машины — последний сохранённый список (этап г)
 	// (GET /v1/machines/{machine_id}/software)
 	ListSoftware(w http.ResponseWriter, r *http.Request, machineId MachineID, params ListSoftwareParams)
 	// Установить ПО (этап в)
 	// (POST /v1/machines/{machine_id}/software)
 	InstallSoftware(w http.ResponseWriter, r *http.Request, machineId MachineID, params InstallSoftwareParams)
+	// Опросить установленное ПО одной машины по SSH
+	// (POST /v1/machines/{machine_id}/software/refresh)
+	RefreshMachineSoftware(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineSoftwareParams)
 	// Сбросить запомненный отпечаток хоста
 	// (POST /v1/machines/{machine_id}/ssh/forget-host-key)
 	ForgetMachineHostKey(w http.ResponseWriter, r *http.Request, machineId MachineID, params ForgetMachineHostKeyParams)
@@ -977,12 +1657,33 @@ type ServerInterface interface {
 	// Опросить одну машину по SSH
 	// (POST /v1/machines/{machine_id}/status/refresh)
 	RefreshMachineStatus(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineStatusParams)
+	// Автоопрос машин — настройки и состояние
+	// (GET /v1/poll)
+	GetPolling(w http.ResponseWriter, r *http.Request, params GetPollingParams)
+	// Поставить автоопрос на паузу или возобновить
+	// (PUT /v1/poll)
+	SetPolling(w http.ResponseWriter, r *http.Request, params SetPollingParams)
+	// Опросить порты всех машин по SSH (в фоне)
+	// (POST /v1/ports/refresh)
+	RefreshAllPorts(w http.ResponseWriter, r *http.Request, params RefreshAllPortsParams)
+	// На каких машинах слушается порт
+	// (GET /v1/ports/search)
+	SearchPorts(w http.ResponseWriter, r *http.Request, params SearchPortsParams)
 	// Сканирования сети (этап д)
 	// (GET /v1/scans)
 	ListScans(w http.ResponseWriter, r *http.Request, params ListScansParams)
 	// Запустить скан сети (этап д)
 	// (POST /v1/scans)
 	StartScan(w http.ResponseWriter, r *http.Request, params StartScanParams)
+	// Поиск программы по всем машинам
+	// (GET /v1/software)
+	SearchSoftware(w http.ResponseWriter, r *http.Request, params SearchSoftwareParams)
+	// На каких машинах стоит программа
+	// (GET /v1/software/machines)
+	ListSoftwareMachines(w http.ResponseWriter, r *http.Request, params ListSoftwareMachinesParams)
+	// Опросить установленное ПО всех машин по SSH (в фоне)
+	// (POST /v1/software/refresh)
+	RefreshAllSoftware(w http.ResponseWriter, r *http.Request, params RefreshAllSoftwareParams)
 	// Публичный ключ сервиса
 	// (GET /v1/ssh/public-key)
 	GetSSHPublicKey(w http.ResponseWriter, r *http.Request, params GetSSHPublicKeyParams)
@@ -1861,6 +2562,54 @@ func (siw *ServerInterfaceWrapper) ListFirewallRules(w http.ResponseWriter, r *h
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListFirewallRulesParams
 
+	// ------------- Optional query parameter "direction" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "direction", r.URL.Query(), &params.Direction)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "direction", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "action", r.URL.Query(), &params.Action)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "action", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "enabled" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "enabled", r.URL.Query(), &params.Enabled)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "enabled", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
 	headers := r.Header
 
 	// ------------- Optional header parameter "X-Request-ID" -------------
@@ -1994,6 +2743,84 @@ func (siw *ServerInterfaceWrapper) CreateFirewallRule(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// RefreshMachineFirewall operation middleware
+func (siw *ServerInterfaceWrapper) RefreshMachineFirewall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshMachineFirewallParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshMachineFirewall(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMachinePorts operation middleware
 func (siw *ServerInterfaceWrapper) ListMachinePorts(w http.ResponseWriter, r *http.Request) {
 
@@ -2016,6 +2843,46 @@ func (siw *ServerInterfaceWrapper) ListMachinePorts(w http.ResponseWriter, r *ht
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListMachinePortsParams
+
+	// ------------- Optional query parameter "proto" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "proto", r.URL.Query(), &params.Proto)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proto", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "scope" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "scope", r.URL.Query(), &params.Scope)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
 
 	headers := r.Header
 
@@ -2049,6 +2916,286 @@ func (siw *ServerInterfaceWrapper) ListMachinePorts(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CloseMachinePort operation middleware
+func (siw *ServerInterfaceWrapper) CloseMachinePort(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CloseMachinePortParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CloseMachinePort(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshMachinePorts operation middleware
+func (siw *ServerInterfaceWrapper) RefreshMachinePorts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshMachinePortsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshMachinePorts(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartMachineService operation middleware
+func (siw *ServerInterfaceWrapper) StartMachineService(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartMachineServiceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartMachineService(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSoftware operation middleware
 func (siw *ServerInterfaceWrapper) ListSoftware(w http.ResponseWriter, r *http.Request) {
 
@@ -2071,6 +3218,30 @@ func (siw *ServerInterfaceWrapper) ListSoftware(w http.ResponseWriter, r *http.R
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListSoftwareParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
 
 	headers := r.Header
 
@@ -2196,6 +3367,84 @@ func (siw *ServerInterfaceWrapper) InstallSoftware(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.InstallSoftware(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshMachineSoftware operation middleware
+func (siw *ServerInterfaceWrapper) RefreshMachineSoftware(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshMachineSoftwareParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshMachineSoftware(w, r, machineId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2540,6 +3789,298 @@ func (siw *ServerInterfaceWrapper) RefreshMachineStatus(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetPolling operation middleware
+func (siw *ServerInterfaceWrapper) GetPolling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPollingParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPolling(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPolling operation middleware
+func (siw *ServerInterfaceWrapper) SetPolling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetPollingParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPolling(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshAllPorts operation middleware
+func (siw *ServerInterfaceWrapper) RefreshAllPorts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshAllPortsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshAllPorts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchPorts operation middleware
+func (siw *ServerInterfaceWrapper) SearchPorts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchPortsParams
+
+	// ------------- Required query parameter "port" -------------
+
+	if paramValue := r.URL.Query().Get("port"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "port"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "port", r.URL.Query(), &params.Port)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "port", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "proto" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "proto", r.URL.Query(), &params.Proto)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "proto", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchPorts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListScans operation middleware
 func (siw *ServerInterfaceWrapper) ListScans(w http.ResponseWriter, r *http.Request) {
 
@@ -2685,6 +4226,214 @@ func (siw *ServerInterfaceWrapper) StartScan(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartScan(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchSoftware operation middleware
+func (siw *ServerInterfaceWrapper) SearchSoftware(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchSoftwareParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchSoftware(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSoftwareMachines operation middleware
+func (siw *ServerInterfaceWrapper) ListSoftwareMachines(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSoftwareMachinesParams
+
+	// ------------- Required query parameter "name" -------------
+
+	if paramValue := r.URL.Query().Get("name"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "name", r.URL.Query(), &params.Name)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "version", r.URL.Query(), &params.Version)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSoftwareMachines(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshAllSoftware operation middleware
+func (siw *ServerInterfaceWrapper) RefreshAllSoftware(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshAllSoftwareParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshAllSoftware(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2875,15 +4624,27 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/files", wrapper.ListMachineFiles)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/firewall", wrapper.ListFirewallRules)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/firewall", wrapper.CreateFirewallRule)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/firewall/refresh", wrapper.RefreshMachineFirewall)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/ports", wrapper.ListMachinePorts)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/ports/close", wrapper.CloseMachinePort)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/ports/refresh", wrapper.RefreshMachinePorts)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/services/start", wrapper.StartMachineService)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/software", wrapper.ListSoftware)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/software", wrapper.InstallSoftware)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/software/refresh", wrapper.RefreshMachineSoftware)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/ssh/forget-host-key", wrapper.ForgetMachineHostKey)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/ssh/install-key", wrapper.InstallMachineKey)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/status", wrapper.GetMachineStatus)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/status/refresh", wrapper.RefreshMachineStatus)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/poll", wrapper.GetPolling)
+	m.HandleFunc("PUT "+options.BaseURL+"/v1/poll", wrapper.SetPolling)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/ports/refresh", wrapper.RefreshAllPorts)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/ports/search", wrapper.SearchPorts)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/scans", wrapper.ListScans)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/scans", wrapper.StartScan)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/software", wrapper.SearchSoftware)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/software/machines", wrapper.ListSoftwareMachines)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/software/refresh", wrapper.RefreshAllSoftware)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/ssh/public-key", wrapper.GetSSHPublicKey)
 
 	return m
@@ -3797,7 +5558,7 @@ type ListFirewallRules200ResponseHeaders struct {
 }
 
 type ListFirewallRules200JSONResponse struct {
-	Body    FirewallRuleList
+	Body    FirewallList
 	Headers ListFirewallRules200ResponseHeaders
 }
 
@@ -3805,6 +5566,18 @@ func (response ListFirewallRules200JSONResponse) VisitListFirewallRulesResponse(
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListFirewallRules400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListFirewallRules400ApplicationProblemPlusJSONResponse) VisitListFirewallRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -3821,14 +5594,26 @@ func (response ListFirewallRules401ApplicationProblemPlusJSONResponse) VisitList
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
-type ListFirewallRules501ApplicationProblemPlusJSONResponse struct {
-	NotImplementedApplicationProblemPlusJSONResponse
+type ListFirewallRules404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
 }
 
-func (response ListFirewallRules501ApplicationProblemPlusJSONResponse) VisitListFirewallRulesResponse(w http.ResponseWriter) error {
+func (response ListFirewallRules404ApplicationProblemPlusJSONResponse) VisitListFirewallRulesResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
-	w.WriteHeader(501)
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListFirewallRules500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListFirewallRules500ApplicationProblemPlusJSONResponse) VisitListFirewallRulesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -3884,6 +5669,92 @@ func (response CreateFirewallRule501ApplicationProblemPlusJSONResponse) VisitCre
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type RefreshMachineFirewallRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    RefreshMachineFirewallParams
+}
+
+type RefreshMachineFirewallResponseObject interface {
+	VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error
+}
+
+type RefreshMachineFirewall200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RefreshMachineFirewall200JSONResponse struct {
+	Body    FirewallState
+	Headers RefreshMachineFirewall200ResponseHeaders
+}
+
+func (response RefreshMachineFirewall200JSONResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineFirewall400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineFirewall400ApplicationProblemPlusJSONResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineFirewall401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineFirewall401ApplicationProblemPlusJSONResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineFirewall404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineFirewall404ApplicationProblemPlusJSONResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineFirewall409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineFirewall409ApplicationProblemPlusJSONResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineFirewall500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineFirewall500ApplicationProblemPlusJSONResponse) VisitRefreshMachineFirewallResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListMachinePortsRequestObject struct {
 	MachineId MachineID `json:"machine_id"`
 	Params    ListMachinePortsParams
@@ -3910,6 +5781,18 @@ func (response ListMachinePorts200JSONResponse) VisitListMachinePortsResponse(w 
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ListMachinePorts400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListMachinePorts400ApplicationProblemPlusJSONResponse) VisitListMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListMachinePorts401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -3922,14 +5805,358 @@ func (response ListMachinePorts401ApplicationProblemPlusJSONResponse) VisitListM
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
-type ListMachinePorts501ApplicationProblemPlusJSONResponse struct {
-	NotImplementedApplicationProblemPlusJSONResponse
+type ListMachinePorts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
 }
 
-func (response ListMachinePorts501ApplicationProblemPlusJSONResponse) VisitListMachinePortsResponse(w http.ResponseWriter) error {
+func (response ListMachinePorts404ApplicationProblemPlusJSONResponse) VisitListMachinePortsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
-	w.WriteHeader(501)
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListMachinePorts500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListMachinePorts500ApplicationProblemPlusJSONResponse) VisitListMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePortRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    CloseMachinePortParams
+	Body      *CloseMachinePortJSONRequestBody
+}
+
+type CloseMachinePortResponseObject interface {
+	VisitCloseMachinePortResponse(w http.ResponseWriter) error
+}
+
+type CloseMachinePort200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type CloseMachinePort200JSONResponse struct {
+	Body    PortCloseResult
+	Headers CloseMachinePort200ResponseHeaders
+}
+
+func (response CloseMachinePort200JSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort400ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort401ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort403ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort404ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort409ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort500ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort502ApplicationProblemPlusJSONResponse struct {
+	SSHFailedApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort502ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CloseMachinePort504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response CloseMachinePort504ApplicationProblemPlusJSONResponse) VisitCloseMachinePortResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachinePortsRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    RefreshMachinePortsParams
+}
+
+type RefreshMachinePortsResponseObject interface {
+	VisitRefreshMachinePortsResponse(w http.ResponseWriter) error
+}
+
+type RefreshMachinePorts200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RefreshMachinePorts200JSONResponse struct {
+	Body    PortsState
+	Headers RefreshMachinePorts200ResponseHeaders
+}
+
+func (response RefreshMachinePorts200JSONResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachinePorts400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachinePorts400ApplicationProblemPlusJSONResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachinePorts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachinePorts401ApplicationProblemPlusJSONResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachinePorts404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachinePorts404ApplicationProblemPlusJSONResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachinePorts409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachinePorts409ApplicationProblemPlusJSONResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachinePorts500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachinePorts500ApplicationProblemPlusJSONResponse) VisitRefreshMachinePortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineServiceRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    StartMachineServiceParams
+	Body      *StartMachineServiceJSONRequestBody
+}
+
+type StartMachineServiceResponseObject interface {
+	VisitStartMachineServiceResponse(w http.ResponseWriter) error
+}
+
+type StartMachineService200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type StartMachineService200JSONResponse struct {
+	Body    ServiceStartResult
+	Headers StartMachineService200ResponseHeaders
+}
+
+func (response StartMachineService200JSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService400ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService401ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService403ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService404ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService409ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService500ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService502ApplicationProblemPlusJSONResponse struct {
+	SSHFailedApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService502ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type StartMachineService504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response StartMachineService504ApplicationProblemPlusJSONResponse) VisitStartMachineServiceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -3960,6 +6187,18 @@ func (response ListSoftware200JSONResponse) VisitListSoftwareResponse(w http.Res
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ListSoftware400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListSoftware400ApplicationProblemPlusJSONResponse) VisitListSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListSoftware401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -3972,14 +6211,26 @@ func (response ListSoftware401ApplicationProblemPlusJSONResponse) VisitListSoftw
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
-type ListSoftware501ApplicationProblemPlusJSONResponse struct {
-	NotImplementedApplicationProblemPlusJSONResponse
+type ListSoftware404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
 }
 
-func (response ListSoftware501ApplicationProblemPlusJSONResponse) VisitListSoftwareResponse(w http.ResponseWriter) error {
+func (response ListSoftware404ApplicationProblemPlusJSONResponse) VisitListSoftwareResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
-	w.WriteHeader(501)
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListSoftware500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListSoftware500ApplicationProblemPlusJSONResponse) VisitListSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -4031,6 +6282,92 @@ func (response InstallSoftware501ApplicationProblemPlusJSONResponse) VisitInstal
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(501)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineSoftwareRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    RefreshMachineSoftwareParams
+}
+
+type RefreshMachineSoftwareResponseObject interface {
+	VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error
+}
+
+type RefreshMachineSoftware200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RefreshMachineSoftware200JSONResponse struct {
+	Body    SoftwareState
+	Headers RefreshMachineSoftware200ResponseHeaders
+}
+
+func (response RefreshMachineSoftware200JSONResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineSoftware400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineSoftware400ApplicationProblemPlusJSONResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineSoftware401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineSoftware401ApplicationProblemPlusJSONResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineSoftware404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineSoftware404ApplicationProblemPlusJSONResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineSoftware409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineSoftware409ApplicationProblemPlusJSONResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshMachineSoftware500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshMachineSoftware500ApplicationProblemPlusJSONResponse) VisitRefreshMachineSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -4403,6 +6740,275 @@ func (response RefreshMachineStatus500ApplicationProblemPlusJSONResponse) VisitR
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type GetPollingRequestObject struct {
+	Params GetPollingParams
+}
+
+type GetPollingResponseObject interface {
+	VisitGetPollingResponse(w http.ResponseWriter) error
+}
+
+type GetPolling200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetPolling200JSONResponse struct {
+	Body    PollingInfo
+	Headers GetPolling200ResponseHeaders
+}
+
+func (response GetPolling200JSONResponse) VisitGetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetPolling401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetPolling401ApplicationProblemPlusJSONResponse) VisitGetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetPolling500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetPolling500ApplicationProblemPlusJSONResponse) VisitGetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPollingRequestObject struct {
+	Params SetPollingParams
+	Body   *SetPollingJSONRequestBody
+}
+
+type SetPollingResponseObject interface {
+	VisitSetPollingResponse(w http.ResponseWriter) error
+}
+
+type SetPolling200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type SetPolling200JSONResponse struct {
+	Body    PollingInfo
+	Headers SetPolling200ResponseHeaders
+}
+
+func (response SetPolling200JSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling400ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling401ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling409ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling413ApplicationProblemPlusJSONResponse struct {
+	PayloadTooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling413ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(413)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling500ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllPortsRequestObject struct {
+	Params RefreshAllPortsParams
+}
+
+type RefreshAllPortsResponseObject interface {
+	VisitRefreshAllPortsResponse(w http.ResponseWriter) error
+}
+
+type RefreshAllPorts202ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RefreshAllPorts202JSONResponse struct {
+	Body    RefreshStarted
+	Headers RefreshAllPorts202ResponseHeaders
+}
+
+func (response RefreshAllPorts202JSONResponse) VisitRefreshAllPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllPorts400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllPorts400ApplicationProblemPlusJSONResponse) VisitRefreshAllPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllPorts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllPorts401ApplicationProblemPlusJSONResponse) VisitRefreshAllPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllPorts409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllPorts409ApplicationProblemPlusJSONResponse) VisitRefreshAllPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllPorts500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllPorts500ApplicationProblemPlusJSONResponse) VisitRefreshAllPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchPortsRequestObject struct {
+	Params SearchPortsParams
+}
+
+type SearchPortsResponseObject interface {
+	VisitSearchPortsResponse(w http.ResponseWriter) error
+}
+
+type SearchPorts200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type SearchPorts200JSONResponse struct {
+	Body    PortMachineList
+	Headers SearchPorts200ResponseHeaders
+}
+
+func (response SearchPorts200JSONResponse) VisitSearchPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchPorts400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchPorts400ApplicationProblemPlusJSONResponse) VisitSearchPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchPorts401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchPorts401ApplicationProblemPlusJSONResponse) VisitSearchPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchPorts500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response SearchPorts500ApplicationProblemPlusJSONResponse) VisitSearchPortsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListScansRequestObject struct {
 	Params ListScansParams
 }
@@ -4498,6 +7104,201 @@ func (response StartScan501ApplicationProblemPlusJSONResponse) VisitStartScanRes
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(501)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchSoftwareRequestObject struct {
+	Params SearchSoftwareParams
+}
+
+type SearchSoftwareResponseObject interface {
+	VisitSearchSoftwareResponse(w http.ResponseWriter) error
+}
+
+type SearchSoftware200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type SearchSoftware200JSONResponse struct {
+	Body    SoftwareSearchList
+	Headers SearchSoftware200ResponseHeaders
+}
+
+func (response SearchSoftware200JSONResponse) VisitSearchSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchSoftware400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchSoftware400ApplicationProblemPlusJSONResponse) VisitSearchSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchSoftware401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchSoftware401ApplicationProblemPlusJSONResponse) VisitSearchSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchSoftware500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response SearchSoftware500ApplicationProblemPlusJSONResponse) VisitSearchSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListSoftwareMachinesRequestObject struct {
+	Params ListSoftwareMachinesParams
+}
+
+type ListSoftwareMachinesResponseObject interface {
+	VisitListSoftwareMachinesResponse(w http.ResponseWriter) error
+}
+
+type ListSoftwareMachines200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ListSoftwareMachines200JSONResponse struct {
+	Body    SoftwareMachineList
+	Headers ListSoftwareMachines200ResponseHeaders
+}
+
+func (response ListSoftwareMachines200JSONResponse) VisitListSoftwareMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListSoftwareMachines400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListSoftwareMachines400ApplicationProblemPlusJSONResponse) VisitListSoftwareMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListSoftwareMachines401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListSoftwareMachines401ApplicationProblemPlusJSONResponse) VisitListSoftwareMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListSoftwareMachines500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListSoftwareMachines500ApplicationProblemPlusJSONResponse) VisitListSoftwareMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllSoftwareRequestObject struct {
+	Params RefreshAllSoftwareParams
+}
+
+type RefreshAllSoftwareResponseObject interface {
+	VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error
+}
+
+type RefreshAllSoftware202ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RefreshAllSoftware202JSONResponse struct {
+	Body    RefreshStarted
+	Headers RefreshAllSoftware202ResponseHeaders
+}
+
+func (response RefreshAllSoftware202JSONResponse) VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllSoftware400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllSoftware400ApplicationProblemPlusJSONResponse) VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllSoftware401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllSoftware401ApplicationProblemPlusJSONResponse) VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllSoftware409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllSoftware409ApplicationProblemPlusJSONResponse) VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RefreshAllSoftware500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RefreshAllSoftware500ApplicationProblemPlusJSONResponse) VisitRefreshAllSoftwareResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -4609,21 +7410,36 @@ type StrictServerInterface interface {
 	// Поиск по индексу файлов машины (этап е)
 	// (GET /v1/machines/{machine_id}/files)
 	ListMachineFiles(ctx context.Context, request ListMachineFilesRequestObject) (ListMachineFilesResponseObject, error)
-	// Правила брандмауэра (этап б)
+	// Профили и правила брандмауэра — последний сохранённый снимок (этап б)
 	// (GET /v1/machines/{machine_id}/firewall)
 	ListFirewallRules(ctx context.Context, request ListFirewallRulesRequestObject) (ListFirewallRulesResponseObject, error)
-	// Добавить правило брандмауэра (этап б)
+	// Добавить правило брандмауэра (следующий шаг)
 	// (POST /v1/machines/{machine_id}/firewall)
 	CreateFirewallRule(ctx context.Context, request CreateFirewallRuleRequestObject) (CreateFirewallRuleResponseObject, error)
-	// Что слушает машина (этап б)
+	// Опросить брандмауэр одной машины по SSH
+	// (POST /v1/machines/{machine_id}/firewall/refresh)
+	RefreshMachineFirewall(ctx context.Context, request RefreshMachineFirewallRequestObject) (RefreshMachineFirewallResponseObject, error)
+	// Что слушает машина — последний сохранённый снимок (этап б)
 	// (GET /v1/machines/{machine_id}/ports)
 	ListMachinePorts(ctx context.Context, request ListMachinePortsRequestObject) (ListMachinePortsResponseObject, error)
-	// Установленное ПО (этап г)
+	// Закрыть порт — остановить службу или процесс, который его держит (этап б)
+	// (POST /v1/machines/{machine_id}/ports/close)
+	CloseMachinePort(ctx context.Context, request CloseMachinePortRequestObject) (CloseMachinePortResponseObject, error)
+	// Опросить порты одной машины по SSH
+	// (POST /v1/machines/{machine_id}/ports/refresh)
+	RefreshMachinePorts(ctx context.Context, request RefreshMachinePortsRequestObject) (RefreshMachinePortsResponseObject, error)
+	// Запустить службу — откат закрытия порта (этап б)
+	// (POST /v1/machines/{machine_id}/services/start)
+	StartMachineService(ctx context.Context, request StartMachineServiceRequestObject) (StartMachineServiceResponseObject, error)
+	// Установленное ПО машины — последний сохранённый список (этап г)
 	// (GET /v1/machines/{machine_id}/software)
 	ListSoftware(ctx context.Context, request ListSoftwareRequestObject) (ListSoftwareResponseObject, error)
 	// Установить ПО (этап в)
 	// (POST /v1/machines/{machine_id}/software)
 	InstallSoftware(ctx context.Context, request InstallSoftwareRequestObject) (InstallSoftwareResponseObject, error)
+	// Опросить установленное ПО одной машины по SSH
+	// (POST /v1/machines/{machine_id}/software/refresh)
+	RefreshMachineSoftware(ctx context.Context, request RefreshMachineSoftwareRequestObject) (RefreshMachineSoftwareResponseObject, error)
 	// Сбросить запомненный отпечаток хоста
 	// (POST /v1/machines/{machine_id}/ssh/forget-host-key)
 	ForgetMachineHostKey(ctx context.Context, request ForgetMachineHostKeyRequestObject) (ForgetMachineHostKeyResponseObject, error)
@@ -4636,12 +7452,33 @@ type StrictServerInterface interface {
 	// Опросить одну машину по SSH
 	// (POST /v1/machines/{machine_id}/status/refresh)
 	RefreshMachineStatus(ctx context.Context, request RefreshMachineStatusRequestObject) (RefreshMachineStatusResponseObject, error)
+	// Автоопрос машин — настройки и состояние
+	// (GET /v1/poll)
+	GetPolling(ctx context.Context, request GetPollingRequestObject) (GetPollingResponseObject, error)
+	// Поставить автоопрос на паузу или возобновить
+	// (PUT /v1/poll)
+	SetPolling(ctx context.Context, request SetPollingRequestObject) (SetPollingResponseObject, error)
+	// Опросить порты всех машин по SSH (в фоне)
+	// (POST /v1/ports/refresh)
+	RefreshAllPorts(ctx context.Context, request RefreshAllPortsRequestObject) (RefreshAllPortsResponseObject, error)
+	// На каких машинах слушается порт
+	// (GET /v1/ports/search)
+	SearchPorts(ctx context.Context, request SearchPortsRequestObject) (SearchPortsResponseObject, error)
 	// Сканирования сети (этап д)
 	// (GET /v1/scans)
 	ListScans(ctx context.Context, request ListScansRequestObject) (ListScansResponseObject, error)
 	// Запустить скан сети (этап д)
 	// (POST /v1/scans)
 	StartScan(ctx context.Context, request StartScanRequestObject) (StartScanResponseObject, error)
+	// Поиск программы по всем машинам
+	// (GET /v1/software)
+	SearchSoftware(ctx context.Context, request SearchSoftwareRequestObject) (SearchSoftwareResponseObject, error)
+	// На каких машинах стоит программа
+	// (GET /v1/software/machines)
+	ListSoftwareMachines(ctx context.Context, request ListSoftwareMachinesRequestObject) (ListSoftwareMachinesResponseObject, error)
+	// Опросить установленное ПО всех машин по SSH (в фоне)
+	// (POST /v1/software/refresh)
+	RefreshAllSoftware(ctx context.Context, request RefreshAllSoftwareRequestObject) (RefreshAllSoftwareResponseObject, error)
 	// Публичный ключ сервиса
 	// (GET /v1/ssh/public-key)
 	GetSSHPublicKey(ctx context.Context, request GetSSHPublicKeyRequestObject) (GetSSHPublicKeyResponseObject, error)
@@ -5089,6 +7926,33 @@ func (sh *strictHandler) CreateFirewallRule(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// RefreshMachineFirewall operation middleware
+func (sh *strictHandler) RefreshMachineFirewall(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineFirewallParams) {
+	var request RefreshMachineFirewallRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshMachineFirewall(ctx, request.(RefreshMachineFirewallRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshMachineFirewall")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshMachineFirewallResponseObject); ok {
+		if err := validResponse.VisitRefreshMachineFirewallResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMachinePorts operation middleware
 func (sh *strictHandler) ListMachinePorts(w http.ResponseWriter, r *http.Request, machineId MachineID, params ListMachinePortsParams) {
 	var request ListMachinePortsRequestObject
@@ -5109,6 +7973,101 @@ func (sh *strictHandler) ListMachinePorts(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListMachinePortsResponseObject); ok {
 		if err := validResponse.VisitListMachinePortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CloseMachinePort operation middleware
+func (sh *strictHandler) CloseMachinePort(w http.ResponseWriter, r *http.Request, machineId MachineID, params CloseMachinePortParams) {
+	var request CloseMachinePortRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	var body CloseMachinePortJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CloseMachinePort(ctx, request.(CloseMachinePortRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CloseMachinePort")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CloseMachinePortResponseObject); ok {
+		if err := validResponse.VisitCloseMachinePortResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshMachinePorts operation middleware
+func (sh *strictHandler) RefreshMachinePorts(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachinePortsParams) {
+	var request RefreshMachinePortsRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshMachinePorts(ctx, request.(RefreshMachinePortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshMachinePorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshMachinePortsResponseObject); ok {
+		if err := validResponse.VisitRefreshMachinePortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartMachineService operation middleware
+func (sh *strictHandler) StartMachineService(w http.ResponseWriter, r *http.Request, machineId MachineID, params StartMachineServiceParams) {
+	var request StartMachineServiceRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	var body StartMachineServiceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartMachineService(ctx, request.(StartMachineServiceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartMachineService")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartMachineServiceResponseObject); ok {
+		if err := validResponse.VisitStartMachineServiceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5170,6 +8129,33 @@ func (sh *strictHandler) InstallSoftware(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(InstallSoftwareResponseObject); ok {
 		if err := validResponse.VisitInstallSoftwareResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshMachineSoftware operation middleware
+func (sh *strictHandler) RefreshMachineSoftware(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineSoftwareParams) {
+	var request RefreshMachineSoftwareRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshMachineSoftware(ctx, request.(RefreshMachineSoftwareRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshMachineSoftware")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshMachineSoftwareResponseObject); ok {
+		if err := validResponse.VisitRefreshMachineSoftwareResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5285,6 +8271,117 @@ func (sh *strictHandler) RefreshMachineStatus(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// GetPolling operation middleware
+func (sh *strictHandler) GetPolling(w http.ResponseWriter, r *http.Request, params GetPollingParams) {
+	var request GetPollingRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPolling(ctx, request.(GetPollingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPolling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPollingResponseObject); ok {
+		if err := validResponse.VisitGetPollingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPolling operation middleware
+func (sh *strictHandler) SetPolling(w http.ResponseWriter, r *http.Request, params SetPollingParams) {
+	var request SetPollingRequestObject
+
+	request.Params = params
+
+	var body SetPollingJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetPolling(ctx, request.(SetPollingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPolling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPollingResponseObject); ok {
+		if err := validResponse.VisitSetPollingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshAllPorts operation middleware
+func (sh *strictHandler) RefreshAllPorts(w http.ResponseWriter, r *http.Request, params RefreshAllPortsParams) {
+	var request RefreshAllPortsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshAllPorts(ctx, request.(RefreshAllPortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshAllPorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshAllPortsResponseObject); ok {
+		if err := validResponse.VisitRefreshAllPortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchPorts operation middleware
+func (sh *strictHandler) SearchPorts(w http.ResponseWriter, r *http.Request, params SearchPortsParams) {
+	var request SearchPortsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchPorts(ctx, request.(SearchPortsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchPorts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchPortsResponseObject); ok {
+		if err := validResponse.VisitSearchPortsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListScans operation middleware
 func (sh *strictHandler) ListScans(w http.ResponseWriter, r *http.Request, params ListScansParams) {
 	var request ListScansRequestObject
@@ -5337,6 +8434,84 @@ func (sh *strictHandler) StartScan(w http.ResponseWriter, r *http.Request, param
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartScanResponseObject); ok {
 		if err := validResponse.VisitStartScanResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchSoftware operation middleware
+func (sh *strictHandler) SearchSoftware(w http.ResponseWriter, r *http.Request, params SearchSoftwareParams) {
+	var request SearchSoftwareRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchSoftware(ctx, request.(SearchSoftwareRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchSoftware")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchSoftwareResponseObject); ok {
+		if err := validResponse.VisitSearchSoftwareResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSoftwareMachines operation middleware
+func (sh *strictHandler) ListSoftwareMachines(w http.ResponseWriter, r *http.Request, params ListSoftwareMachinesParams) {
+	var request ListSoftwareMachinesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSoftwareMachines(ctx, request.(ListSoftwareMachinesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSoftwareMachines")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSoftwareMachinesResponseObject); ok {
+		if err := validResponse.VisitListSoftwareMachinesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshAllSoftware operation middleware
+func (sh *strictHandler) RefreshAllSoftware(w http.ResponseWriter, r *http.Request, params RefreshAllSoftwareParams) {
+	var request RefreshAllSoftwareRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshAllSoftware(ctx, request.(RefreshAllSoftwareRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshAllSoftware")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshAllSoftwareResponseObject); ok {
+		if err := validResponse.VisitRefreshAllSoftwareResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -17,12 +17,13 @@ func toMachine(m domain.Machine) gen.Machine {
 		Online: m.Online, SshKeyInstalled: m.SSHKeyInstalled, SshHostKeyPinned: m.SSHHostKeySHA256 != "",
 		// Пароль машины — секрет: наружу только признак, что он задан.
 		SshPasswordSet: m.SSHPassword != "",
-		LastErrorCode:  m.LastErrorCode,
-		CreatedAt:      m.CreatedAt.UTC(), UpdatedAt: m.UpdatedAt.UTC(),
+		LastErrorCode:  m.LastErrorCode, PollPausedReason: m.PollPausedReason,
+		CreatedAt: m.CreatedAt.UTC(), UpdatedAt: m.UpdatedAt.UTC(),
+		StatusAttemptedAt: formatOptTime(m.StatusAttemptedAt),
 	}
 	if m.LastSeenAt != nil {
 		seen := m.LastSeenAt.UTC().Format(time.RFC3339)
-		out.LastSeenAt = &seen
+		out.LastSeenAt, out.LastOnlineAt = &seen, &seen
 	}
 	return out
 }

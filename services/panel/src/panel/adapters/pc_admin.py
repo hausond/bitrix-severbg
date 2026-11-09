@@ -71,8 +71,12 @@ class PcAdminAdapter:
         content_type: str | None = None,
         idempotency_action: str = "",
         request_id: str | None = None,
+        timeout: float | None = None,
     ) -> Any:
-        """Выполняет запрос. Ответ — разобранный JSON (None для 204). Ошибка — PcAdminError."""
+        """Выполняет запрос. Ответ — разобранный JSON (None для 204). Ошибка — PcAdminError.
+
+        timeout — свой срок запроса (медленные опросы брандмауэра и команды записи над службами); пусто — общий.
+        """
         if not self.configured:
             raise PcAdminError(
                 503,
@@ -89,7 +93,7 @@ class PcAdminAdapter:
         if content_type:
             headers["Content-Type"] = content_type
         try:
-            resp = self._send(method, path, headers, params, json, content)
+            resp = self._send(method, path, headers, params, json, content, timeout)
         except httpx.HTTPError:
             raise PcAdminError(502, "upstream_unavailable", "Сервис pc-admin недоступен") from None
         return self._parse(resp)
@@ -102,12 +106,15 @@ class PcAdminAdapter:
         params: dict[str, Any] | None,
         json: Any,
         content: bytes | None,
+        timeout: float | None = None,
     ) -> httpx.Response:
         kwargs: dict[str, Any] = {"headers": headers, "params": params, "json": json, "content": content}
         if json is None:
             kwargs.pop("json")
         if content is None:
             kwargs.pop("content")
+        if timeout is not None:
+            kwargs["timeout"] = timeout
         if self._client is not None:
             return self._client.request(method, path, **kwargs)
         with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:

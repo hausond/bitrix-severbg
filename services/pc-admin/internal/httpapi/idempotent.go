@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"bitrix-auto/libs/go/bearer"
 	"bitrix-auto/libs/go/problem"
@@ -28,6 +29,8 @@ type mutation struct {
 	target string
 	body   any
 	audit  domain.AuditRecord
+	// timeout — свой срок изменения вместо WriteTimeout (0 — общий): остановка службы идёт дольше обычной записи.
+	timeout time.Duration
 }
 
 // idempotent выполняет изменение run под ключом идемпотентности:
@@ -49,7 +52,11 @@ func (s *Server) idempotent(ctx context.Context, m mutation,
 	if err != nil {
 		return jsonResponse{}, err
 	}
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.o.WriteTimeout)
+	timeout := s.o.WriteTimeout
+	if m.timeout > 0 {
+		timeout = m.timeout
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	b, err := s.o.Store.Begin(wctx, caller, m.key, domain.RequestFingerprint(m.op, m.target, raw), s.o.IdempotencyTTL)
 	if err != nil {

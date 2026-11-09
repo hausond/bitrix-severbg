@@ -42,6 +42,15 @@ const (
 	EnvSecretKey     = Prefix + "_SECRET_KEY"
 	EnvSecretKeyFile = Prefix + "_SECRET_KEY_FILE"
 
+	// Автоопрос машин (шаг 10.15). Выключен по умолчанию: само ничего не опрашивается.
+	EnvPollEnabled          = Prefix + "_POLL_ENABLED"
+	EnvPollStatusInterval   = Prefix + "_POLL_STATUS_INTERVAL"
+	EnvPollPortsInterval    = Prefix + "_POLL_PORTS_INTERVAL"
+	EnvPollSoftwareInterval = Prefix + "_POLL_SOFTWARE_INTERVAL"
+	EnvPollFirewallInterval = Prefix + "_POLL_FIREWALL_INTERVAL"
+	EnvPollConcurrency      = Prefix + "_POLL_CONCURRENCY"
+	EnvPollBackoffMax       = Prefix + "_POLL_BACKOFF_MAX"
+
 	// EnvAutoInstallKey — при добавлении машины (вручную или импортом CSV) сервис сам кладёт на неё служебный ключ.
 	EnvAutoInstallKey = Prefix + "_AUTO_INSTALL_KEY"
 )
@@ -75,6 +84,36 @@ const MaxSSHConcurrency = 50
 
 var sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
+// Границы и значения по умолчанию интервалов автоопроса. Минимумы защищают машины и сеть: состояние читается лёгким
+// скриптом (минимум 1 минута), порты и список ПО — тяжелее (WMI, реестр), брандмауэр — самый тяжёлый (до минуты на машине).
+const (
+	DefaultPollStatusInterval   = 10 * time.Minute
+	MinPollStatusInterval       = time.Minute
+	DefaultPollPortsInterval    = 6 * time.Hour
+	MinPollPortsInterval        = 10 * time.Minute
+	DefaultPollSoftwareInterval = 24 * time.Hour
+	MinPollSoftwareInterval     = time.Hour
+	MinPollFirewallInterval     = time.Hour
+	DefaultPollConcurrency      = 3
+	DefaultPollBackoffMax       = time.Hour
+	MinPollBackoffMax           = time.Minute
+)
+
+// Poll — настройки автоопроса машин по расписанию.
+type Poll struct {
+	// Enabled — автоопрос включён настройкой сервиса; рабочий выключатель (PUT /v1/poll) действует только при true.
+	Enabled bool
+	// StatusInterval, PortsInterval, SoftwareInterval, FirewallInterval — как часто опрашивается вид; у брандмауэра 0 — не опрашивается.
+	StatusInterval   time.Duration
+	PortsInterval    time.Duration
+	SoftwareInterval time.Duration
+	FirewallInterval time.Duration
+	// Concurrency — сколько SSH-сеансов автоопрос занимает одновременно (не больше PC_ADMIN_SSH_CONCURRENCY).
+	Concurrency int
+	// BackoffMax — предел паузы между опросами недоступной машины.
+	BackoffMax time.Duration
+}
+
 // Config — настройки сервиса. Токены вызывающих читает bearer.FromEnv; пароль SSH
 // лежит в Config под типом Secret и в журнал не попадает.
 type Config struct {
@@ -91,6 +130,8 @@ type Config struct {
 	// AutoInstallKey — автоматическая установка служебного ключа на добавленные машины. Требует
 	// PC_ADMIN_WRITE_MODE=all и PC_ADMIN_SSH_KEY_FILE (проверяется при старте).
 	AutoInstallKey bool
+	// Poll — автоопрос машин по расписанию (шаг 10.15).
+	Poll Poll
 	// Secrets — шифрование паролей машин в базе; nil — ключ не задан. Значение ключа в Config не хранится.
 	Secrets *secretbox.Box
 }
@@ -135,6 +176,9 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%s=true требует %s: нужен служебный ключ", EnvAutoInstallKey, EnvSSHKeyFile)
 		}
 	}
+	if c.Poll, err = loadPoll(getenv); err != nil {
+		return Config{}, err
+	}
 	if c.Secrets, err = loadSecrets(getenv); err != nil {
 		return Config{}, err
 	}
@@ -169,6 +213,58 @@ func loadSecrets(getenv func(string) string) (*secretbox.Box, error) {
 		return b, nil
 	}
 	return nil, nil
+}
+
+// loadPoll читает настройки автоопроса. Ошибка называет параметр, но не значение.
+func loadPoll(getenv func(string) string) (Poll, error) {
+	var (
+		p   Poll
+		err error
+	)
+	if v := strings.TrimSpace(getenv(EnvPollEnabled)); v != "" {
+		if p.Enabled, err = strconv.ParseBool(v); err != nil {
+			return Poll{}, fmt.Errorf("%s: ожидается true или false", EnvPollEnabled)
+		}
+	}
+	for _, d := range []struct {
+		dst  *time.Duration
+		name string
+		def  time.Duration
+	}{
+		{&p.StatusInterval, EnvPollStatusInterval, DefaultPollStatusInterval},
+		{&p.PortsInterval, EnvPollPortsInterval, DefaultPollPortsInterval},
+		{&p.SoftwareInterval, EnvPollSoftwareInterval, DefaultPollSoftwareInterval},
+		{&p.FirewallInterval, EnvPollFirewallInterval, 0},
+		{&p.BackoffMax, EnvPollBackoffMax, DefaultPollBackoffMax},
+	} {
+		if *d.dst, err = durationEnv(getenv, d.name, d.def); err != nil {
+			return Poll{}, err
+		}
+	}
+	if p.Concurrency, err = intEnv(getenv, EnvPollConcurrency, DefaultPollConcurrency); err != nil {
+		return Poll{}, err
+	}
+	return p, nil
+}
+
+func (p Poll) validate(sshConcurrency int) error {
+	switch {
+	case p.StatusInterval < MinPollStatusInterval:
+		return fmt.Errorf("%s: не меньше %s", EnvPollStatusInterval, MinPollStatusInterval)
+	case p.PortsInterval < MinPollPortsInterval:
+		return fmt.Errorf("%s: не меньше %s", EnvPollPortsInterval, MinPollPortsInterval)
+	case p.SoftwareInterval < MinPollSoftwareInterval:
+		return fmt.Errorf("%s: не меньше %s", EnvPollSoftwareInterval, MinPollSoftwareInterval)
+	case p.FirewallInterval != 0 && p.FirewallInterval < MinPollFirewallInterval:
+		return fmt.Errorf("%s: 0 (не опрашивать) или не меньше %s", EnvPollFirewallInterval, MinPollFirewallInterval)
+	case p.BackoffMax < MinPollBackoffMax:
+		return fmt.Errorf("%s: не меньше %s", EnvPollBackoffMax, MinPollBackoffMax)
+	case p.Concurrency < 1:
+		return fmt.Errorf("%s: ожидается число не меньше 1", EnvPollConcurrency)
+	case p.Concurrency > sshConcurrency:
+		return fmt.Errorf("%s: не больше %s (%d)", EnvPollConcurrency, EnvSSHConcurrency, sshConcurrency)
+	}
+	return nil
 }
 
 func loadSSH(getenv func(string) string) (SSH, error) {
@@ -236,7 +332,10 @@ func (c Config) validate() error {
 	default:
 		return fmt.Errorf("%s: ожидается debug, info, warn или error", EnvLogLevel)
 	}
-	return c.SSH.validate()
+	if err := c.SSH.validate(); err != nil {
+		return err
+	}
+	return c.Poll.validate(c.SSH.Concurrency)
 }
 
 // LoadDotEnv читает файл KEY=VALUE (строки # — комментарии) и выставляет
