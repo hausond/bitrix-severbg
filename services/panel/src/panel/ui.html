@@ -1049,6 +1049,7 @@ h2.sec .hintwrap{margin-left:auto}
 <nav>
   <button type="button" class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</button>
   <button type="button" class="navb" data-pv="psoftware" onclick="pgo('psoftware')">Программы</button>
+  <button type="button" class="navb" data-pv="pports" onclick="pgo('pports')">Порты</button>
   <button type="button" class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</button>
 </nav>
 
@@ -1128,6 +1129,43 @@ h2.sec .hintwrap{margin-left:auto}
           </thead>
           <tbody id="pcSwMachineRows"></tbody>
         </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-pports" class="view">
+    <div class="panel">
+      <h2 class="sec">Где открыт порт</h2>
+      <div class="toolbar">
+        <input type="number" id="pcPortQuery" min="1" max="65535" placeholder="Номер порта, например 3389" style="max-width:240px" onkeydown="if(event.key==='Enter')pcPortSearch(true)">
+        <select id="pcPortProto" title="Протокол">
+          <option value="">TCP и UDP</option>
+          <option value="tcp">TCP</option>
+          <option value="udp">UDP</option>
+        </select>
+        <button class="sm" onclick="pcPortSearch(true)"><svg class="i"><use href="#i-search"/></svg>Найти</button>
+        <span class="sp"></span>
+        <span class="mut" id="pcPortSearchInfo"></span>
+        <button class="sec sm" onclick="pcPortsRefreshAll(this)"><svg class="i"><use href="#i-pulse"/></svg>Обновить порты на всех машинах</button>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Машина</th>
+              <th style="width:130px">IP</th>
+              <th style="width:150px">Группа</th>
+              <th style="width:90px">Протокол</th>
+              <th style="width:160px">Адрес</th>
+              <th style="width:170px">Процесс</th>
+              <th style="width:130px">Область</th>
+            </tr>
+          </thead>
+          <tbody id="pcPortSearchRows"><tr><td colspan="7" class="empty">Введите номер порта. Поиск идёт по последним сохранённым спискам портов — они обновляются кнопкой «Обновить порты» в карточке машины или на всех машинах.</td></tr></tbody>
+        </table>
+      </div>
+      <div class="toolbar" style="margin:12px 0 0">
+        <button class="sec sm" id="pcPortMore" style="display:none" onclick="pcPortSearch(false)">Показать ещё</button>
       </div>
     </div>
   </section>
@@ -1809,6 +1847,7 @@ function pgo(v){
   switchView('pcadmin','pv',v);
   if(v==='pmachines')pcLoad();
   if(v==='psoftware')pcSoftwareSearch(true);
+  if(v==='pports'&&(document.getElementById('pcPortQuery')||{}).value)pcPortSearch(true);
   if(v==='paudit')pcAuditLoad(true);
 }
 
@@ -2065,6 +2104,228 @@ async function pcSoftwareRefreshAll(btn){
   [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcSoftwareSearch(true)},ms));
 }
 
+/* ---- порты: поиск по всем машинам ---- */
+const PC_SCOPE={all:'все интерфейсы',loopback:'только localhost',specific:'один интерфейс'};
+let PC_PORT_ITEMS=[],PC_PORT_CURSOR=null;
+async function pcPortSearch(reset){
+  const tb=document.getElementById('pcPortSearchRows');
+  if(!tb)return;
+  const port=parseInt(((document.getElementById('pcPortQuery')||{}).value||'').trim(),10);
+  if(!(port>=1&&port<=65535)){alert('Укажите номер порта от 1 до 65535.');return}
+  const info=document.getElementById('pcPortSearchInfo');
+  const more=document.getElementById('pcPortMore');
+  if(reset){
+    PC_PORT_ITEMS=[];PC_PORT_CURSOR=null;
+    tb.innerHTML='<tr><td colspan="7" class="empty">Загрузка…</td></tr>';
+  }
+  const params=new URLSearchParams({port:String(port),limit:'100'});
+  const proto=((document.getElementById('pcPortProto')||{}).value||'');
+  if(proto)params.set('proto',proto);
+  if(PC_PORT_CURSOR)params.set('cursor',PC_PORT_CURSOR);
+  const res=await pcCall('/api/v1/pcadmin/ports/search?'+params.toString(),null,true);
+  if(!tb.isConnected)return;
+  if(!res){tb.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';if(more)more.style.display='none';return}
+  PC_PORT_ITEMS=PC_PORT_ITEMS.concat(res.items||[]);
+  PC_PORT_CURSOR=res.next_cursor||null;
+  if(more)more.style.display=PC_PORT_CURSOR?'':'none';
+  tb.innerHTML=PC_PORT_ITEMS.map(it=>`<tr>
+    <td><a href="#" onclick="pcOpenMachine(${jsArg(it.id)});return false">${esc(it.name)}</a></td>
+    <td class="num">${esc(it.ip)}</td>
+    <td>${esc(it.group||'—')}</td>
+    <td>${esc(String(it.protocol).toUpperCase())}</td>
+    <td class="num">${esc(it.address)}</td>
+    <td>${esc(it.process)}</td>
+    <td>${esc(PC_SCOPE[it.scope]||it.scope)}</td>
+  </tr>`).join('')||'<tr><td colspan="7" class="empty">Порт не найден ни на одной из опрошенных машин. Списки портов обновляются кнопкой «Обновить порты на всех машинах».</td></tr>';
+  if(info)info.textContent=PC_PORT_ITEMS.length?'найдено: '+PC_PORT_ITEMS.length:'';
+}
+async function pcPortsRefreshAll(btn){
+  if(!confirm('Обновить списки открытых портов на всех машинах? Опрос идёт в фоне по SSH, только чтение, результат записывается в журнал.'))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/ports/refresh',{method:'POST'},false));
+  if(!res)return;
+  const info=document.getElementById('pcPortSearchInfo');
+  if(info)info.textContent='опрос запущен: машин — '+res.machines+', списки появятся по мере готовности…';
+  [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{
+    if(MODULE==='pcadmin'&&(document.getElementById('pcPortQuery')||{}).value)pcPortSearch(true);
+  },ms));
+}
+
+/* ---- порты: карточка машины ---- */
+let PC_PORTS=[],PC_PORTS_CURSOR=null,PC_PORTS_TIMER=null,PC_ROLLBACK=null;
+function pcPortsDebounce(id){
+  clearTimeout(PC_PORTS_TIMER);
+  PC_PORTS_TIMER=setTimeout(()=>pcPortsLoad(id,true),350);
+}
+async function pcPortsLoad(id,reset){
+  const box=document.getElementById('pcPortRows');
+  if(!box)return; // карточку уже закрыли или сменили
+  const info=document.getElementById('pcPortInfo');
+  const more=document.getElementById('pcPortsMore');
+  if(reset){
+    PC_PORTS=[];PC_PORTS_CURSOR=null;
+    box.innerHTML='<tr><td colspan="7" class="empty">Загрузка…</td></tr>';
+  }
+  const params=new URLSearchParams({limit:'100'});
+  const proto=(document.getElementById('pcPortFProto')||{}).value||'';
+  const scope=(document.getElementById('pcPortFScope')||{}).value||'';
+  const q=((document.getElementById('pcPortFilter')||{}).value||'').trim();
+  if(proto)params.set('proto',proto);
+  if(scope)params.set('scope',scope);
+  if(q)params.set('q',q);
+  if(PC_PORTS_CURSOR)params.set('cursor',PC_PORTS_CURSOR);
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id+'/ports?'+params.toString(),null,true);
+  if(!box.isConnected)return;
+  if(!res){box.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';if(more)more.style.display='none';return}
+  PC_PORTS=PC_PORTS.concat(res.items||[]);
+  PC_PORTS_CURSOR=res.next_cursor||null;
+  if(more)more.style.display=PC_PORTS_CURSOR?'':'none';
+  if(info){
+    const bits=[];
+    if(res.collected_at)bits.push('обновлено: '+pcTime(res.collected_at)+', точек: '+res.count);
+    else bits.push('данных ещё нет — нажмите «Обновить порты»');
+    if(res.error_code)bits.push('последний опрос не удался: '+(PC_ERR[res.error_code]||res.error_code));
+    if(res.truncated)bits.push('список обрезан пределом 5000 записей');
+    info.textContent=bits.join(' · ');
+  }
+  pcPortsRender(id);
+}
+function pcPortsRender(id){
+  const box=document.getElementById('pcPortRows');
+  if(!box)return;
+  if(!PC_PORTS.length){
+    box.innerHTML='<tr><td colspan="7" class="empty">'+(document.getElementById('pcPortInfo')&&/ещё нет/.test(document.getElementById('pcPortInfo').textContent)?'данных ещё нет — нажмите «Обновить порты»':'ничего не найдено')+'</td></tr>';
+    return;
+  }
+  box.innerHTML=PC_PORTS.map((p,i)=>{
+    const opts=p.close_options||[];
+    const act=opts.length
+      ?opts.map((o,k)=>`<button class="sm sec" title="${o.action==='stop_service'?'остановить службу '+esc(o.service_name):'остановить процесс'}" onclick="pcPortClose(${jsArg(id)},${i},${k})">Закрыть порт${o.action==='stop_service'?' (служба '+esc(o.service_name)+')':' (процесс)'}</button>`).join(' ')
+      :`<span class="badge b-mut" title="${esc(p.close_blocked||'')}">защищён</span>`;
+    return `<tr>
+      <td>${esc(String(p.protocol).toUpperCase())}</td>
+      <td class="num">${esc(p.address)}</td>
+      <td class="num">${p.port}</td>
+      <td>${esc(PC_SCOPE[p.scope]||p.scope)}</td>
+      <td>${esc(p.process)}</td>
+      <td>${esc((p.services||[]).join(', ')||'—')}</td>
+      <td>${act}</td>
+    </tr>`;
+  }).join('');
+}
+async function pcPortsRefresh(btn,id){
+  await btnLoad(btn,async()=>{
+    const st=await pcCall('/api/v1/pcadmin/machines/'+id+'/ports/refresh',{method:'POST'},false);
+    if(st&&st.error_code)alert('Список портов не обновлён: '+(PC_ERR[st.error_code]||st.error_code)+'. Показан прежний список.');
+  });
+  if(document.getElementById('pcPortRows'))pcPortsLoad(id,true);
+}
+const PC_CLOSE_RESULT={
+  closed:'✅ Порт закрыт: после остановки он больше не слушается.',
+  still_open:'⚠️ Остановка выполнена, но порт всё ещё слушается (его мог занять другой процесс). Проверьте машину.',
+  unknown:'⚠️ Остановка выполнена, но проверить порт не удалось. Обновите список портов.'
+};
+async function pcPortClose(id,i,k){
+  const m=PC_MACHINES.find(x=>x.id===id),p=PC_PORTS[i];
+  if(!m||!p)return;
+  const o=(p.close_options||[])[k];
+  if(!o)return;
+  const what=o.action==='stop_service'
+    ?'Будет остановлена служба «'+o.service_name+'» (процесс «'+p.process+'»).'
+    :'Будет остановлен процесс «'+p.process+'».';
+  const off=PC_INFO&&PC_INFO.write_mode==='off'?'\n\n⚠️ Режим записи сервиса — off: действие будет отклонено.':(m.read_only?'\n\n⚠️ Машина помечена read-only: действие будет отклонено.':'');
+  if(!confirm('Закрыть порт '+String(p.protocol).toUpperCase()+'/'+p.port+' на «'+m.name+'» ('+m.ip+')?\n\n'+what
+    +'\nВсё, что работает через неё, перестанет отвечать, пока её не запустят снова'
+    +(o.action==='stop_service'?' (кнопка «Запустить службу» появится после остановки).':'; процесс придётся запускать на самой машине.')
+    +'\nДействие записывается в журнал.'+off))return;
+  const body={protocol:p.protocol,port:p.port,expected_process:p.process,action:o.action};
+  if(o.action==='stop_service')body.service_name=o.service_name;
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id+'/ports/close',
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},false);
+  if(!res)return;
+  PC_ROLLBACK=o.action==='stop_service'?{id:id,service:o.service_name}:null;
+  const line=document.getElementById('pcPortAction');
+  if(line){
+    line.innerHTML=esc(PC_CLOSE_RESULT[res.outcome]||'Готово.')
+      +(PC_ROLLBACK?` <button class="sm sec" onclick="pcServiceStart(this)">Запустить службу ${esc(o.service_name)}</button>`:'');
+  }
+  pcPortsLoad(id,true);
+}
+async function pcServiceStart(btn){
+  const r=PC_ROLLBACK;
+  if(!r)return;
+  const m=PC_MACHINES.find(x=>x.id===r.id);
+  if(!m)return;
+  if(!confirm('Запустить службу «'+r.service+'» на «'+m.name+'» ('+m.ip+')?\n\nЭто откат закрытия порта. Действие записывается в журнал.'))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines/'+r.id+'/services/start',
+    {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_name:r.service})},false));
+  if(!res)return;
+  PC_ROLLBACK=null;
+  const line=document.getElementById('pcPortAction');
+  if(line)line.textContent=res.state==='already_running'?'Служба уже была запущена.':'✅ Служба запущена.';
+  if(document.getElementById('pcPortRows'))pcPortsLoad(r.id,true);
+}
+
+/* ---- брандмауэр: карточка машины (только просмотр) ---- */
+let PC_FW=[],PC_FW_CURSOR=null,PC_FW_TIMER=null;
+const PC_FW_PROFILE={domain:'Доменный',private:'Частный',public:'Общий'};
+const PC_FW_DEFAULT={allow:'разрешать',block:'блокировать',not_configured:'не задано'};
+function pcFwDebounce(id){
+  clearTimeout(PC_FW_TIMER);
+  PC_FW_TIMER=setTimeout(()=>pcFwLoad(id,true),350);
+}
+async function pcFwLoad(id,reset){
+  const box=document.getElementById('pcFwRows');
+  if(!box)return;
+  const info=document.getElementById('pcFwInfo');
+  const more=document.getElementById('pcFwMore');
+  if(reset){
+    PC_FW=[];PC_FW_CURSOR=null;
+    box.innerHTML='<tr><td colspan="7" class="empty">Загрузка…</td></tr>';
+  }
+  const params=new URLSearchParams({limit:'100'});
+  const dir=(document.getElementById('pcFwDir')||{}).value||'';
+  const act=(document.getElementById('pcFwAct')||{}).value||'';
+  const en=(document.getElementById('pcFwEn')||{}).value||'';
+  const q=((document.getElementById('pcFwFilter')||{}).value||'').trim();
+  if(dir)params.set('direction',dir);
+  if(act)params.set('action',act);
+  if(en)params.set('enabled',en);
+  if(q)params.set('q',q);
+  if(PC_FW_CURSOR)params.set('cursor',PC_FW_CURSOR);
+  const res=await pcCall('/api/v1/pcadmin/machines/'+id+'/firewall?'+params.toString(),null,true);
+  if(!box.isConnected)return;
+  if(!res){box.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить правила.</td></tr>';if(more)more.style.display='none';return}
+  PC_FW=PC_FW.concat(res.items||[]);
+  PC_FW_CURSOR=res.next_cursor||null;
+  if(more)more.style.display=PC_FW_CURSOR?'':'none';
+  const prof=document.getElementById('pcFwProfiles');
+  if(prof)prof.innerHTML=(res.profiles||[]).map(p=>`<span class="badge ${p.enabled?'b-ok':'b-err'}" title="входящие по умолчанию: ${esc(PC_FW_DEFAULT[p.default_inbound]||p.default_inbound)}; исходящие: ${esc(PC_FW_DEFAULT[p.default_outbound]||p.default_outbound)}">${esc(PC_FW_PROFILE[p.profile]||p.profile)}: ${p.enabled?'включён':'выключен'}, входящие — ${esc(PC_FW_DEFAULT[p.default_inbound]||p.default_inbound)}</span>`).join(' ');
+  if(info){
+    const bits=[];
+    if(res.collected_at)bits.push('обновлено: '+pcTime(res.collected_at)+', правил: '+res.count);
+    else bits.push('данных ещё нет — нажмите «Обновить правила»');
+    if(res.error_code)bits.push('последний опрос не удался: '+(PC_ERR[res.error_code]||res.error_code));
+    if(res.truncated)bits.push('список обрезан пределом 5000 записей');
+    info.textContent=bits.join(' · ');
+  }
+  box.innerHTML=PC_FW.map(r=>`<tr>
+    <td>${esc(r.display_name||r.name)}</td>
+    <td>${r.direction==='inbound'?'входящее':'исходящее'}</td>
+    <td>${r.action==='allow'?'<span class="badge b-ok">разрешить</span>':'<span class="badge b-err">блокировать</span>'}${r.enabled?'':' <span class="badge b-mut">выключено</span>'}</td>
+    <td>${esc(r.protocol||'—')}</td>
+    <td class="num">${esc(r.local_ports||'—')}</td>
+    <td>${esc(r.program||'—')}</td>
+    <td>${esc(r.profile||'—')}</td>
+  </tr>`).join('')||'<tr><td colspan="7" class="empty">'+(res.collected_at?'ничего не найдено':'данных ещё нет — нажмите «Обновить правила»')+'</td></tr>';
+}
+async function pcFwRefresh(btn,id){
+  await btnLoad(btn,async()=>{
+    const st=await pcCall('/api/v1/pcadmin/machines/'+id+'/firewall/refresh',{method:'POST'},false);
+    if(st&&st.error_code)alert('Правила не обновлены: '+(PC_ERR[st.error_code]||st.error_code)+'. Показан прежний список.');
+  });
+  if(document.getElementById('pcFwRows'))pcFwLoad(id,true);
+}
+
 /* ---- карточка машины ---- */
 function pcShowModal(html){
   document.getElementById('pcModalBox').innerHTML=html;
@@ -2137,6 +2398,70 @@ async function pcOpenMachine(id){
         </table>
       </div>
     </div>
+    <div id="pc-ports-block" style="margin-top:14px">
+      <div class="toolbar">
+        <b>Открытые порты</b>
+        <input type="search" id="pcPortFilter" placeholder="порт, процесс или служба" style="max-width:220px" oninput="pcPortsDebounce(${jsArg(m.id)})">
+        <select id="pcPortFProto" title="Протокол" onchange="pcPortsLoad(${jsArg(m.id)},true)"><option value="">TCP и UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+        <select id="pcPortFScope" title="Область" onchange="pcPortsLoad(${jsArg(m.id)},true)"><option value="">любая область</option><option value="all">все интерфейсы</option><option value="loopback">только localhost</option><option value="specific">один интерфейс</option></select>
+        <span class="sp"></span>
+        <span class="mut" id="pcPortInfo"></span>
+        <button class="sm sec" onclick="pcPortsRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить порты</button>
+      </div>
+      <div class="hint" data-no-collapse="1" id="pcPortAction" style="margin:4px 0"></div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:80px">Протокол</th>
+              <th style="width:150px">Адрес</th>
+              <th style="width:70px">Порт</th>
+              <th style="width:130px">Область</th>
+              <th>Процесс</th>
+              <th>Службы</th>
+              <th style="width:200px"></th>
+            </tr>
+          </thead>
+          <tbody id="pcPortRows"></tbody>
+        </table>
+      </div>
+      <div class="toolbar" style="margin:8px 0 0">
+        <button class="sec sm" id="pcPortsMore" style="display:none" onclick="pcPortsLoad(${jsArg(m.id)},false)">Показать ещё</button>
+      </div>
+    </div>
+    <div id="pc-fw-block" style="margin-top:14px">
+      <div class="toolbar">
+        <b>Брандмауэр Windows</b> <span class="mut">(только просмотр)</span>
+        <input type="search" id="pcFwFilter" placeholder="название, группа или программа" style="max-width:220px" oninput="pcFwDebounce(${jsArg(m.id)})">
+        <select id="pcFwDir" title="Направление" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">любое направление</option><option value="inbound">входящие</option><option value="outbound">исходящие</option></select>
+        <select id="pcFwAct" title="Действие" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">любое действие</option><option value="allow">разрешить</option><option value="block">блокировать</option></select>
+        <select id="pcFwEn" title="Состояние" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">включённые и выключенные</option><option value="true">только включённые</option><option value="false">только выключенные</option></select>
+        <span class="sp"></span>
+        <span class="mut" id="pcFwInfo"></span>
+        <button class="sm sec" onclick="pcFwRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить правила</button>
+      </div>
+      <div id="pcFwProfiles" style="margin:4px 0 6px;display:flex;gap:8px;flex-wrap:wrap"></div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Правило</th>
+              <th style="width:90px">Направление</th>
+              <th style="width:170px">Действие</th>
+              <th style="width:90px">Протокол</th>
+              <th style="width:130px">Локальные порты</th>
+              <th style="width:150px">Программа</th>
+              <th style="width:120px">Профили</th>
+            </tr>
+          </thead>
+          <tbody id="pcFwRows"></tbody>
+        </table>
+      </div>
+      <div class="toolbar" style="margin:8px 0 0">
+        <button class="sec sm" id="pcFwMore" style="display:none" onclick="pcFwLoad(${jsArg(m.id)},false)">Показать ещё</button>
+      </div>
+      <div class="hint" data-no-collapse="1">Правила брандмауэра только показываются: сервис их не создаёт и не меняет. Для чтения нужны права администратора на машине; без них опрос завершится ошибкой, а прежний список останется.</div>
+    </div>
     <div class="toolbar" style="margin-top:14px">
       <button class="sm" onclick="pcRefreshFromModal(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Опросить сейчас</button>
       ${keyBtn}
@@ -2145,7 +2470,10 @@ async function pcOpenMachine(id){
       <button class="sm sec" onclick="pcOpenForm(${jsArg(m.id)})">Изменить</button>
       <button class="sm danger" onclick="pcDelete(${jsArg(m.id)})">Удалить из реестра</button>
     </div>`);
+  PC_ROLLBACK=null;
   pcSwForMachine(id);
+  pcPortsLoad(id,true);
+  pcFwLoad(id,true);
 }
 
 async function pcRefreshFromModal(btn,id){

@@ -1480,6 +1480,294 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /pcadmin/machines/{machine_id}/ports:
+    get:
+      tags: [PcAdmin]
+      summary: Последний сохранённый список открытых портов машины (по SSH не ходит)
+      description: >
+        Проксирует GET /v1/machines/{id}/ports. Для каждой слушающей точки — протокол, адрес, порт, область
+        (all, loopback, specific), процесс (только имя), службы процесса и варианты закрытия (`close_options`) либо
+        причина запрета (`close_blocked`) по защитному списку pc-admin. PID, путей и ответственного в ответе нет.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: proto
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tcp, udp]
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, loopback, specific]
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока порта, процесса или службы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/ports/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить открытые порты одной машины по SSH
+      description: >
+        Проксирует POST /v1/machines/{id}/ports/refresh. Чтение: режим записи pc-admin не ограничивает, машина в
+        read_only опрашивается. Каждый опрос пишется в аудит панели (действие и машина, без списков).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/ports/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить открытые порты на всех машинах в фоне
+      description: >
+        Проксирует POST /v1/ports/refresh. Отвечает 202 сразу; повторный запуск, пока идёт опрос, — 409.
+        Машины без способа входа пропускаются с записью причины.
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/ports/search:
+    get:
+      tags: [PcAdmin]
+      summary: На каких машинах открыт порт (по сохранённым спискам)
+      description: >
+        Проксирует GET /v1/ports/search. Ответ — машины (id, name, ip, group) с протоколом, адресом, процессом
+        и областью. Ответственного (assignee) в ответе нет; машины, которые не опрашивались, в выдачу не попадают.
+      parameters:
+        - name: port
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 65535
+        - name: proto
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tcp, udp]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/ports/close:
+    post:
+      tags: [PcAdmin]
+      summary: Закрыть порт остановкой службы или процесса (команда записи)
+      description: >
+        Проксирует POST /v1/machines/{id}/ports/close. Тело проверяется в панели и ещё раз в pc-admin; запрос
+        к pc-admin идёт с новым Idempotency-Key на каждое нажатие. Требует режима записи pc-admin `all` и машины без
+        read_only, иначе 403 forbidden_by_guard. Защитный список (SSH на порту 22, системные службы и процессы)
+        отказывает 403 до обращения к машине. Владелец порта изменился, порт уже не слушается, служба не найдена —
+        409. Обрыв после отправки команды — 504 outcome_unknown (повторять вслепую нельзя). В аудит панели попадают
+        протокол, порт, действие и имя службы, но не имя процесса.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcPortCloseRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/services/start:
+    post:
+      tags: [PcAdmin]
+      summary: Запустить службу (откат закрытия порта; команда записи)
+      description: >
+        Проксирует POST /v1/machines/{id}/services/start. Те же защита, защитный список, идемпотентность и
+        ответы 403/409/504, что у закрытия порта.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcServiceStartRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/firewall:
+    get:
+      tags: [PcAdmin]
+      summary: Последний сохранённый снимок брандмауэра машины — только просмотр (по SSH не ходит)
+      description: >
+        Проксирует GET /v1/machines/{id}/firewall. Профили (включён ли, действия по умолчанию) и правила.
+        У программы — только имя файла. Правила через панель и pc-admin не создаются и не меняются.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [inbound, outbound]
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [allow, block]
+        - name: enabled
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока названия, группы или программы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 100
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/firewall/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Опросить профили и правила брандмауэра одной машины по SSH
+      description: >
+        Проксирует POST /v1/machines/{id}/firewall/refresh (чтение; опрос может идти до минуты). Для чтения нужны
+        права администратора на машине; без них опрос завершается ошибкой в состоянии снимка, прежний остаётся.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/audit:
     get:
       tags: [PcAdmin]
@@ -1606,6 +1894,44 @@ components:
             request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
 
   schemas:
+    PcPortCloseRequest:
+      type: object
+      description: >
+        Закрыть порт. Панель проверяет форму до обращения к pc-admin. `expected_process` — процесс, который
+        оператор видел владельцем порта: pc-admin заново находит владельца и отказывает (409), если он другой.
+      required: [protocol, port, expected_process, action]
+      properties:
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        expected_process:
+          type: string
+          maxLength: 100
+          description: Имя процесса (буквы, цифры, пробел и _ . ( ) + -)
+        action:
+          type: string
+          enum: [stop_service, stop_process]
+        service_name:
+          type: string
+          maxLength: 80
+          pattern: '^[A-Za-z0-9_.$-]+$'
+          description: Обязательно при stop_service, запрещено при stop_process
+      additionalProperties: false
+
+    PcServiceStartRequest:
+      type: object
+      required: [service_name]
+      properties:
+        service_name:
+          type: string
+          maxLength: 80
+          pattern: '^[A-Za-z0-9_.$-]+$'
+      additionalProperties: false
+
     ProblemDetails:
       type: object
       description: Ошибка по стандарту RFC 9457 Problem Details

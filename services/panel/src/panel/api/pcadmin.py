@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from panel.adapters.pc_admin import PcAdminAdapter, PcAdminError
 from panel.api.errors import APIProblem
@@ -224,6 +225,186 @@ def software_machines(session: Session, pc: Pc, name: str, version: str | None =
     if version is not None:
         params["version"] = version
     return _call(pc, session, "GET", "/v1/software/machines", params=params)
+
+
+# --- порты и брандмауэр (опросы и закрытие порта; правила брандмауэра — только просмотр) ---------------
+# Срок запроса к pc-admin для медленных операций: опрос правил брандмауэра (до 60 с на машине) и команды записи
+# над службами (остановка и повторное чтение портов, до 120 с в pc-admin).
+SLOW_TIMEOUT = 70.0
+WRITE_TIMEOUT = 130.0
+
+_SERVICE_NAME = re.compile(r"^[A-Za-z0-9_.$-]{1,80}$")
+_PROCESS_NAME = re.compile(r"^[\w ()+.-]{1,100}$")
+
+
+def _page_params(limit: int, cursor: str | None) -> dict[str, Any]:
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if cursor:
+        params["cursor"] = cursor
+    return params
+
+
+def _service_name(value: str) -> str:
+    if not _SERVICE_NAME.match(value):
+        raise ValueError("ожидается имя службы (буквы, цифры, _ . $ -, до 80 символов)")
+    return value
+
+
+class PortCloseBody(BaseModel):
+    """Закрытие порта остановкой службы или процесса. Поля проверяются здесь и ещё раз в pc-admin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    protocol: Literal["tcp", "udp"]
+    port: int = Field(ge=1, le=65535)
+    expected_process: str
+    action: Literal["stop_service", "stop_process"]
+    service_name: str | None = None
+
+    @field_validator("expected_process")
+    @classmethod
+    def _check_process(cls, value: str) -> str:
+        if not _PROCESS_NAME.match(value) or value != value.strip():
+            raise ValueError("ожидается имя процесса без служебных символов")
+        return value
+
+    @field_validator("service_name")
+    @classmethod
+    def _check_service(cls, value: str | None) -> str | None:
+        return None if value is None else _service_name(value)
+
+    @model_validator(mode="after")
+    def _check_action(self) -> PortCloseBody:
+        if self.action == "stop_service" and not self.service_name:
+            raise ValueError("для stop_service нужно имя службы")
+        if self.action == "stop_process" and self.service_name:
+            raise ValueError("для stop_process имя службы не указывается")
+        return self
+
+
+class ServiceStartBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    service_name: str
+
+    @field_validator("service_name")
+    @classmethod
+    def _check_service(cls, value: str) -> str:
+        return _service_name(value)
+
+
+@router.get("/machines/{machine_id}/ports")
+def machine_ports(
+    machine_id: str,
+    session: Session,
+    pc: Pc,
+    proto: Literal["tcp", "udp"] | None = None,
+    scope: Literal["all", "loopback", "specific"] | None = None,
+    q: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> Any:
+    params = _page_params(limit, cursor)
+    for key, value in (("proto", proto), ("scope", scope), ("q", q)):
+        if value is not None:
+            params[key] = value
+    return _call(pc, session, "GET", f"/v1/machines/{_machine_id(machine_id)}/ports", params=params)
+
+
+@router.post("/machines/{machine_id}/ports/refresh")
+def refresh_machine_ports(machine_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    mid = _machine_id(machine_id)
+    # В аудит панели — только действие и машина: списков портов, процессов и служб там нет.
+    _audit(store, session, req, "pcadmin_ports_refresh", mid)
+    return _call(pc, session, "POST", f"/v1/machines/{mid}/ports/refresh")
+
+
+@router.post("/ports/refresh", status_code=202)
+def refresh_all_ports(req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    _audit(store, session, req, "pcadmin_ports_refresh_all")
+    return _call(pc, session, "POST", "/v1/ports/refresh")
+
+
+@router.get("/ports/search")
+def search_ports(
+    session: Session,
+    pc: Pc,
+    port: int,
+    proto: Literal["tcp", "udp"] | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> Any:
+    if not 1 <= port <= 65535:
+        raise APIProblem(400, "validation_failed", "Неверный порт", "port: ожидается число от 1 до 65535")
+    params = _page_params(limit, cursor)
+    params["port"] = port
+    if proto is not None:
+        params["proto"] = proto
+    return _call(pc, session, "GET", "/v1/ports/search", params=params)
+
+
+@router.get("/machines/{machine_id}/firewall")
+def machine_firewall(
+    machine_id: str,
+    session: Session,
+    pc: Pc,
+    direction: Literal["inbound", "outbound"] | None = None,
+    action: Literal["allow", "block"] | None = None,
+    enabled: bool | None = None,
+    q: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> Any:
+    params = _page_params(limit, cursor)
+    for key, value in (("direction", direction), ("action", action), ("q", q)):
+        if value is not None:
+            params[key] = value
+    if enabled is not None:
+        params["enabled"] = "true" if enabled else "false"
+    return _call(pc, session, "GET", f"/v1/machines/{_machine_id(machine_id)}/firewall", params=params)
+
+
+@router.post("/machines/{machine_id}/firewall/refresh")
+def refresh_machine_firewall(machine_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    mid = _machine_id(machine_id)
+    _audit(store, session, req, "pcadmin_firewall_refresh", mid)
+    return _call(pc, session, "POST", f"/v1/machines/{mid}/firewall/refresh", timeout=SLOW_TIMEOUT)
+
+
+@router.post("/machines/{machine_id}/ports/close")
+def close_machine_port(
+    machine_id: str, body: PortCloseBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    mid = _machine_id(machine_id)
+    # Значения в аудит панели попадают только после проверки формы: протокол, порт, действие, имя службы.
+    label = f"{body.protocol}/{body.port} {body.action}" + (f" {body.service_name}" if body.service_name else "")
+    _audit(store, session, req, "pcadmin_port_close", mid, label)
+    return _call(
+        pc,
+        session,
+        "POST",
+        f"/v1/machines/{mid}/ports/close",
+        json=body.model_dump(exclude_none=True),
+        idempotency_action="port-close",
+        timeout=WRITE_TIMEOUT,
+    )
+
+
+@router.post("/machines/{machine_id}/services/start")
+def start_machine_service(
+    machine_id: str, body: ServiceStartBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    mid = _machine_id(machine_id)
+    _audit(store, session, req, "pcadmin_service_start", mid, f"start {body.service_name}")
+    return _call(
+        pc,
+        session,
+        "POST",
+        f"/v1/machines/{mid}/services/start",
+        json=body.model_dump(),
+        idempotency_action="service-start",
+        timeout=WRITE_TIMEOUT,
+    )
 
 
 # --- журнал --------------------------------------------------------------------------------------
