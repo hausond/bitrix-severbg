@@ -32,10 +32,15 @@ services:
   # машине задать было бы нельзя, а уже сохранённые остались бы открытым текстом.
   # Контроль версий 1С (шаг 10.16a, только чтение): настройки обменки (PC_ADMIN_SMB_*, PC_ADMIN_1C_SHARE_*,
   # PC_ADMIN_1C_CHECK_INTERVAL) приходят из services/pc-admin/.env (env_file в compose.yaml), как пароль SSH: в образ
-  # и в этот файл они не попадают. Ничего добавлять сюда не нужно.
+  # и в этот файл они не попадают.
+  # Обновление платформы 1С на машине (шаг 10.16b, ЗАПИСЬ на машине): включено режимом записи ниже; кнопка «Обновить»
+  # в панели доступна ролям pc_admin и admin. Остальные параметры (PC_ADMIN_1C_STAGE_TIMEOUT, _INSTALL_TIMEOUT,
+  # _STAGING_DIR, _MANIFEST_MAX_*, _STALE_DAYS) — по умолчанию, при необходимости — в services/pc-admin/.env.
+  # Первое время задачи идут по одной (1): нагрузка на обменку и на сеть офиса минимальна, сбой виден сразу.
   pc-admin:
     environment:
       PC_ADMIN_WRITE_MODE: "all"
+      PC_ADMIN_1C_UPDATE_CONCURRENCY: "1"
       PC_ADMIN_AUTO_INSTALL_KEY: "true"
       PC_ADMIN_SSH_KEY_FILE: /run/secrets/pc-admin-ssh-key
       PC_ADMIN_SECRET_KEY_FILE: /run/secrets/pc-admin-secret-key

@@ -10,6 +10,7 @@ import re
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from panel.adapters.pc_admin import PcAdminAdapter, PcAdminError
@@ -295,6 +296,68 @@ def onec_check(req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
     # Проверка обменки — чтение по SMB; в аудит панели попадает только действие.
     _audit(store, session, req, "pcadmin_onec_check")
     return _call(pc, session, "POST", "/v1/onec/check", idempotency_action="onec-check", timeout=WRITE_TIMEOUT)
+
+
+# --- обновление платформы 1С на машине (шаг 10.16b: запись на машине через pc-admin) ------------------
+ONEC_UPDATE_STATES = {"queued", "running", "succeeded", "failed", "unknown"}
+
+
+class OnecUpdateBody(BaseModel):
+    """Запрос обновления: ставится всегда текущий эталон, версия, пути и учётные данные не принимаются."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    stage_only: StrictBool = False
+
+
+@router.get("/machines/{machine_id}/onec/preflight")
+def onec_preflight(machine_id: str, session: Session, pc: Pc) -> Any:
+    # Чтение по SSH, на машине ничего не меняется; в аудит панели не пишется.
+    return _call(pc, session, "GET", f"/v1/machines/{_machine_id(machine_id)}/onec/preflight", timeout=SLOW_TIMEOUT)
+
+
+@router.post("/machines/{machine_id}/onec/update")
+def onec_update(
+    machine_id: str, body: OnecUpdateBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> JSONResponse:
+    mid = _machine_id(machine_id)
+    # В аудит панели — действие, машина и режим; версия, пути и учётные данные обменки там не бывают.
+    _audit(store, session, req, "pcadmin_onec_update", mid, "stage_only" if body.stage_only else "install")
+    answer = _call(
+        pc,
+        session,
+        "POST",
+        f"/v1/machines/{mid}/onec/update",
+        json={"stage_only": body.stage_only},
+        idempotency_action="onec-update",
+        timeout=WRITE_TIMEOUT,
+    )
+    # pc-admin отвечает 202 (задача принята) или 200 (эталонная платформа уже стоит, задачи нет).
+    accepted = isinstance(answer, dict) and "state" in answer
+    return JSONResponse(answer, status_code=202 if accepted else 200)
+
+
+@router.get("/machines/{machine_id}/onec/update")
+def onec_machine_update(machine_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/machines/{_machine_id(machine_id)}/onec/update")
+
+
+@router.get("/onec/updates")
+def onec_updates(
+    session: Session,
+    pc: Pc,
+    state: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> Any:
+    if state is not None and state not in ONEC_UPDATE_STATES:
+        raise APIProblem(400, "validation_failed", "Неизвестное состояние задачи обновления 1С")
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if state:
+        params["state"] = state
+    if cursor:
+        params["cursor"] = cursor
+    return _call(pc, session, "GET", "/v1/onec/updates", params=params)
 
 
 # --- порты и брандмауэр (опросы и закрытие порта; правила брандмауэра — только просмотр) ---------------
