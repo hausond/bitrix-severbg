@@ -1555,7 +1555,11 @@ paths:
       description: >
         Проксирует GET /v1/onec/machines. Статус: current (эталонная версия установлена), outdated (устарела),
         ahead (новее эталона), no_data (нет данных: список ПО не получен или эталон неизвестен), none (1С нет;
-        по умолчанию не показываются — `include_none=true`). Ответственного (assignee) в ответе нет.
+        по умолчанию не показываются — список кандидатов на установку с нуля: `status=none`, сначала машины онлайн;
+        `include_none=true` оставлен для совместимости). У каждой машины есть `os_family` (client, server, unknown),
+        `os_caption` (короткое название ОС) и, для `none`, `install_blocked_reason` (server_os, os_unknown, offline,
+        read_only, write_mode_off, reference_unknown, manifest_not_ready, smb_paused; null — установка доступна).
+        Ответственного (assignee) в ответе нет.
       parameters:
         - name: status
           in: query
@@ -1666,13 +1670,22 @@ paths:
   /pcadmin/machines/{machine_id}/onec/preflight:
     get:
       tags: [PcAdmin]
-      summary: Проверка готовности машины к обновлению 1С (чтение по SSH)
+      summary: Проверка готовности машины к обновлению или установке 1С (чтение по SSH)
       description: >
-        Проксирует GET /v1/machines/{id}/onec/preflight. На машине ничего не меняется; режимом записи и read_only
+        Проксирует GET /v1/machines/{id}/onec/preflight. Необязательный `kind` (install или update) — сверка с видом
+        задачи, который сервис определяет по состоянию машины сам (нет 1С — install, иначе update); в ответе — `kind`.
+        Для install добавляются проверки server_os, os_unknown и onec_already_present (на самом ПК 1С не найдена).
+        На машине ничего не меняется; режимом записи и read_only
         не ограничено; в аудит панели не пишется. Каждая проверка названа кодом, по которому её отказ становится 409
         при запуске обновления. Недоступная машина — 502 (ssh_unreachable и др.).
       parameters:
         - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [install, update]
       responses:
         '200':
           $ref: '#/components/responses/PcAdminObject'
@@ -1709,16 +1722,19 @@ paths:
           $ref: '#/components/responses/PcAdminProblem'
     post:
       tags: [PcAdmin]
-      summary: Обновить платформу 1С на машине (запись на машине)
+      summary: Обновить платформу 1С на машине или установить её с нуля (запись на машине)
       description: >
-        Проксирует POST /v1/machines/{id}/onec/update. Ставится всегда текущий эталон: версия, пути, ссылки и
+        Проксирует POST /v1/machines/{id}/onec/update. Вид задачи (`kind`: update или install — платформы 1С на
+        машине нет) определяет сервис по состоянию машины, клиент его не задаёт; для install дополнительные отказы 409:
+        server_os, os_unknown, onec_already_present. Установка с нуля не настраивает список информационных баз, не
+        вводит лицензии и ключи, не копирует ярлыки. Ставится всегда текущий эталон: версия, пути, ссылки и
         учётные данные в теле не принимаются (лишнее поле — 400). Запрос к pc-admin идёт с новым Idempotency-Key на
         каждое нажатие. Требует режима записи pc-admin `all` и машины без read_only, иначе 403 forbidden_by_guard.
         Условия не выполнены (эталон не определён, манифест не готов, клиент 1С запущен, мало места, ждёт
         перезагрузка и др.) — 409, причина в поле `code`; на машине при этом ничего не менялось. Задача принята — 202
         (дальше идёт в фоне; состояние — GET), эталонная платформа уже стоит — 200 со `status: already_current`.
-        Автоматической перезагрузки нет. В аудит панели попадают действие, машина и режим (install или stage_only);
-        версия, пути и учётные данные — нет. Роли: admin и pc_admin.
+        Автоматической перезагрузки нет. В аудит панели попадают действие, машина, вид (update или install) и режим
+        (install или stage_only), при отказе — код причины; версия, пути и учётные данные — нет. Роли: admin и pc_admin.
       parameters:
         - $ref: '#/components/parameters/PcAdminMachineId'
       requestBody:

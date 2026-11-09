@@ -300,6 +300,8 @@ def onec_check(req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
 
 # --- обновление платформы 1С на машине (шаг 10.16b: запись на машине через pc-admin) ------------------
 ONEC_UPDATE_STATES = {"queued", "running", "succeeded", "failed", "unknown"}
+# Вид задачи (шаг 10.16c): update — обновление, install — установка с нуля; определяет pc-admin по состоянию машины.
+ONEC_JOB_KINDS = {"update", "install"}
 
 
 class OnecUpdateBody(BaseModel):
@@ -311,9 +313,20 @@ class OnecUpdateBody(BaseModel):
 
 
 @router.get("/machines/{machine_id}/onec/preflight")
-def onec_preflight(machine_id: str, session: Session, pc: Pc) -> Any:
-    # Чтение по SSH, на машине ничего не меняется; в аудит панели не пишется.
-    return _call(pc, session, "GET", f"/v1/machines/{_machine_id(machine_id)}/onec/preflight", timeout=SLOW_TIMEOUT)
+def onec_preflight(machine_id: str, session: Session, pc: Pc, kind: str | None = None) -> Any:
+    # Чтение по SSH, на машине ничего не меняется; в аудит панели не пишется. kind (install|update) — необязательная
+    # сверка с видом, который сервис определяет сам; задать вид задачи этим нельзя.
+    if kind is not None and kind not in ONEC_JOB_KINDS:
+        raise APIProblem(400, "validation_failed", "Неизвестный вид задачи 1С")
+    params = {"kind": kind} if kind else None
+    return _call(
+        pc,
+        session,
+        "GET",
+        f"/v1/machines/{_machine_id(machine_id)}/onec/preflight",
+        params=params,
+        timeout=SLOW_TIMEOUT,
+    )
 
 
 @router.post("/machines/{machine_id}/onec/update")
@@ -321,17 +334,24 @@ def onec_update(
     machine_id: str, body: OnecUpdateBody, req: Request, session: Session, pc: Pc, store: StoreDep
 ) -> JSONResponse:
     mid = _machine_id(machine_id)
-    # В аудит панели — действие, машина и режим; версия, пути и учётные данные обменки там не бывают.
-    _audit(store, session, req, "pcadmin_onec_update", mid, "stage_only" if body.stage_only else "install")
-    answer = _call(
-        pc,
-        session,
-        "POST",
-        f"/v1/machines/{mid}/onec/update",
-        json={"stage_only": body.stage_only},
-        idempotency_action="onec-update",
-        timeout=WRITE_TIMEOUT,
-    )
+    mode = "stage_only" if body.stage_only else "install"
+    # В аудит панели — действие, машина, вид (его определяет pc-admin) и режим; версия, пути и учётные данные обменки
+    # там не бывают. Запись делается после ответа сервиса, отказ — с кодом причины.
+    try:
+        answer = _call(
+            pc,
+            session,
+            "POST",
+            f"/v1/machines/{mid}/onec/update",
+            json={"stage_only": body.stage_only},
+            idempotency_action="onec-update",
+            timeout=WRITE_TIMEOUT,
+        )
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_onec_update", mid, f"{mode} отказ {exc.code}")
+        raise
+    kind = answer.get("kind") if isinstance(answer, dict) else None
+    _audit(store, session, req, "pcadmin_onec_update", mid, f"{kind if kind in ONEC_JOB_KINDS else 'update'} {mode}")
     # pc-admin отвечает 202 (задача принята) или 200 (эталонная платформа уже стоит, задачи нет).
     accepted = isinstance(answer, dict) and "state" in answer
     return JSONResponse(answer, status_code=202 if accepted else 200)

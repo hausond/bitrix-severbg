@@ -1183,6 +1183,11 @@ h2.sec .hintwrap{margin-left:auto}
       <div id="ocRef" style="margin-bottom:12px"></div>
       <div id="ocBanner"></div>
       <div class="kpi" id="ocKpi" style="margin-bottom:16px"></div>
+      <div class="toolbar" id="ocTabs">
+        <button type="button" class="sm" id="ocTabHave" onclick="ocSection('have')">Есть 1С</button>
+        <button type="button" class="sec sm" id="ocTabNone" onclick="ocSection('none')">Нет 1С</button>
+      </div>
+      <div id="ocHave">
       <div class="toolbar">
         <select id="ocStatus" title="Статус" onchange="ocLoad()">
           <option value="">все статусы</option>
@@ -1216,6 +1221,51 @@ h2.sec .hintwrap{margin-left:auto}
         </table>
       </div>
       <div class="hint" data-no-collapse="1">Версия 1С определяется по списку установленного ПО машины. Обменка читается только на чтение. «Обновить» ставит эталонную версию рядом со старыми (старые не удаляются); дистрибутив копируется на машину с обменки и проверяется по контрольным суммам; автоматической перезагрузки нет.</div>
+      </div>
+      <div id="ocNoneBox" style="display:none">
+        <div id="ocnPlate"></div>
+        <div class="kpi" id="ocnKpi" style="margin-bottom:12px"></div>
+        <div class="toolbar">
+          <select id="ocnGroup" title="Группа" style="max-width:240px" onchange="ocLoad()"><option value="">все группы</option></select>
+          <input type="search" id="ocnQuery" placeholder="Имя или IP" style="max-width:220px" onkeydown="if(event.key==='Enter')ocLoad()">
+          <label class="mut" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="ocnOnline" onchange="ocLoad()">только онлайн</label>
+          <span class="sp"></span>
+          <span class="mut" id="ocnInfo"></span>
+        </div>
+        <div class="tablebox">
+          <table>
+            <thead>
+              <tr>
+                <th>Машина</th>
+                <th style="width:120px">IP</th>
+                <th style="width:150px">Группа</th>
+                <th style="width:90px">Онлайн</th>
+                <th style="width:200px">ОС</th>
+                <th style="width:170px">Данные ПО от</th>
+                <th style="width:170px">Действие</th>
+              </tr>
+            </thead>
+            <tbody id="ocnRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="hint" data-no-collapse="1">Установка с нуля — только на машины, где по свежему списку ПО платформы 1С нет. Ставится эталонная версия; перед установкой на самом ПК проверяется, что 1С там действительно нет. Установка не настраивает список информационных баз, не вводит лицензии и ключи, не копирует ярлыки и шаблоны. Серверные ОС заблокированы. Автоматической перезагрузки нет. Массовой установки нет: только по одной машине.</div>
+      </div>
+      <h3 class="sec" style="margin-top:18px">Последние операции</h3>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:150px">Время</th>
+              <th>Машина</th>
+              <th style="width:110px">Тип</th>
+              <th style="width:110px">Версия</th>
+              <th style="width:180px">Состояние</th>
+              <th>Итог</th>
+            </tr>
+          </thead>
+          <tbody id="ocRecent"><tr><td colspan="6" class="empty">Загрузка…</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -2281,7 +2331,7 @@ const OC_STATUS={
   no_data:['b-mut','Нет данных'],none:['b-mut','1С нет']
 };
 const OC_REASON={no_snapshot:'список ПО не собирался',reference_unknown:'эталон не определён'};
-let OC_INFO=null,OC_LOADING=false,OC_AGAIN=false;
+let OC_INFO=null,OC_LOADING=false,OC_AGAIN=false,OC_SECTION='have',OC_NONE_ITEMS=[];
 
 function ocReasonText(code){return OC_REASON[code]||PC_ERR_SHORT[code]||code||''}
 
@@ -2325,27 +2375,44 @@ function ocRenderInfo(){
   const tile=(st,val,label,color)=>'<div class="box" style="cursor:pointer" title="показать" onclick="ocSetStatus('+jsArg(st)+')"><div class="v"'
     +(color?' style="color:var(--'+color+')"':'')+'>'+(val==null?0:val)+'</div><div class="l">'+esc(label)+'</div></div>';
   kpi.innerHTML=tile('',sm.total,'Всего (с 1С)')+tile('current',sm.current,'Актуальная','ok')+tile('outdated',sm.outdated,'Устарела','err')
-    +tile('ahead',sm.ahead,'Новее эталона','warn')+tile('no_data',sm.no_data,'Нет данных','mut');
+    +tile('ahead',sm.ahead,'Новее эталона','warn')+tile('no_data',sm.no_data,'Нет данных','mut')+tile('none',sm.none,'Без 1С','mut');
 }
 
 function ocSetStatus(st){
+  if(st==='none'){ocSection('none');return}
   const sel=document.getElementById('ocStatus');
   if(sel)sel.value=st;
-  ocLoad();
+  OC_SECTION='have';
+  ocSection('have');
 }
 
 function ocFillGroups(items){
-  const sel=document.getElementById('ocGroup');
-  if(!sel)return;
-  const cur=sel.value;
-  const set=new Set(PC_GROUPS);
-  (PC_MACHINES||[]).forEach(m=>{if(m.group)set.add(m.group)});
-  items.forEach(m=>{if(m.group)set.add(m.group)});
-  if(cur)set.add(cur);
-  sel.textContent='';
-  sel.appendChild(pcOption('','все группы'));
-  Array.from(set).forEach(g=>sel.appendChild(pcOption(g,g)));
-  sel.value=cur;
+  ['ocGroup','ocnGroup'].forEach(sid=>{
+    const sel=document.getElementById(sid);
+    if(!sel)return;
+    const cur=sel.value;
+    const set=new Set(PC_GROUPS);
+    (PC_MACHINES||[]).forEach(m=>{if(m.group)set.add(m.group)});
+    items.forEach(m=>{if(m.group)set.add(m.group)});
+    if(cur)set.add(cur);
+    sel.textContent='';
+    sel.appendChild(pcOption('','все группы'));
+    Array.from(set).forEach(g=>sel.appendChild(pcOption(g,g)));
+    sel.value=cur;
+  });
+}
+
+/* Переключатель разделов вкладки «1С»: «Есть 1С» (обновление) и «Нет 1С» (установка с нуля). */
+function ocSection(s){
+  OC_SECTION=s==='none'?'none':'have';
+  const none=OC_SECTION==='none';
+  const have=document.getElementById('ocHave'),nb=document.getElementById('ocNoneBox');
+  if(have)have.style.display=none?'none':'';
+  if(nb)nb.style.display=none?'':'none';
+  const th=document.getElementById('ocTabHave'),tn=document.getElementById('ocTabNone');
+  if(th)th.className=none?'sec sm':'sm';
+  if(tn)tn.className=none?'sm':'sec sm';
+  ocLoad();
 }
 
 async function ocLoad(){
@@ -2382,6 +2449,8 @@ async function ocLoad(){
     if(failed){tb.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';if(info)info.textContent='';return}
     if(!PC_INFO){const inf=await pcCall('/api/v1/pcadmin/info',null,true);if(inf)PC_INFO=inf}
     OC_ITEMS=items;
+    OC_NONE_ITEMS=[];
+    if(OC_SECTION==='none')await ocLoadNone();
     tb.innerHTML=items.map(m=>{
       const s=OC_STATUS[m.status]||['b-mut',m.status];
       const reason=m.status==='no_data'&&m.status_reason?'<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(ocReasonText(m.status_reason))+'</div>':'';
@@ -2397,8 +2466,10 @@ async function ocLoad(){
       </tr>`;
     }).join('')||'<tr><td colspan="7" class="empty">Подходящих машин нет.</td></tr>';
     if(info)info.textContent='машин в списке: '+items.length;
-    ocBanner(items);
-    ocSchedulePoll(items);
+    const all=items.concat(OC_NONE_ITEMS);
+    ocBanner(all);
+    ocSchedulePoll(all);
+    ocLoadRecent();
   }finally{
     OC_LOADING=false;
     if(OC_AGAIN){OC_AGAIN=false;ocLoad()}
@@ -2426,13 +2497,24 @@ const OC_JOB_ERR={
   install_not_started:'установка не запустилась',install_interrupted:'установка прервана',install_timeout:'машина не вернулась после установки',
   service_restarted:'сервис перезапускался во время задачи',ssh_unreachable:'нет соединения по SSH',ssh_auth_failed:'пароль не принят',
   host_key_mismatch:'ключ хоста сменился',command_timeout:'команда не уложилась в срок',bad_output:'ответ машины не разобран',
-  forbidden_by_guard:'запись выключена или машина помечена read-only',write_denied:'запись на машине запрещена'
+  forbidden_by_guard:'запись выключена или машина помечена read-only',write_denied:'запись на машине запрещена',
+  server_os:'серверная ОС: установка 1С с нуля заблокирована',os_unknown:'неизвестна ОС: обновите состояние машины',
+  onec_already_present:'1С на ПК уже есть; обновите список ПО и повторите',kind_mismatch:'состояние машины изменилось: обновите список'
+};
+const OC_INSTALL_WHY={
+  server_os:'серверная ОС: установка с нуля через панель заблокирована',os_unknown:'неизвестна ОС: обновите состояние машины',
+  offline:'машина не в сети',read_only:'машина помечена read-only',write_mode_off:'режим записи выключен',
+  reference_unknown:'эталонная версия не определена',manifest_not_ready:'контрольные суммы дистрибутива ещё не рассчитаны',
+  smb_paused:'обмен с обменкой остановлен до ручной проверки'
 };
 const OC_CHECK_NAME={
   reference_unknown:'эталонная версия определена',manifest_not_ready:'контрольные суммы дистрибутива рассчитаны',
   smb_auth_failed:'обменка не остановлена после отказа учётной записи',unsupported_os:'64-разрядная Windows',
   disk_space:'достаточно места на диске',application_running:'клиент 1С не запущен',onec_server_present:'сервер 1С не работает',
-  installer_busy:'нет другой установки',machine_offline:'машина отвечает'
+  installer_busy:'нет другой установки',machine_offline:'машина отвечает',
+  server_os:'ОС не серверная',os_unknown:'ОС машины известна',onec_already_present:'1С на ПК не найдена',
+  kind_mismatch:'вид задачи совпадает с состоянием машины',update_in_progress:'нет другой задачи на машине',
+  outcome_unknown_unresolved:'исход прошлой задачи выяснен'
 };
 let OC_ITEMS=[],OC_POLL_TIMER=null;
 
@@ -2448,7 +2530,7 @@ function ocJobBadge(j){
   if(!j)return '';
   const s=OC_JOB_STATE[j.state]||['b-mut',j.state];
   let t='<div style="margin-top:4px"><span class="badge '+s[0]+'">'+esc(s[1])+'</span> <span class="mut" style="font-size:11.5px">'
-    +(j.mode==='stage_only'?'копирование · ':'')+esc(j.version);
+    +(j.kind==='install'?'установка · ':'')+(j.mode==='stage_only'?'копирование · ':'')+esc(j.version);
   if(j.state==='queued'||j.state==='running')t+=' · '+esc(OC_JOB_PHASE[j.phase]||j.phase);
   t+='</span>';
   if(j.state==='failed')t+='<div class="mut" style="font-size:11.5px">'+esc(ocJobErr(j.error_code))+(j.exit_code!=null?' (код '+esc(j.exit_code)+')':'')+'</div>';
@@ -2543,9 +2625,10 @@ async function ocUpdateOpen(id){
 }
 
 async function ocUpdateStart(id,stageOnly,btn){
-  const m=OC_ITEMS.find(x=>x.id===id);
+  const m=OC_ITEMS.concat(OC_NONE_ITEMS).find(x=>x.id===id);
   const name=m?m.name:'машина';
-  if(!confirm((stageOnly?'Скопировать дистрибутив 1С на машину «':'Обновить платформу 1С на машине «')+name+'»?\n\nЗапись на машине. '
+  const fresh=!!m&&m.status==='none';
+  if(!confirm((stageOnly?'Скопировать дистрибутив 1С на машину «':(fresh?'Установить платформу 1С с нуля на машину «':'Обновить платформу 1С на машине «'))+name+'»?\n\nЗапись на машине. '
     +(stageOnly?'Установка не выполняется.':'Установка идёт в фоне, пользователи на машине не должны работать в 1С; перезагрузка — вручную.')))return;
   const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/update',
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage_only:!!stageOnly})},false));
@@ -2553,6 +2636,122 @@ async function ocUpdateStart(id,stageOnly,btn){
   pcCloseModal();
   if(res.status==='already_current')alert('Эталонная версия уже установлена, задача не создавалась.');
   ocLoad();
+}
+
+/* ---- 1С: установка с нуля на машины без 1С (шаг 10.16c). Вид задачи определяет сервис; из браузера уходит только stage_only. ---- */
+async function ocLoadNone(){
+  const tb=document.getElementById('ocnRows');
+  if(!tb)return;
+  const params=new URLSearchParams({limit:'500',status:'none'});
+  const grp=(document.getElementById('ocnGroup')||{}).value;
+  const q=((document.getElementById('ocnQuery')||{}).value||'').trim();
+  if(grp)params.set('group',grp);
+  if(q)params.set('q',q);
+  let items=[],cursor=null,failed=false;
+  for(let n=0;n<20;n++){
+    const p=new URLSearchParams(params);
+    if(cursor)p.set('cursor',cursor);
+    const res=await pcCall('/api/v1/pcadmin/onec/machines?'+p.toString(),null,true);
+    if(!res){failed=true;break}
+    items=items.concat(res.items||[]);
+    cursor=res.next_cursor||null;
+    if(!cursor)break;
+  }
+  if(!tb.isConnected)return;
+  const info=document.getElementById('ocnInfo');
+  if(failed){tb.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';if(info)info.textContent='';return}
+  OC_NONE_ITEMS=items;
+  const onlyOnline=!!(document.getElementById('ocnOnline')||{}).checked;
+  const list=onlyOnline?items.filter(m=>m.online===true):items;
+  const sm=(OC_INFO&&OC_INFO.summary)||{};
+  const kpi=document.getElementById('ocnKpi');
+  if(kpi){
+    const tile=(val,label,color)=>'<div class="box"><div class="v"'+(color?' style="color:var(--'+color+')"':'')+'>'+(val==null?0:val)+'</div><div class="l">'+esc(label)+'</div></div>';
+    kpi.innerHTML=tile(sm.none!=null?sm.none:items.length,'Всего без 1С')+tile(items.filter(m=>m.online===true).length,'Из них онлайн','ok')+tile(sm.no_data,'Нет данных по ПО','mut');
+  }
+  const plate=document.getElementById('ocnPlate');
+  if(plate){
+    const nd=Number(sm.no_data)||0;
+    plate.innerHTML=nd?'<div class="notice" style="border-left:3px solid var(--warn);padding:8px 12px;margin-bottom:12px;background:var(--card);display:flex;align-items:center;gap:12px"><div><b>Нет данных по ПО ('+esc(nd)+' машин)</b> '
+      +'<span class="mut">Списка ПО нет или опрос не удался: установка на такие машины недоступна, пока список не обновлён.</span></div><span class="sp"></span>'
+      +'<button class="sec sm" onclick="ocRefreshSoftware(this)"><svg class="i"><use href="#i-pulse"/></svg>Обновить списки ПО на всех</button></div>':'';
+  }
+  tb.innerHTML=list.map(m=>{
+    const on=m.online===true?'<span class="badge b-ok">в сети</span>':(m.online===false?'<span class="badge b-err">не в сети</span>':'<span class="badge b-mut">—</span>');
+    const os=esc(m.os_caption||'—')+(m.os_family==='server'?' <span class="badge b-mut">серверная ОС</span>':(m.os_family==='unknown'?' <span class="badge b-mut">ОС неизвестна</span>':''));
+    return '<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+esc(m.group||'—')+'</td><td>'+on+'</td><td>'+os+'</td>'
+      +'<td class="mut">'+esc(pcTime(m.software_collected_at))+'</td><td>'+ocInstallCell(m)+'</td></tr>';
+  }).join('')||'<tr><td colspan="7" class="empty">Подходящих машин нет.</td></tr>';
+  if(info)info.textContent='машин в списке: '+list.length;
+}
+
+/* Кнопка «Установить 1С»: неактивна с причиной (install_blocked_reason сервиса, активная задача). */
+function ocInstallCell(m){
+  const j=m.last_update;
+  const active=j&&(j.state==='queued'||j.state==='running');
+  let why='';
+  if(active)why='задача на этой машине уже выполняется';
+  else if(m.install_blocked_reason)why=OC_INSTALL_WHY[m.install_blocked_reason]||m.install_blocked_reason;
+  return '<button class="sec sm" '+(why?'disabled title="'+esc(why)+'" ':'')+'onclick="ocInstallOpen('+jsArg(m.id)+')">Установить 1С</button>'
+    +(why?'<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(why)+'</div>':'')+ocJobBadge(j);
+}
+
+async function ocInstallOpen(id){
+  const m=OC_NONE_ITEMS.find(x=>x.id===id);
+  if(!m)return;
+  const head='<div class="modal-h"><h2 class="sec">Установка 1С — '+esc(m.name)+' ('+esc(m.ip)+')</h2><button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div>';
+  pcShowModal(head+'<div class="empty">Проверяем готовность машины по SSH…</div>');
+  const pf=await pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/preflight?kind=install',null,true);
+  const box=document.getElementById('pcModalBox');
+  if(!box||document.getElementById('pcModal').style.display==='none')return;
+  if(!pf){
+    box.innerHTML=head+'<div class="empty">Не удалось проверить машину: нет ответа от сервиса или машина недоступна по SSH.</div>';
+    return;
+  }
+  const rows=(pf.checks||[]).map(c=>'<tr><td style="width:28px">'+(c.ok?'<span class="badge b-ok">✓</span>':'<span class="badge b-err">✕</span>')+'</td><td>'
+    +esc(OC_CHECK_NAME[c.code]||c.code)+(c.ok?'':' <span class="mut">— '+esc(ocJobErr(c.code))+'</span>')+(c.detail?' <span class="mut">('+esc(c.detail)+')</span>':'')+'</td></tr>').join('');
+  const size=pf.distribution_bytes!=null?'копирование дистрибутива (около '+esc(ocSize(pf.distribution_bytes))+')':'копирование дистрибутива';
+  const can=pf.ready&&pf.kind==='install'&&!ocWriteOff();
+  let note='';
+  if(ocWriteOff())note='<div style="margin-top:8px;color:var(--warn)">Режим записи сервиса — off: действие будет отклонено.</div>';
+  else if(!pf.ready)note='<div style="margin-top:8px;color:var(--err)">Условия не выполнены — установка не начата, на машине ничего не менялось.</div>';
+  box.innerHTML=head
+    +'<div class="modal-meta">Будет установлена платформа 1С:Предприятие <b>'+esc(pf.version||'—')+'</b> с нуля.</div>'
+    +'<div style="margin:8px 0"><b>Что будет сделано:</b><ul style="margin:4px 0 0 18px"><li>'+size+';</li><li>установка платформы (идёт в фоне, без участия пользователя);</li><li>перезагрузка не выполняется — если она потребуется, её делают вручную.</li></ul></div>'
+    +'<div style="margin:8px 0"><b>Чего не будет:</b><ul style="margin:4px 0 0 18px"><li>список информационных баз не настраивается;</li><li>лицензии и ключи не вводятся;</li><li>ярлыки и шаблоны не копируются; конфигурации не обновляются.</li></ul></div>'
+    +'<table><tbody>'+rows+'</tbody></table>'+note
+    +'<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="ocInstallAck" onchange="ocInstallAckChange()">Пользователь предупреждён, установка идёт без его участия</label>'
+    +'<div class="toolbar" style="margin-top:12px"><span class="sp"></span>'
+    +'<button class="sec sm" '+(can?'':'disabled ')+'onclick="ocUpdateStart('+jsArg(id)+',true,this)">Только подготовить (без установки)</button>'
+    +'<button class="sm" id="ocInstallGo" disabled data-can="'+(can?'1':'0')+'" onclick="ocUpdateStart('+jsArg(id)+',false,this)">Установить</button></div>';
+}
+
+function ocInstallAckChange(){
+  const cb=document.getElementById('ocInstallAck'),go=document.getElementById('ocInstallGo');
+  if(go)go.disabled=!(cb&&cb.checked&&go.dataset.can==='1');
+}
+
+/* Последние операции: задачи обновления и установки, новые сверху; колонка «Тип». */
+async function ocLoadRecent(){
+  const tb=document.getElementById('ocRecent');
+  if(!tb)return;
+  const res=await pcCall('/api/v1/pcadmin/onec/updates?limit=20',null,true);
+  if(!tb.isConnected)return;
+  if(!res){tb.innerHTML='<tr><td colspan="6" class="empty">Не удалось получить список.</td></tr>';return}
+  const names={};
+  (PC_MACHINES||[]).forEach(x=>{names[x.id]=x.name});
+  OC_ITEMS.concat(OC_NONE_ITEMS).forEach(x=>{names[x.id]=x.name});
+  tb.innerHTML=(res.items||[]).map(j=>{
+    const s=OC_JOB_STATE[j.state]||['b-mut',j.state];
+    const type=(j.kind==='install'?'установка':'обновление')+(j.mode==='stage_only'?' (копирование)':'');
+    let out='';
+    if(j.state==='failed')out=ocJobErr(j.error_code)+(j.exit_code!=null?' (код '+j.exit_code+')':'');
+    else if(j.state==='unknown')out='исход неясен: обновите список ПО машины';
+    else if(j.state==='succeeded')out=j.reboot_required?'нужна перезагрузка машины':(j.warning?'выполнено с предупреждением':'выполнено');
+    else out=OC_JOB_PHASE[j.phase]||j.phase;
+    return '<tr><td class="mut">'+esc(pcTime(j.created_at))+'</td><td>'+esc(names[j.machine_id]||'—')+'</td><td>'+esc(type)+'</td><td class="num">'+esc(j.version)
+      +'</td><td><span class="badge '+s[0]+'">'+esc(s[1])+'</span></td><td class="mut">'+esc(out)+'</td></tr>';
+  }).join('')||'<tr><td colspan="6" class="empty">Операций ещё не было.</td></tr>';
 }
 
 async function ocCheck(btn){
