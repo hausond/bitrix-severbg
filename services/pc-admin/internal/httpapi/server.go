@@ -105,8 +105,10 @@ type PollingConfig struct {
 type Options struct {
 	Store  Store
 	Remote Remote
-	Info   Info
-	Auth   *bearer.Authenticator
+	// OneC — контроль версий 1С (шаг 10.16a); nil — функция выключена.
+	OneC OneC
+	Info Info
+	Auth *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
@@ -146,6 +148,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.WriteTimeout <= 0 {
 		o.WriteTimeout = 30 * time.Second
+	}
+	if o.OneC == nil {
+		o.OneC = disabledOneC{}
 	}
 	if o.Now == nil {
 		o.Now = time.Now

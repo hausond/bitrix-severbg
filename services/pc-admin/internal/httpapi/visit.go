@@ -111,3 +111,15 @@ func (j jsonResponse) VisitGetPollingResponse(w http.ResponseWriter) error { ret
 
 // VisitSetPollingResponse пишет ответ.
 func (j jsonResponse) VisitSetPollingResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetOnecResponse пишет ответ.
+func (j jsonResponse) VisitGetOnecResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListOnecMachinesResponse пишет ответ.
+func (j jsonResponse) VisitListOnecMachinesResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCheckOnecResponse пишет ответ.
+func (j jsonResponse) VisitCheckOnecResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitUpdateMachineOnecResponse пишет ответ.
+func (j jsonResponse) VisitUpdateMachineOnecResponse(w http.ResponseWriter) error { return j.visit(w) }

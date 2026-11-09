@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/onec/onectest"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -25,6 +27,9 @@ type fixture struct {
 	dbPath string
 	// pollCtx — контекст планировщика автоопроса теста (startPoller).
 	pollCtx context.Context
+	// share — поддельная обменка 1С (подключена при fixtureOpts.withOneC); reg — метрики сервиса.
+	share *onectest.Share
+	reg   *metrics.Registry
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }

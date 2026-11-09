@@ -29,6 +29,12 @@ info:
     брандмауэра (`POST …/firewall`), установка ПО (этап в), скан сети (д) и файлы (е) описаны, но сервер отвечает на
     них `501 not_implemented`.
 
+    **Контроль версий 1С (шаг 10.16a).** Сервис читает с SMB-обменки (только чтение) каталог с дистрибутивами
+    платформы 1С:Предприятие, определяет эталонную — самую новую — версию (`GET /v1/onec`, проверка по таймеру и
+    вручную `POST /v1/onec/check`) и сравнивает с ней версии платформы на машинах, взятые из сохранённых списков ПО
+    (`GET /v1/onec/machines`). На машинах и на обменке ничего не меняется. Обновление платформы на машине
+    (`POST /v1/machines/{machine_id}/onec/update`) — шаг 10.16b, пока `501 not_implemented`.
+
     **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
     (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
     молчаливого перехода между способами нет. Отпечаток ключа хоста запоминается при первом подключении
@@ -76,6 +82,8 @@ tags:
     description: Этап б, часть 1 — порты и брандмауэр (просмотр) и закрытие порта остановкой службы; правка правил — следующий шаг (501).
   - name: software
     description: Этап г — инвентаризация установленного ПО (чтение); этап в — установка ПО (пока 501).
+  - name: onec
+    description: Шаг 10.16a — эталонная версия платформы 1С на SMB-обменке и контроль версий на машинах (только чтение); обновление — шаг 10.16b (пока 501).
   - name: scans
     description: Этап д — скан сети (пока 501).
   - name: files
@@ -1360,6 +1368,162 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/Internal"
+
+  /v1/onec:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: getOnec
+      summary: Эталонная версия платформы 1С и сводка по машинам (шаг 10.16a)
+      description: |
+        Эталон — самая новая версия платформы 1С:Предприятие, найденная на SMB-обменке (последняя проверка).
+        Сводка считается по сохранённым спискам ПО машин и эталону. Только база сервиса: ни по SMB, ни по SSH этот
+        запрос не ходит. Функция не настроена (`configured = false`) — `reference = null`, у всех машин с 1С
+        статус `no_data`. Платформа определяется по списку установленного ПО (инвентаризация, этап г), а не по
+        файлам на машине.
+      responses:
+        "200":
+          description: Эталон и сводка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecInfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/machines:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: listOnecMachines
+      summary: Версии 1С на машинах (шаг 10.16a)
+      description: |
+        Для каждой машины — установленные версии платформы 1С (их может быть несколько) и статус относительно
+        эталона. Статус вычисляется при чтении из сохранённых списков ПО и не хранится: `current` — установлена
+        эталонная версия; `outdated` — 1С есть, эталонной нет, самая новая установленная меньше эталона; `ahead` —
+        самая новая установленная больше эталона; `no_data` — списка ПО нет, последний опрос ПО не удался или эталон не
+        определён (причина — `status_reason`); `none` — платформы 1С нет. По умолчанию машины без 1С (`none`) не
+        возвращаются. Порядок: сначала `outdated`, остальные — по имени. Ответственные за машины в ответ не
+        попадают. По SSH и SMB не ходит.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Только машины с этим статусом.
+          schema:
+            $ref: "#/components/schemas/OnecStatus"
+        - name: group
+          in: query
+          required: false
+          description: Только машины этой группы (точное совпадение).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: q
+          in: query
+          required: false
+          description: Подстрока имени или IP машины (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: include_none
+          in: query
+          required: false
+          description: Вернуть и машины без 1С (`none`).
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница машин.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecMachineList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/check:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [onec]
+      operationId: checkOnec
+      summary: Проверить обменку сейчас (шаг 10.16a)
+      description: |
+        Читает каталог обменки по SMB и обновляет эталон. Только чтение: на обменке ничего не создаётся, не
+        переименовывается и не удаляется; режимом записи `PC_ADMIN_WRITE_MODE` не ограничено. Ответ `200` приходит и
+        при неудачной проверке: результат — `ok` и `error_code` (`smb_unreachable`, `smb_auth_failed`,
+        `smb_path_not_found`, `no_version_found`); последний известный эталон сохраняется и помечается `stale`.
+        Ручная проверка снимает паузу автопроверок, наступившую после `smb_auth_failed`. Функция не настроена —
+        `409 conflict`. Запись в аудит — обязательна (результат и код причины).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Проверка выполнена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecCheck"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/onec/update:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [onec]
+      operationId: updateMachineOnec
+      summary: Обновить платформу 1С на машине (шаг 10.16b)
+      description: |
+        Команда записи. **Заготовка: отвечает `501 not_implemented`** — обновление появится в шаге 10.16b.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "202":
+          description: Обновление принято.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecUpdate"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
 
   /v1/machines/{machine_id}/files:
     parameters:
@@ -2768,6 +2932,167 @@ components:
           type: string
           enum: [accepted, running, succeeded, failed]
 
+    OnecStatus:
+      type: string
+      enum: [current, outdated, ahead, no_data, none]
+      description: |
+        Статус машины относительно эталона 1С (вычисляется при чтении): `current` — установлена эталонная версия;
+        `outdated` — 1С есть, эталонной нет, самая новая установленная меньше эталона; `ahead` — самая новая
+        установленная больше эталона; `no_data` — нет данных (см. `status_reason`); `none` — платформы 1С нет.
+    OnecReference:
+      type: object
+      description: Эталонная версия платформы 1С на обменке (последняя известная).
+      required: [version, source_rel_path, source_kind, detected_at, previous_version, checked_at, stale, error_code]
+      properties:
+        version:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Версия «8.x.y.z»; `null` — эталон ещё ни разу не определён (первая проверка не удалась).
+        source_rel_path:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Имя каталога или файла на обменке, из которого взята версия (без пути и без учётных данных).
+        source_kind:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: "`dir` — каталог, `file` — файл; `null` — эталона нет."
+        detected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда эта версия стала эталонной (RFC 3339 UTC).
+        previous_version:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Эталон до последней смены; `null` — смены не было.
+        checked_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда обменку проверяли в последний раз — удачно или нет; `null` — ни разу.
+        stale:
+          type: boolean
+          description: Последняя проверка не удалась, эталон — прежний (мог устареть).
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему последняя проверка не удалась: `smb_unreachable`, `smb_auth_failed`, `smb_path_not_found`,
+            `no_version_found`; `null` — удалась или проверок не было.
+    OnecSummary:
+      type: object
+      description: |
+        Число машин по статусам. `total` — машины, у которых 1С есть или о них нет данных (то есть все, кроме
+        `none`): `total = current + outdated + ahead + no_data`.
+      required: [total, current, outdated, ahead, no_data, none]
+      properties:
+        total: {type: integer, minimum: 0}
+        current: {type: integer, minimum: 0}
+        outdated: {type: integer, minimum: 0}
+        ahead: {type: integer, minimum: 0}
+        no_data: {type: integer, minimum: 0}
+        none: {type: integer, minimum: 0}
+    OnecInfo:
+      type: object
+      description: |
+        `reference` отсутствует, если функция не настроена или проверок ещё не было.
+      required: [configured, check_interval_seconds, auto_check_paused_reason, summary]
+      properties:
+        configured:
+          type: boolean
+          description: Заданы настройки обменки (`PC_ADMIN_SMB_*`, `PC_ADMIN_1C_SHARE_*`); нет — функция выключена.
+        check_interval_seconds:
+          type: integer
+          minimum: 0
+          description: Период автопроверки обменки, секунд; `0` — автопроверка выключена.
+        auto_check_paused_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему автопроверки остановлены: `smb_auth_failed` — учётная запись не принята (повторные неверные пароли
+            блокируют учётку на файловом сервере); возобновляются ручной проверкой или перезапуском с новыми
+            настройками. `null` — не остановлены.
+        reference:
+          $ref: "#/components/schemas/OnecReference"
+        summary:
+          $ref: "#/components/schemas/OnecSummary"
+    OnecInstall:
+      type: object
+      description: Установленная платформа 1С.
+      required: [version, arch]
+      properties:
+        version:
+          type: string
+          description: Версия «8.x.y.z».
+        arch:
+          type: integer
+          enum: [32, 64]
+    OnecMachine:
+      type: object
+      required: [id, name, ip, group, online, installed, status, status_reason, software_collected_at]
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        name:
+          type: string
+        ip:
+          type: string
+        group:
+          type: [string, "null"]
+          x-go-type: "*string"
+        online:
+          type: [boolean, "null"]
+          x-go-type: "*bool"
+          description: Состояние по последнему снимку; `null` — машину ещё не опрашивали.
+        installed:
+          type: array
+          description: Установленные платформы 1С, от новых к старым (несколько версий на машине — штатная ситуация).
+          items:
+            $ref: "#/components/schemas/OnecInstall"
+        status:
+          $ref: "#/components/schemas/OnecStatus"
+        status_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Для `no_data`: `reference_unknown` (эталон не определён), `no_snapshot` (списка ПО нет) или код ошибки
+            последнего опроса ПО (`ssh_unreachable`, `ssh_auth_failed`, …); иначе `null`.
+        software_collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда собран список ПО, по которому считан статус (RFC 3339 UTC); `null` — списка нет.
+    OnecMachineList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecMachine"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+    OnecCheck:
+      type: object
+      required: [ok, error_code, reference]
+      properties:
+        ok:
+          type: boolean
+          description: Проверка удалась; `false` — не удалась, причина в `error_code`.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код причины неудачи (см. `OnecReference.error_code`); `null` при `ok`.
+        reference:
+          $ref: "#/components/schemas/OnecReference"
+    OnecUpdate:
+      type: object
+      description: Заготовка шага 10.16b.
+      required: [status]
+      properties:
+        status:
+          type: string
     ScanSpec:
       type: object
       required: [cidr]

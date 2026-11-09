@@ -16,6 +16,8 @@ const (
 	// OpClosePort и OpStartService — закрытие порта остановкой службы или процесса и откат (этап б).
 	OpClosePort    Operation = "closeMachinePort"
 	OpStartService Operation = "startMachineService"
+	// OpCheckOnec — ручная проверка обменки 1С (шаг 10.16a, только чтение).
+	OpCheckOnec Operation = "checkOnec"
 )
 
 // Действия в журнале аудита.
@@ -35,10 +37,15 @@ const (
 	ActionPortsRefresh    = "machine.ports_refresh"
 	ActionFirewallRefresh = "machine.firewall_refresh"
 	// ActionPortClose и ActionServiceStart — команды записи этапа б: в аудите протокол, порт и действие.
-	ActionPortClose     = "machine.port_close"
-	ActionServiceStart  = "machine.service_start"
-	ActionInstallKey    = "machine.install_key"
-	ActionForgetHostKey = "machine.forget_host_key"
+	ActionPortClose    = "machine.port_close"
+	ActionServiceStart = "machine.service_start"
+	// Контроль версий 1С (шаг 10.16a): ручная проверка обменки (результат и код причины), смена эталона (актор
+	// system) и остановка автопроверок после отказа учётной записи (актор system). Без путей и учётных данных.
+	ActionOneCCheck      = "onec.check"
+	ActionOneCReference  = "onec.reference_change"
+	ActionOneCAutoPaused = "onec.auto_check_paused"
+	ActionInstallKey     = "machine.install_key"
+	ActionForgetHostKey  = "machine.forget_host_key"
 )
 
 // Результат действия в журнале аудита.

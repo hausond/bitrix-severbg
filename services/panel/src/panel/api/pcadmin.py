@@ -254,6 +254,49 @@ def software_machines(session: Session, pc: Pc, name: str, version: str | None =
     return _call(pc, session, "GET", "/v1/software/machines", params=params)
 
 
+# --- контроль версий 1С (только чтение: эталон на обменке и версии платформы на машинах) ---------------
+ONEC_STATUSES = {"current", "outdated", "ahead", "no_data", "none"}
+
+
+@router.get("/onec")
+def onec_info(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/onec")
+
+
+@router.get("/onec/machines")
+def onec_machines(
+    session: Session,
+    pc: Pc,
+    status: str | None = None,
+    group: str | None = None,
+    q: str | None = None,
+    include_none: bool = False,
+    limit: int = 500,
+    cursor: str | None = None,
+) -> Any:
+    if status is not None and status not in ONEC_STATUSES:
+        raise APIProblem(400, "validation_failed", "Неизвестный статус версии 1С")
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if status:
+        params["status"] = status
+    if group is not None:
+        params["group"] = group
+    if q:
+        params["q"] = q
+    if include_none:
+        params["include_none"] = "true"
+    if cursor:
+        params["cursor"] = cursor
+    return _call(pc, session, "GET", "/v1/onec/machines", params=params)
+
+
+@router.post("/onec/check")
+def onec_check(req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    # Проверка обменки — чтение по SMB; в аудит панели попадает только действие.
+    _audit(store, session, req, "pcadmin_onec_check")
+    return _call(pc, session, "POST", "/v1/onec/check", idempotency_action="onec-check", timeout=WRITE_TIMEOUT)
+
+
 # --- порты и брандмауэр (опросы и закрытие порта; правила брандмауэра — только просмотр) ---------------
 # Срок запроса к pc-admin для медленных операций: опрос правил брандмауэра (до 60 с на машине) и команды записи
 # над службами (остановка и повторное чтение портов, до 120 с в pc-admin).

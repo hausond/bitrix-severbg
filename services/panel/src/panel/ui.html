@@ -1051,6 +1051,7 @@ h2.sec .hintwrap{margin-left:auto}
   <button type="button" class="navb active" data-pv="pmachines" onclick="pgo('pmachines')">Машины</button>
   <button type="button" class="navb" data-pv="psoftware" onclick="pgo('psoftware')">Программы</button>
   <button type="button" class="navb" data-pv="pports" onclick="pgo('pports')">Порты</button>
+  <button type="button" class="navb" data-pv="ponec" onclick="pgo('ponec')">1С</button>
   <button type="button" class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</button>
 </nav>
 
@@ -1173,6 +1174,46 @@ h2.sec .hintwrap{margin-left:auto}
       <div class="toolbar" style="margin:12px 0 0">
         <button class="sec sm" id="pcPortMore" style="display:none" onclick="pcPortSearch(false)">Показать ещё</button>
       </div>
+    </div>
+  </section>
+
+  <section id="v-ponec" class="view">
+    <div class="panel">
+      <h2 class="sec">Платформа 1С:Предприятие — версии на машинах</h2>
+      <div id="ocRef" style="margin-bottom:12px"></div>
+      <div class="kpi" id="ocKpi" style="margin-bottom:16px"></div>
+      <div class="toolbar">
+        <select id="ocStatus" title="Статус" onchange="ocLoad()">
+          <option value="">все статусы</option>
+          <option value="current">Актуальная</option>
+          <option value="outdated">Устарела</option>
+          <option value="ahead">Новее эталона</option>
+          <option value="no_data">Нет данных</option>
+        </select>
+        <select id="ocGroup" title="Группа" style="max-width:240px" onchange="ocLoad()"><option value="">все группы</option></select>
+        <input type="search" id="ocQuery" placeholder="Имя или IP" style="max-width:220px" onkeydown="if(event.key==='Enter')ocLoad()">
+        <label class="mut" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="ocNone" onchange="ocLoad()">показать машины без 1С</label>
+        <span class="sp"></span>
+        <span class="mut" id="ocInfo"></span>
+        <button class="sec sm" onclick="ocCheck(this)"><svg class="i"><use href="#i-refresh"/></svg>Проверить обменку сейчас</button>
+        <button class="sec sm" onclick="ocRefreshSoftware(this)"><svg class="i"><use href="#i-pulse"/></svg>Обновить списки ПО на всех машинах</button>
+      </div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Машина</th>
+              <th style="width:120px">IP</th>
+              <th style="width:150px">Группа</th>
+              <th style="width:230px">Установлено</th>
+              <th style="width:200px">Статус</th>
+              <th style="width:170px">Список ПО</th>
+            </tr>
+          </thead>
+          <tbody id="ocRows"><tr><td colspan="6" class="empty">Загрузка…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="hint" data-no-collapse="1">Версия 1С определяется по списку установленного ПО машины. Обменка читается только на чтение. Обновление версий — в следующем обновлении.</div>
     </div>
   </section>
 
@@ -1856,6 +1897,7 @@ function pgo(v){
   if(v==='pmachines')pcLoad();
   if(v==='psoftware')pcSoftwareSearch(true);
   if(v==='pports'&&(document.getElementById('pcPortQuery')||{}).value)pcPortSearch(true);
+  if(v==='ponec')ocLoad();
   if(v==='paudit')pcAuditLoad(true);
 }
 
@@ -2223,6 +2265,145 @@ async function pcSoftwareRefreshAll(btn){
   const info=document.getElementById('pcSwSearchInfo');
   if(info)info.textContent='опрос запущен: машин — '+res.machines+', списки появятся по мере готовности…';
   [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin')pcSoftwareSearch(true)},ms));
+}
+
+/* ---- 1С: эталон на обменке и версии платформы на машинах (только чтение). Значения — через esc/textContent. ---- */
+const OC_ERR={
+  smb_unreachable:'обменка недоступна',
+  smb_auth_failed:'учётная запись обменки не принята',
+  smb_path_not_found:'каталог с версиями не найден на обменке',
+  no_version_found:'в каталоге не найдено версий платформы'
+};
+const OC_STATUS={
+  current:['b-ok','Актуальная'],outdated:['b-err','Устарела'],ahead:['b-rev','Новее эталона'],
+  no_data:['b-mut','Нет данных'],none:['b-mut','1С нет']
+};
+const OC_REASON={no_snapshot:'список ПО не собирался',reference_unknown:'эталон не определён'};
+let OC_INFO=null,OC_LOADING=false,OC_AGAIN=false;
+
+function ocReasonText(code){return OC_REASON[code]||PC_ERR_SHORT[code]||code||''}
+
+function ocRenderInfo(){
+  const box=document.getElementById('ocRef'),kpi=document.getElementById('ocKpi');
+  if(!box||!kpi)return;
+  const i=OC_INFO;
+  if(!i){box.textContent='Не удалось получить сведения от сервиса.';kpi.innerHTML='';return}
+  if(!i.configured){
+    box.innerHTML='<span class="badge b-mut">Не настроено</span> <span class="mut">Обменка с версиями 1С не подключена (настройки <b>PC_ADMIN_SMB_*</b> и <b>PC_ADMIN_1C_SHARE_*</b> в сервисе pc-admin).</span>';
+  }else{
+    const r=i.reference;
+    let h='';
+    if(r&&r.version){
+      h='Эталонная версия: <b style="font-size:18px">'+esc(r.version)+'</b>'
+        +(r.source_rel_path?' <span class="mut">· источник: '+esc(r.source_rel_path)+'</span>':'')
+        +' <span class="mut">· проверена: '+esc(pcTime(r.checked_at))+'</span>';
+      if(r.previous_version)h+=' <span class="mut">· раньше: '+esc(r.previous_version)+'</span>';
+      if(r.stale)h+=' <span class="badge b-rev">устарела — последняя проверка не удалась'+(r.error_code?': '+esc(OC_ERR[r.error_code]||r.error_code):'')+'</span>';
+    }else{
+      h='Эталонная версия: <b>не определена</b>'
+        +(r&&r.error_code?' <span class="badge b-err">'+esc(OC_ERR[r.error_code]||r.error_code)+'</span>':' <span class="mut">— проверка обменки ещё не выполнялась</span>');
+    }
+    const every=i.check_interval_seconds>0?'автопроверка — раз в '+pcEvery(i.check_interval_seconds):'автопроверка выключена';
+    h+='<div class="mut" style="margin-top:4px">'+esc(every)+'</div>';
+    if(i.auto_check_paused_reason){
+      h+='<div style="margin-top:6px"><span class="badge b-err">Автопроверки остановлены</span> <span class="mut">'
+        +esc(OC_ERR[i.auto_check_paused_reason]||i.auto_check_paused_reason)
+        +'. Чтобы не блокировать учётную запись на файловом сервере, повторные попытки прекращены: проверьте пароль и нажмите «Проверить обменку сейчас» или перезапустите сервис с новыми настройками.</span></div>';
+    }
+    box.innerHTML=h;
+  }
+  const sm=i.summary||{};
+  const tile=(st,val,label,color)=>'<div class="box" style="cursor:pointer" title="показать" onclick="ocSetStatus('+jsArg(st)+')"><div class="v"'
+    +(color?' style="color:var(--'+color+')"':'')+'>'+(val==null?0:val)+'</div><div class="l">'+esc(label)+'</div></div>';
+  kpi.innerHTML=tile('',sm.total,'Всего (с 1С)')+tile('current',sm.current,'Актуальная','ok')+tile('outdated',sm.outdated,'Устарела','err')
+    +tile('ahead',sm.ahead,'Новее эталона','warn')+tile('no_data',sm.no_data,'Нет данных','mut');
+}
+
+function ocSetStatus(st){
+  const sel=document.getElementById('ocStatus');
+  if(sel)sel.value=st;
+  ocLoad();
+}
+
+function ocFillGroups(items){
+  const sel=document.getElementById('ocGroup');
+  if(!sel)return;
+  const cur=sel.value;
+  const set=new Set(PC_GROUPS);
+  (PC_MACHINES||[]).forEach(m=>{if(m.group)set.add(m.group)});
+  items.forEach(m=>{if(m.group)set.add(m.group)});
+  if(cur)set.add(cur);
+  sel.textContent='';
+  sel.appendChild(pcOption('','все группы'));
+  Array.from(set).forEach(g=>sel.appendChild(pcOption(g,g)));
+  sel.value=cur;
+}
+
+async function ocLoad(){
+  const tb=document.getElementById('ocRows');
+  if(!tb)return;
+  /* Фильтр изменили, пока идёт загрузка: не теряем изменение, а перечитываем сразу после неё. */
+  if(OC_LOADING){OC_AGAIN=true;return}
+  OC_LOADING=true;
+  try{
+    const params=new URLSearchParams({limit:'500'});
+    const st=(document.getElementById('ocStatus')||{}).value;
+    const grp=(document.getElementById('ocGroup')||{}).value;
+    const q=((document.getElementById('ocQuery')||{}).value||'').trim();
+    if(st)params.set('status',st);
+    if(grp)params.set('group',grp);
+    if(q)params.set('q',q);
+    if((document.getElementById('ocNone')||{}).checked)params.set('include_none','true');
+    const infoP=pcCall('/api/v1/pcadmin/onec',null,true);
+    let items=[],cursor=null,failed=false;
+    for(let n=0;n<20;n++){
+      const p=new URLSearchParams(params);
+      if(cursor)p.set('cursor',cursor);
+      const res=await pcCall('/api/v1/pcadmin/onec/machines?'+p.toString(),null,true);
+      if(!res){failed=true;break}
+      items=items.concat(res.items||[]);
+      cursor=res.next_cursor||null;
+      if(!cursor)break;
+    }
+    OC_INFO=await infoP;
+    ocRenderInfo();
+    if(!tb.isConnected)return;
+    ocFillGroups(items);
+    const info=document.getElementById('ocInfo');
+    if(failed){tb.innerHTML='<tr><td colspan="6" class="empty">Не удалось получить список.</td></tr>';if(info)info.textContent='';return}
+    tb.innerHTML=items.map(m=>{
+      const s=OC_STATUS[m.status]||['b-mut',m.status];
+      const reason=m.status==='no_data'&&m.status_reason?'<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(ocReasonText(m.status_reason))+'</div>':'';
+      const inst=(m.installed||[]).map(v=>esc(v.version)+' <span class="mut">('+esc(v.arch)+' бит)</span>').join('<br>')||'—';
+      return `<tr>
+        <td>${esc(m.name)}</td>
+        <td class="num">${esc(m.ip)}</td>
+        <td>${esc(m.group||'—')}</td>
+        <td class="num">${inst}</td>
+        <td><span class="badge ${s[0]}">${esc(s[1])}</span>${reason}</td>
+        <td class="mut">${esc(pcTime(m.software_collected_at))}</td>
+      </tr>`;
+    }).join('')||'<tr><td colspan="6" class="empty">Подходящих машин нет.</td></tr>';
+    if(info)info.textContent='машин в списке: '+items.length;
+  }finally{
+    OC_LOADING=false;
+    if(OC_AGAIN){OC_AGAIN=false;ocLoad()}
+  }
+}
+
+async function ocCheck(btn){
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/onec/check',{method:'POST'},false));
+  if(!res)return;
+  if(!res.ok)alert('⚠️ Проверка обменки не удалась: '+(OC_ERR[res.error_code]||res.error_code||'причина не указана'));
+  ocLoad();
+}
+async function ocRefreshSoftware(btn){
+  if(!confirm('Обновить списки установленного ПО на всех машинах? Опрос идёт в фоне (только чтение) и записывается в журнал.'))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/software/refresh',{method:'POST'},false));
+  if(!res)return;
+  const info=document.getElementById('ocInfo');
+  if(info)info.textContent='опрос запущен: машин — '+res.machines+', списки появятся по мере готовности…';
+  [5000,15000,30000,60000].forEach(ms=>setTimeout(()=>{if(MODULE==='pcadmin'){const v=document.getElementById('v-ponec');if(v&&v.classList.contains('active'))ocLoad()}},ms));
 }
 
 /* ---- порты: поиск по всем машинам ---- */

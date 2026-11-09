@@ -4,6 +4,7 @@
 //	pc-admin healthcheck [-env-file …] проверить /healthz (для HEALTHCHECK в Docker)
 //	pc-admin ssh-keygen -out <файл>    создать служебный ключ ed25519 и напечатать публичную часть
 //	pc-admin secret-keygen -out <файл> создать ключ шифрования паролей машин (PC_ADMIN_SECRET_KEY_FILE)
+//	pc-admin smb-ls [-depth N]         показать имена, размеры и даты на обменке 1С (только чтение)
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/app"
 	"bitrix-auto/services/pc-admin/internal/config"
 	"bitrix-auto/services/pc-admin/internal/secretbox"
+	"bitrix-auto/services/pc-admin/internal/smbshare"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 )
 
@@ -46,6 +48,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return keygen(args, stdout, stderr)
 	case "secret-keygen":
 		return secretKeygen(args, stderr)
+	case "smb-ls":
+		return smbLs(args, stdout, stderr, smbshare.Dial)
 	}
 	fs := flag.NewFlagSet("pc-admin "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -63,7 +67,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "healthcheck":
 		return healthcheck(stderr)
 	}
-	fmt.Fprintf(stderr, "неизвестная команда %q (serve, healthcheck, ssh-keygen, secret-keygen)\n", cmd)
+	fmt.Fprintf(stderr, "неизвестная команда %q (serve, healthcheck, ssh-keygen, secret-keygen, smb-ls)\n", cmd)
 	return 2
 }
 
