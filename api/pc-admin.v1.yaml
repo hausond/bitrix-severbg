@@ -9,7 +9,16 @@ info:
     «запись»); произвольных команд через API нет. Ключ SSH видит только сервис — панель шлёт запросы с Bearer.
     Здесь описан только контракт сервиса.
 
-    **Состояние контракта (шаг 10.14).** Реализованы служебные эндпоинты, реестр машин
+    **Автоопрос (шаг 10.15).** Сервис сам, по расписанию, читает с машин состояние, порты, список ПО и
+    (по желанию) брандмауэр; только чтение. Выключен по умолчанию (`PC_ADMIN_POLL_ENABLED`), в `GET /v1/info`
+    объект `polling` показывает настройки и время последнего тика; `PUT /v1/poll` ставит автоопрос на паузу
+    и возобновляет без перезапуска. Машина, отказавшая во входе (`ssh_auth_failed`, `host_key_mismatch`),
+    автоопросом больше не опрашивается: повторные неверные пароли могут заблокировать учётную запись на самой машине.
+    Причина паузы — поле `poll_paused_reason` у машины; пауза снимается ручным опросом, сменой пароля машины,
+    сбросом отпечатка хоста или установкой ключа. Успешные автоопросы в аудит не пишутся — только переходы
+    (машина стала офлайн/онлайн, вход в паузу и выход из неё; актор `system`).
+
+    **Состояние контракта (шаг 10.15).** Реализованы служебные эндпоинты, реестр машин
     (`/v1/machines`, импорт CSV), аудит (`/v1/audit`), этап а: SSH-подключение, состояние и характеристики машин
     (`/status`, `/status/refresh`, `/v1/machines/refresh`), установка служебного ключа (`/ssh/install-key`),
     сброс запомненного отпечатка хоста (`/ssh/forget-host-key`), `/v1/info`, `/v1/ssh/public-key`, этап г —
@@ -418,6 +427,67 @@ paths:
                 $ref: "#/components/schemas/Info"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/poll:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [service-info]
+      operationId: getPolling
+      summary: Автоопрос машин — настройки и состояние
+      description: То же, что объект `polling` в `GET /v1/info`.
+      responses:
+        "200":
+          description: Автоопрос.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PollingInfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    put:
+      tags: [service-info]
+      operationId: setPolling
+      summary: Поставить автоопрос на паузу или возобновить
+      description: |
+        Переключатель на время работ в сети: состояние хранится в базе сервиса (переживает перезапуск) и действует
+        только при `PC_ADMIN_POLL_ENABLED=true`, иначе — `409 conflict`. Это настройка сервиса, а не действие на машине:
+        режимом записи `PC_ADMIN_WRITE_MODE` не ограничена. Пишется в аудит (`X-Actor`, `Idempotency-Key`).
+        Повтор с тем же значением — `200` без новой записи в аудит.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PollingToggle"
+      responses:
+        "200":
+          description: Автоопрос после изменения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PollingInfo"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -1694,7 +1764,7 @@ components:
       example: 0192c3a4-5b6c-7d8e-9f00-112233445566
     Machine:
       type: object
-      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, ssh_key_installed, ssh_host_key_pinned, ssh_password_set, last_error_code, created_at, updated_at]
+      required: [id, name, ip, group, assignee, read_only, online, last_seen_at, last_online_at, status_attempted_at, poll_paused_reason, ssh_key_installed, ssh_host_key_pinned, ssh_password_set, last_error_code, created_at, updated_at]
       properties:
         id:
           $ref: "#/components/schemas/MachineID"
@@ -1726,7 +1796,29 @@ components:
           type: [string, "null"]
           x-go-type: "*string"
           format: date-time
-          description: Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу.
+          description: Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу. То же значение, что `last_online_at`.
+        last_online_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: |
+            Последний успешный опрос состояния (RFC 3339 UTC); `null` — ещё ни разу. Список машин по нему показывает
+            «не отвечает N мин». Совпадает с `last_seen_at` (поле оставлено для совместимости).
+        status_attempted_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: |
+            Когда состояние опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+            опрашивали. По нему список показывает свежесть данных.
+        poll_paused_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему автоопрос эту машину не опрашивает: `ssh_auth_failed` — пароль или ключ не приняты, `host_key_mismatch` —
+            отпечаток ключа хоста не совпал; `null` — не остановлен. Повторные неверные пароли могут заблокировать
+            учётную запись на самой машине, поэтому после отказа автоопрос ждёт: ручной опрос, смена пароля машины,
+            сброс отпечатка хоста или установка ключа снимают паузу.
         ssh_key_installed:
           type: boolean
           description: |
@@ -1906,8 +1998,10 @@ components:
     Info:
       type: object
       description: Настройки сервиса без секретов.
-      required: [write_mode, deploy_role, ssh_user, key_configured, auto_install_key]
+      required: [write_mode, deploy_role, ssh_user, key_configured, auto_install_key, polling]
       properties:
+        polling:
+          $ref: "#/components/schemas/PollingInfo"
         write_mode:
           type: string
           enum: [off, all]
@@ -1927,6 +2021,62 @@ components:
           description: |
             Служебный ключ кладётся на машину автоматически при добавлении (`PC_ADMIN_AUTO_INSTALL_KEY`): вручную
             через `POST /v1/machines` и импортом CSV. Требует режима записи `all` и служебного ключа.
+    PollingInfo:
+      type: object
+      description: |
+        Автоопрос машин (шаг 10.15): настройки сервиса и состояние. Автоопрос работает, когда `enabled` и
+        `runtime_enabled` оба `true`. Интервалы — в секундах; `firewall_interval_seconds = 0` — брандмауэр
+        автоматически не опрашивается.
+      required: [enabled, runtime_enabled, status_interval_seconds, ports_interval_seconds, software_interval_seconds, firewall_interval_seconds, concurrency, backoff_max_seconds, last_tick_at, paused_machines]
+      properties:
+        enabled:
+          type: boolean
+          description: Автоопрос включён настройкой сервиса (`PC_ADMIN_POLL_ENABLED`). Выключен — `PUT /v1/poll` отвечает `409`.
+        runtime_enabled:
+          type: boolean
+          description: Рабочий выключатель (`PUT /v1/poll`); по умолчанию `true`. Хранится в базе.
+        status_interval_seconds:
+          type: integer
+          minimum: 60
+          description: Как часто опрашивается состояние (`PC_ADMIN_POLL_STATUS_INTERVAL`).
+        ports_interval_seconds:
+          type: integer
+          minimum: 600
+          description: Как часто опрашиваются порты (`PC_ADMIN_POLL_PORTS_INTERVAL`).
+        software_interval_seconds:
+          type: integer
+          minimum: 3600
+          description: Как часто опрашивается список ПО (`PC_ADMIN_POLL_SOFTWARE_INTERVAL`).
+        firewall_interval_seconds:
+          type: integer
+          minimum: 0
+          description: Как часто опрашивается брандмауэр (`PC_ADMIN_POLL_FIREWALL_INTERVAL`); `0` — не опрашивается.
+        concurrency:
+          type: integer
+          minimum: 1
+          description: Сколько SSH-сеансов автоопрос занимает одновременно (`PC_ADMIN_POLL_CONCURRENCY`).
+        backoff_max_seconds:
+          type: integer
+          minimum: 60
+          description: Предел паузы между опросами недоступной машины (`PC_ADMIN_POLL_BACKOFF_MAX`).
+        last_tick_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда планировщик в последний раз проверял, кого пора опрашивать; `null` — ещё не проверял.
+        paused_machines:
+          type: integer
+          minimum: 0
+          description: |
+            Сколько машин автоопрос не опрашивает из-за отказа во входе (`ssh_auth_failed`, `host_key_mismatch`).
+    PollingToggle:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          x-go-type: "*bool"
+          description: "`false` — поставить автоопрос на паузу, `true` — возобновить. Поле обязательное: тело без него — 400."
     SSHPublicKey:
       type: object
       required: [public_key, fingerprint_sha256]
@@ -2138,7 +2288,7 @@ components:
     PortsState:
       type: object
       description: Состояние сохранённого снимка портов машины.
-      required: [machine_id, collected_at, count, truncated, error_code]
+      required: [machine_id, collected_at, attempted_at, count, truncated, error_code]
       properties:
         machine_id:
           $ref: "#/components/schemas/MachineID"
@@ -2147,6 +2297,13 @@ components:
           x-go-type: "*string"
           format: date-time
           description: Когда собран сохранённый снимок (RFC 3339 UTC); `null` — ни одного удачного опроса.
+        attempted_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: |
+            Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+            опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
         count:
           type: integer
           minimum: 0
@@ -2375,7 +2532,7 @@ components:
     FirewallState:
       type: object
       description: Состояние сохранённого снимка брандмауэра машины.
-      required: [machine_id, collected_at, count, truncated, error_code]
+      required: [machine_id, collected_at, attempted_at, count, truncated, error_code]
       properties:
         machine_id:
           $ref: "#/components/schemas/MachineID"
@@ -2383,6 +2540,13 @@ components:
           type: [string, "null"]
           x-go-type: "*string"
           format: date-time
+        attempted_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: |
+            Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+            опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
         count:
           type: integer
           minimum: 0
@@ -2455,7 +2619,7 @@ components:
     SoftwareState:
       type: object
       description: Состояние сохранённого списка ПО машины.
-      required: [machine_id, collected_at, count, truncated, error_code]
+      required: [machine_id, collected_at, attempted_at, count, truncated, error_code]
       properties:
         machine_id:
           $ref: "#/components/schemas/MachineID"
@@ -2464,6 +2628,13 @@ components:
           x-go-type: "*string"
           format: date-time
           description: Когда собран список, который сейчас сохранён (RFC 3339 UTC); `null` — ни одного удачного опроса.
+        attempted_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: |
+            Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+            опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
         count:
           type: integer
           minimum: 0

@@ -49,6 +49,10 @@ type Store interface {
 	PortMachines(ctx context.Context, port int, proto string) ([]domain.PortMachine, error)
 	GetFirewallState(ctx context.Context, machineID string) (domain.FirewallState, error)
 	ListFirewall(ctx context.Context, machineID string) ([]domain.FirewallProfile, []domain.FirewallRule, error)
+	// Автоопрос (шаг 10.15): рабочий выключатель и число машин в паузе.
+	PollRuntimeEnabled(ctx context.Context) (bool, error)
+	SetPollRuntime(ctx context.Context, enabled bool, now time.Time, a domain.AuditRecord) (bool, error)
+	CountPausedMachines(ctx context.Context) (int, error)
 	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
 	CountLegacyPasswords(ctx context.Context) (int, error)
 }
@@ -82,14 +86,29 @@ type Info struct {
 	KeyFingerprint string
 	// AutoInstallKey — служебный ключ кладётся на машины автоматически при добавлении.
 	AutoInstallKey bool
+	// Polling — настройки автоопроса (шаг 10.15).
+	Polling PollingConfig
+}
+
+// PollingConfig — настройки автоопроса из окружения (для /v1/info и /v1/poll).
+type PollingConfig struct {
+	Enabled          bool
+	StatusInterval   time.Duration
+	PortsInterval    time.Duration
+	SoftwareInterval time.Duration
+	FirewallInterval time.Duration
+	Concurrency      int
+	BackoffMax       time.Duration
 }
 
 // Options — зависимости и настройки HTTP API.
 type Options struct {
-	Store          Store
-	Remote         Remote
-	Info           Info
-	Auth           *bearer.Authenticator
+	Store  Store
+	Remote Remote
+	Info   Info
+	Auth   *bearer.Authenticator
+	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
+	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
 	IdempotencyTTL time.Duration
 	// WriteTimeout — срок изменения; изменение доводится до конца, даже если

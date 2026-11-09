@@ -115,7 +115,7 @@ func (s *Server) RefreshMachinePorts(ctx context.Context, req gen.RefreshMachine
 }
 
 func toSnapshotState(st domain.SoftwareState) gen.PortsState {
-	return gen.PortsState{MachineId: st.MachineID, CollectedAt: formatOptTime(st.CollectedAt), Count: st.Count,
+	return gen.PortsState{MachineId: st.MachineID, CollectedAt: formatOptTime(st.CollectedAt), AttemptedAt: formatOptTime(st.AttemptedAt), Count: st.Count,
 		Truncated: st.Truncated, ErrorCode: optString(st.ErrorCode)}
 }
 

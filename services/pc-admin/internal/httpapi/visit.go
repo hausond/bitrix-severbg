@@ -105,3 +105,9 @@ func (j jsonResponse) VisitListMachinePortsResponse(w http.ResponseWriter) error
 
 // VisitListFirewallRulesResponse пишет ответ.
 func (j jsonResponse) VisitListFirewallRulesResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetPollingResponse пишет ответ.
+func (j jsonResponse) VisitGetPollingResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitSetPollingResponse пишет ответ.
+func (j jsonResponse) VisitSetPollingResponse(w http.ResponseWriter) error { return j.visit(w) }

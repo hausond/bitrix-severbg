@@ -284,6 +284,81 @@ func TestClient_ConcurrencyLimit(t *testing.T) {
 	}
 }
 
+func TestClient_BackgroundLeavesSlotForManual(t *testing.T) {
+	gate := make(chan struct{})
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: testPassword,
+		Handler: func(string, []byte) sshxtest.Reply {
+			<-gate
+			return sshxtest.Reply{Stdout: []byte("{}\n")}
+		}})
+	c, _ := newClient(t, srv, func(cfg *sshx.Config) { cfg.Concurrency = 2 })
+	target := sshx.Target{Host: "h", Auth: sshx.AuthPassword}
+	run := func(ctx context.Context, wg *sync.WaitGroup) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = c.Run(ctx, target, "param($P)", nil)
+		}()
+	}
+	var wg sync.WaitGroup
+	bg := sshx.WithBackground(context.Background())
+	run(bg, &wg) // фоновый запуск занимает один слот из двух
+	waitConns(t, srv, 1)
+	run(bg, &wg) // второй фоновый — не должен занять последний слот
+	time.Sleep(400 * time.Millisecond)
+	if n := srv.Connections(); n != 1 {
+		t.Fatalf("фоновый запуск занял последний слот: %d соединений", n)
+	}
+	run(context.Background(), &wg) // ручное действие занимает оставшийся слот сразу
+	waitConns(t, srv, 2)
+	close(gate)
+	wg.Wait()
+	if n := srv.Connections(); n != 3 {
+		t.Errorf("после освобождения слотов второй фоновый запуск должен выполниться: %d соединений", n)
+	}
+}
+
+func TestClient_BackgroundSingleSlotHasNoReserve(t *testing.T) {
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: testPassword, Handler: okHandler})
+	c, _ := newClient(t, srv, func(cfg *sshx.Config) { cfg.Concurrency = 1 })
+	ctx, cancel := context.WithTimeout(sshx.WithBackground(context.Background()), 3*time.Second)
+	defer cancel()
+	if _, err := c.Run(ctx, sshx.Target{Host: "h", Auth: sshx.AuthPassword}, "param($P)", nil); err != nil {
+		t.Fatalf("при единственном слоте фоновый запуск должен работать: %v", err)
+	}
+}
+
+func TestClient_BackgroundWaitIsCancelable(t *testing.T) {
+	gate := make(chan struct{})
+	defer close(gate)
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: testPassword,
+		Handler: func(string, []byte) sshxtest.Reply { <-gate; return sshxtest.Reply{Stdout: []byte("{}\n")} }})
+	c, _ := newClient(t, srv, func(cfg *sshx.Config) { cfg.Concurrency = 2 })
+	target := sshx.Target{Host: "h", Auth: sshx.AuthPassword}
+	go func() { _, _ = c.Run(sshx.WithBackground(context.Background()), target, "param($P)", nil) }()
+	waitConns(t, srv, 1)
+	ctx, cancel := context.WithCancel(sshx.WithBackground(context.Background()))
+	time.AfterFunc(300*time.Millisecond, cancel)
+	_, err := c.Run(ctx, target, "param($P)", nil)
+	if err == nil || codeOf(t, err) != sshx.CodeCanceled {
+		t.Fatalf("ожидание резерва должно прерываться отменой: %v", err)
+	}
+	if srv.Connections() != 1 {
+		t.Errorf("ожидавший запуск не должен был соединяться: %d", srv.Connections())
+	}
+}
+
+func waitConns(t *testing.T, srv *sshxtest.Server, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for srv.Connections() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("не дождались %d соединений, есть %d", n, srv.Connections())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestNew_Validation(t *testing.T) {
 	base := sshx.Config{User: "admin", Port: 22, DialTimeout: time.Second, CmdTimeout: time.Second, Concurrency: 1}
 	for name, mod := range map[string]func(*sshx.Config){

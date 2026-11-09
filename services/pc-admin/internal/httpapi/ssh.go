@@ -29,11 +29,85 @@ func whoFrom(a domain.AuditRecord) remote.Who {
 }
 
 // GetInfo — настройки сервиса без секретов.
-func (s *Server) GetInfo(_ context.Context, _ gen.GetInfoRequestObject) (gen.GetInfoResponseObject, error) {
+func (s *Server) GetInfo(ctx context.Context, _ gen.GetInfoRequestObject) (gen.GetInfoResponseObject, error) {
 	i := s.o.Info
+	polling, err := s.pollingInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return newJSON(http.StatusOK, gen.Info{
 		WriteMode: gen.InfoWriteMode(i.WriteMode), DeployRole: gen.InfoDeployRole(i.DeployRole),
-		SshUser: i.SSHUser, KeyConfigured: i.PublicKey != "", AutoInstallKey: i.AutoInstallKey,
+		SshUser: i.SSHUser, KeyConfigured: i.PublicKey != "", AutoInstallKey: i.AutoInstallKey, Polling: polling,
+	})
+}
+
+// pollingInfo собирает объект polling: настройки из окружения, рабочий выключатель и число машин в паузе из базы,
+// время последнего тика — у планировщика.
+func (s *Server) pollingInfo(ctx context.Context) (gen.PollingInfo, error) {
+	p := s.o.Info.Polling
+	runtime, err := s.o.Store.PollRuntimeEnabled(ctx)
+	if err != nil {
+		return gen.PollingInfo{}, err
+	}
+	paused, err := s.o.Store.CountPausedMachines(ctx)
+	if err != nil {
+		return gen.PollingInfo{}, err
+	}
+	out := gen.PollingInfo{
+		Enabled: p.Enabled, RuntimeEnabled: runtime, PausedMachines: paused, Concurrency: p.Concurrency,
+		StatusIntervalSeconds: seconds(p.StatusInterval), PortsIntervalSeconds: seconds(p.PortsInterval),
+		SoftwareIntervalSeconds: seconds(p.SoftwareInterval), FirewallIntervalSeconds: seconds(p.FirewallInterval),
+		BackoffMaxSeconds: seconds(p.BackoffMax),
+	}
+	if s.o.LastTick != nil {
+		if t, ok := s.o.LastTick(); ok {
+			out.LastTickAt = formatOptTime(&t)
+		}
+	}
+	return out, nil
+}
+
+func seconds(d time.Duration) int { return int(d / time.Second) }
+
+// GetPolling — настройки и состояние автоопроса.
+func (s *Server) GetPolling(ctx context.Context, _ gen.GetPollingRequestObject) (gen.GetPollingResponseObject, error) {
+	out, err := s.pollingInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return newJSON(http.StatusOK, out)
+}
+
+// SetPolling — рабочий выключатель автоопроса. Это настройка сервиса, режимом записи не ограничена.
+func (s *Server) SetPolling(ctx context.Context, req gen.SetPollingRequestObject) (gen.SetPollingResponseObject, error) {
+	if err := domain.CheckActor(req.Params.XActor); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
+	}
+	if req.Body.Enabled == nil {
+		return nil, &domain.FieldError{Field: "enabled", Reason: "обязательное поле"}
+	}
+	enabled := *req.Body.Enabled
+	m := mutation{op: domain.OpSetPolling, key: req.Params.IdempotencyKey, target: "poll", body: req.Body,
+		audit: domain.AuditRecord{Actor: req.Params.XActor, Action: domain.ActionPollToggle, Result: domain.ResultOK}}
+	return s.idempotent(ctx, m, func(ctx context.Context, a domain.AuditRecord) (jsonResponse, error) {
+		if !s.o.Info.Polling.Enabled {
+			return jsonResponse{}, &conflictError{detail: "автоопрос выключен настройкой сервиса (PC_ADMIN_POLL_ENABLED): рабочим выключателем его не включить"}
+		}
+		a.Detail = "автоопрос поставлен на паузу"
+		if enabled {
+			a.Detail = "автоопрос возобновлён"
+		}
+		if _, err := s.o.Store.SetPollRuntime(ctx, enabled, s.o.Now(), a); err != nil {
+			return jsonResponse{}, err
+		}
+		out, err := s.pollingInfo(ctx)
+		if err != nil {
+			return jsonResponse{}, err
+		}
+		return newJSON(http.StatusOK, out)
 	})
 }
 

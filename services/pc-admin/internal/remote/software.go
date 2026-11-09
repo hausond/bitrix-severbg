@@ -36,6 +36,11 @@ func (s *Service) RefreshSoftware(ctx context.Context, who Who, m domain.Machine
 	if !ok {
 		return domain.SoftwareState{}, ErrNotConfigured
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.SoftwareState{}, err
+	}
+	defer unlock()
 	res, err := s.pollSoftware(ctx, who, m, auth, pw)
 	if err != nil {
 		return domain.SoftwareState{}, err
@@ -69,6 +74,7 @@ func (s *Service) pollSoftware(ctx context.Context, who Who, m domain.Machine, a
 		return snapshotPoll{canceled: true}, nil
 	}
 	saveErr := s.saveSoftware(context.WithoutCancel(ctx), m.ID, start, code, inv)
+	s.recordPoll(ctx, m.ID, domain.PollSoftware, start, code)
 	if saveErr != nil && !errors.Is(saveErr, store.ErrNotFound) {
 		s.o.Logger.ErrorContext(ctx, "список ПО машины не сохранён", "machine_id", m.ID, "request_id", who.RequestID)
 		s.observe(catalog.SoftwareInventory.Name, codeSaveFailed, start)
@@ -77,7 +83,7 @@ func (s *Service) pollSoftware(ctx context.Context, who Who, m domain.Machine, a
 	}
 	s.observe(catalog.SoftwareInventory.Name, code, start)
 	s.audit(ctx, who, m.ID, domain.ActionSoftwareRefresh, code == "", code, "опрос установленного ПО")
-	s.o.Logger.InfoContext(ctx, "опрос ПО машины", "machine_id", m.ID, "ok", code == "", "error_code", code,
+	s.logPoll(ctx, who, code == "", "опрос ПО машины", "machine_id", m.ID, "ok", code == "", "error_code", code,
 		"request_id", who.RequestID)
 	return snapshotPoll{code: code}, saveErr
 }
@@ -151,6 +157,11 @@ func (s *Service) pollAllSoftware(who Who, machines []domain.Machine, skipped in
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			unlock, lerr := s.locks.lock(s.bg, m.ID)
+			if lerr != nil {
+				return
+			}
+			defer unlock()
 			res, err := s.pollSoftware(s.bg, who, m, auth, pw)
 			switch {
 			case res.canceled:

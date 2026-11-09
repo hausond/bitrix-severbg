@@ -92,3 +92,27 @@ func TestParseSystemStatus_Limits(t *testing.T) {
 		t.Errorf("строка должна быть обрезана до %d рун без управляющих: %d", maxStatusText, n)
 	}
 }
+
+func TestPollCodes(t *testing.T) {
+	for _, c := range []string{"ssh_auth_failed", "host_key_mismatch"} {
+		if !IsPauseCode(c) || IsUnreachableCode(c) {
+			t.Errorf("%s: должна быть пауза, а не недоступность", c)
+		}
+	}
+	for _, c := range []string{"ssh_unreachable", "command_timeout"} {
+		if IsPauseCode(c) || !IsUnreachableCode(c) {
+			t.Errorf("%s: должна быть недоступность, а не пауза", c)
+		}
+	}
+	for _, c := range []string{"", "bad_output", "script_failed", "output_too_large", "canceled"} {
+		if IsPauseCode(c) || IsUnreachableCode(c) {
+			t.Errorf("%q не должен ни ставить паузу, ни считаться недоступностью", c)
+		}
+	}
+	if PollStatus.Heavy() || !PollPorts.Heavy() || !PollSoftware.Heavy() || !PollFirewall.Heavy() {
+		t.Error("тяжёлые виды: все, кроме состояния")
+	}
+	if len(PollKinds) != 4 || PollKinds[0] != PollStatus {
+		t.Errorf("порядок видов: %v", PollKinds)
+	}
+}

@@ -77,7 +77,9 @@ func (s *Store) GetSoftwareState(ctx context.Context, machineID string) (domain.
 		machineID).Scan(&at, &st.Count, &truncated, &code)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return st, nil
+		var aerr error
+		st.AttemptedAt, aerr = s.attemptedAt(ctx, machineID, domain.PollSoftware, nil)
+		return st, aerr
 	case err != nil:
 		return domain.SoftwareState{}, fmt.Errorf("чтение состояния списка ПО: %w", err)
 	}
@@ -88,6 +90,9 @@ func (s *Store) GetSoftwareState(ctx context.Context, machineID string) (domain.
 			return domain.SoftwareState{}, fmt.Errorf("чтение состояния списка ПО: collected_at: %w", err)
 		}
 		st.CollectedAt = &t
+	}
+	if st.AttemptedAt, err = s.attemptedAt(ctx, machineID, domain.PollSoftware, st.CollectedAt); err != nil {
+		return domain.SoftwareState{}, err
 	}
 	return st, nil
 }

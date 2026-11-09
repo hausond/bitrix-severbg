@@ -44,3 +44,28 @@ func TestRegistry_WriteText(t *testing.T) {
 		t.Errorf("HistogramCount = %d, ожидалось 1", got)
 	}
 }
+
+func TestRegistry_Gauge(t *testing.T) {
+	r := New()
+	r.Gauge("pc_admin_poll_queue_depth", "Очередь.")
+	r.Gauge("pc_admin_by_kind", "По видам.", "kind")
+	r.Set("pc_admin_poll_queue_depth", 5)
+	r.Set("pc_admin_poll_queue_depth", 2) // значение заменяется, а не складывается
+	r.Set("pc_admin_by_kind", 7, "ports")
+	r.Set("pc_admin_by_kind", 1, "too", "many") // неверное число меток — игнорируется
+	if got := r.GaugeValue("pc_admin_poll_queue_depth"); got != 2 {
+		t.Errorf("значение: %v", got)
+	}
+	var b strings.Builder
+	if err := r.WriteText(&b); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# TYPE pc_admin_poll_queue_depth gauge", "pc_admin_poll_queue_depth 2", `pc_admin_by_kind{kind="ports"} 7`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("нет %q:\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "too") {
+		t.Error("значение с неверным числом меток попало в вывод")
+	}
+}

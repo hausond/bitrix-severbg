@@ -72,6 +72,11 @@ func (s *Service) InstallKey(ctx context.Context, who Who, m domain.Machine) (do
 		s.auditResult(ctx, who, m.ID, domain.ResultError, "SSH не настроен")
 		return domain.Machine{}, &AuditedError{Err: ErrNotConfigured}
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	defer unlock()
 	inv, err := catalog.InstallServiceKey.Invoke(map[string]string{catalog.ParamPublicKey: s.o.PublicKey})
 	if err != nil {
 		// Ключ сервиса проверен при старте: сюда попадает только поломка каталога.

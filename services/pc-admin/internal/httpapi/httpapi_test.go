@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ type fixture struct {
 	ssh  *sshFixture
 	// dbPath — файл базы: тесты смотрят в столбец ssh_password напрямую.
 	dbPath string
+	// pollCtx — контекст планировщика автоопроса теста (startPoller).
+	pollCtx context.Context
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }

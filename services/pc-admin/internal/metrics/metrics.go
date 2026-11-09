@@ -18,6 +18,7 @@ var DurationBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120}
 type Registry struct {
 	mu       sync.Mutex
 	counters map[string]*counterVec
+	gauges   map[string]*counterVec
 	histos   map[string]*histoVec
 	order    []string
 	help     map[string]string
@@ -26,7 +27,7 @@ type Registry struct {
 
 // New создаёт пустой реестр.
 func New() *Registry {
-	return &Registry{counters: map[string]*counterVec{}, histos: map[string]*histoVec{},
+	return &Registry{counters: map[string]*counterVec{}, gauges: map[string]*counterVec{}, histos: map[string]*histoVec{},
 		help: map[string]string{}, kind: map[string]string{}}
 }
 
@@ -56,6 +57,38 @@ func (r *Registry) Counter(name, help string, labels ...string) {
 	}
 	r.counters[name] = &counterVec{labels: labels, values: map[string]float64{}}
 	r.declare(name, help, "counter")
+}
+
+// Gauge объявляет измеритель name с метками labels (значение, которое растёт и убывает).
+func (r *Registry) Gauge(name, help string, labels ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.kind[name]; ok {
+		return
+	}
+	r.gauges[name] = &counterVec{labels: labels, values: map[string]float64{}}
+	r.declare(name, help, "gauge")
+}
+
+// Set задаёт значение измерителя; values — значения меток по порядку объявления.
+func (r *Registry) Set(name string, v float64, values ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g, ok := r.gauges[name]
+	if !ok || len(values) != len(g.labels) {
+		return
+	}
+	g.values[labelKey(values)] = v
+}
+
+// GaugeValue возвращает значение измерителя без меток (для тестов); нет такого — 0.
+func (r *Registry) GaugeValue(name string, values ...string) float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if g, ok := r.gauges[name]; ok {
+		return g.values[labelKey(values)]
+	}
+	return 0
 }
 
 // Histogram объявляет гистограмму name с границами buckets и метками labels.
@@ -168,6 +201,12 @@ func (r *Registry) WriteText(w io.Writer) error {
 		if c, ok := r.counters[name]; ok {
 			for _, key := range sortedKeys(c.values) {
 				fmt.Fprintf(&b, "%s%s %s\n", name, labelText(c.labels, splitKey(key), "", ""), formatFloat(c.values[key]))
+			}
+			continue
+		}
+		if g, ok := r.gauges[name]; ok {
+			for _, key := range sortedKeys(g.values) {
+				fmt.Fprintf(&b, "%s%s %s\n", name, labelText(g.labels, splitKey(key), "", ""), formatFloat(g.values[key]))
 			}
 			continue
 		}

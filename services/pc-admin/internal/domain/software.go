@@ -51,6 +51,8 @@ type SoftwareState struct {
 	MachineID string
 	// CollectedAt — когда собран сохранённый список; nil — удачных опросов не было.
 	CollectedAt *time.Time
+	// AttemptedAt — когда список опрашивали в последний раз (удачно или нет, вручную или автоопросом); nil — не опрашивали.
+	AttemptedAt *time.Time
 	Count       int
 	Truncated   bool
 	// ErrorCode — причина неудачи последнего опроса; пусто — удался или опросов не было.

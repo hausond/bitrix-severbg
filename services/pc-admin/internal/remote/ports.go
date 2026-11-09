@@ -77,6 +77,11 @@ func (s *Service) RefreshPorts(ctx context.Context, who Who, m domain.Machine) (
 	if !ok {
 		return domain.PortsState{}, ErrNotConfigured
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.PortsState{}, err
+	}
+	defer unlock()
 	res, err := s.pollPorts(ctx, who, m, auth, pw)
 	if err != nil {
 		return domain.PortsState{}, err
@@ -101,6 +106,7 @@ func (s *Service) pollPorts(ctx context.Context, who Who, m domain.Machine, auth
 	} else {
 		saveErr = s.o.Store.ReplacePorts(context.WithoutCancel(ctx), m.ID, start.UTC(), inv)
 	}
+	s.recordPoll(ctx, m.ID, domain.PollPorts, start, code)
 	return s.finishSnapshot(ctx, who, m, snapshotDone{cmd: catalog.PortsListening, action: domain.ActionPortsRefresh,
 		detail: "опрос портов", start: start, code: code, scriptMsg: msg, saveErr: saveErr})
 }
@@ -143,7 +149,7 @@ func (s *Service) finishSnapshot(ctx context.Context, who Who, m domain.Machine,
 		detail = d.code + ": " + d.scriptMsg
 	}
 	s.audit(ctx, who, m.ID, d.action, d.code == "", d.code, detail)
-	s.o.Logger.InfoContext(ctx, "опрос машины", "machine_id", m.ID, "command", d.cmd.Name, "ok", d.code == "",
+	s.logPoll(ctx, who, d.code == "", "опрос машины", "machine_id", m.ID, "command", d.cmd.Name, "ok", d.code == "",
 		"error_code", d.code, "script_error", d.scriptMsg, "request_id", who.RequestID)
 	return snapshotPoll{code: d.code}, d.saveErr
 }
@@ -201,6 +207,11 @@ func (s *Service) pollAllPorts(who Who, machines []domain.Machine, skipped int) 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			unlock, lerr := s.locks.lock(s.bg, m.ID)
+			if lerr != nil {
+				return
+			}
+			defer unlock()
 			res, err := s.pollPorts(s.bg, who, m, auth, pw)
 			switch {
 			case res.canceled:
@@ -226,6 +237,23 @@ func (s *Service) RefreshFirewall(ctx context.Context, who Who, m domain.Machine
 	if !ok {
 		return domain.FirewallState{}, ErrNotConfigured
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.FirewallState{}, err
+	}
+	defer unlock()
+	res, err := s.pollFirewall(ctx, who, m, auth, pw)
+	if err != nil {
+		return domain.FirewallState{}, err
+	}
+	if res.canceled {
+		return domain.FirewallState{}, context.Cause(ctx)
+	}
+	return s.o.Store.GetFirewallState(ctx, m.ID)
+}
+
+// pollFirewall выполняет firewall_rules и сохраняет результат (как pollPorts).
+func (s *Service) pollFirewall(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth, pw string) (snapshotPoll, error) {
 	start := s.o.Now()
 	res, code, msg := s.runRead(ctx, m, auth, pw, catalog.FirewallRules)
 	var snap domain.FirewallSnapshot
@@ -236,7 +264,7 @@ func (s *Service) RefreshFirewall(ctx context.Context, who Who, m domain.Machine
 		}
 	}
 	if code == string(sshx.CodeCanceled) {
-		return domain.FirewallState{}, context.Cause(ctx)
+		return snapshotPoll{canceled: true}, nil
 	}
 	var saveErr error
 	if code != "" {
@@ -244,11 +272,9 @@ func (s *Service) RefreshFirewall(ctx context.Context, who Who, m domain.Machine
 	} else {
 		saveErr = s.o.Store.ReplaceFirewall(context.WithoutCancel(ctx), m.ID, start.UTC(), snap)
 	}
-	if _, err := s.finishSnapshot(ctx, who, m, snapshotDone{cmd: catalog.FirewallRules, action: domain.ActionFirewallRefresh,
-		detail: "опрос брандмауэра", start: start, code: code, scriptMsg: msg, saveErr: saveErr}); err != nil {
-		return domain.FirewallState{}, err
-	}
-	return s.o.Store.GetFirewallState(ctx, m.ID)
+	s.recordPoll(ctx, m.ID, domain.PollFirewall, start, code)
+	return s.finishSnapshot(ctx, who, m, snapshotDone{cmd: catalog.FirewallRules, action: domain.ActionFirewallRefresh,
+		detail: "опрос брандмауэра", start: start, code: code, scriptMsg: msg, saveErr: saveErr})
 }
 
 // --- запись: закрыть порт, запустить службу ---------------------------------------------------------
@@ -285,6 +311,11 @@ func (s *Service) ClosePort(ctx context.Context, who Who, m domain.Machine, req 
 		s.auditAction(ctx, who, m.ID, act, domain.ResultError, "SSH не настроен")
 		return domain.PortCloseOutcome{}, &AuditedError{Err: ErrNotConfigured}
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.PortCloseOutcome{}, err
+	}
+	defer unlock()
 	inv, err := catalog.PortClose.Invoke(map[string]string{
 		catalog.ParamProtocol: req.Protocol, catalog.ParamPort: fmt.Sprint(req.Port), catalog.ParamExpectedProcess: req.ExpectedProcess,
 		catalog.ParamAction: req.Action, catalog.ParamServiceName: req.ServiceName,
@@ -419,6 +450,11 @@ func (s *Service) StartService(ctx context.Context, who Who, m domain.Machine, n
 		s.auditAction(ctx, who, m.ID, act, domain.ResultError, "SSH не настроен")
 		return "", &AuditedError{Err: ErrNotConfigured}
 	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	inv, err := catalog.ServiceStart.Invoke(map[string]string{catalog.ParamServiceName: name})
 	if err != nil {
 		s.auditAction(ctx, who, m.ID, act, domain.ResultError, "параметры команды не прошли проверку")

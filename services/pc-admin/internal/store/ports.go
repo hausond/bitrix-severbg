@@ -112,7 +112,7 @@ func (s *Store) MarkPortsError(ctx context.Context, machineID, code string) erro
 
 // GetPortsState возвращает состояние снимка портов; опросов не было — пустое состояние.
 func (s *Store) GetPortsState(ctx context.Context, machineID string) (domain.PortsState, error) {
-	return readMeta(ctx, s.db, metaPorts, machineID, "снимка портов")
+	return s.metaState(ctx, metaPorts, domain.PollPorts, machineID, "снимка портов")
 }
 
 // ListPorts возвращает весь снимок портов машины в порядке domain.SortPorts (не больше domain.MaxPortItems).
@@ -225,7 +225,19 @@ func (s *Store) MarkFirewallError(ctx context.Context, machineID, code string) e
 
 // GetFirewallState возвращает состояние снимка брандмауэра; опросов не было — пустое состояние.
 func (s *Store) GetFirewallState(ctx context.Context, machineID string) (domain.FirewallState, error) {
-	return readMeta(ctx, s.db, metaFirewall, machineID, "снимка брандмауэра")
+	return s.metaState(ctx, metaFirewall, domain.PollFirewall, machineID, "снимка брандмауэра")
+}
+
+// metaState читает состояние снимка и добавляет время последней попытки опроса (AttemptedAt).
+func (s *Store) metaState(ctx context.Context, table string, kind domain.PollKind, machineID, what string) (domain.SoftwareState, error) {
+	st, err := readMeta(ctx, s.db, table, machineID, what)
+	if err != nil {
+		return domain.SoftwareState{}, err
+	}
+	if st.AttemptedAt, err = s.attemptedAt(ctx, machineID, kind, st.CollectedAt); err != nil {
+		return domain.SoftwareState{}, err
+	}
+	return st, nil
 }
 
 // ListFirewall возвращает профили и все правила снимка машины (правила — в порядке domain.SortFirewallRules).

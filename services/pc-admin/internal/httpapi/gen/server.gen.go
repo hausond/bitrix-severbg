@@ -381,6 +381,9 @@ type FirewallRuleSpecProtocol string
 
 // FirewallState Состояние сохранённого снимка брандмауэра машины.
 type FirewallState struct {
+	// AttemptedAt Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
+	AttemptedAt *string `json:"attempted_at"`
 	CollectedAt *string `json:"collected_at"`
 
 	// Count Сколько правил в сохранённом снимке.
@@ -438,6 +441,11 @@ type Info struct {
 	// KeyConfigured Служебный ключ SSH сервиса загружен (`PC_ADMIN_SSH_KEY_FILE`).
 	KeyConfigured bool `json:"key_configured"`
 
+	// Polling Автоопрос машин (шаг 10.15): настройки сервиса и состояние. Автоопрос работает, когда `enabled` и
+	// `runtime_enabled` оба `true`. Интервалы — в секундах; `firewall_interval_seconds = 0` — брандмауэр
+	// автоматически не опрашивается.
+	Polling PollingInfo `json:"polling"`
+
 	// SshUser Пользователь, под которым сервис входит на машины.
 	SshUser string `json:"ssh_user"`
 
@@ -471,7 +479,11 @@ type Machine struct {
 	// не опрашивали или последний опрос удался. Позволяет списку машин показать, почему машина офлайн.
 	LastErrorCode *string `json:"last_error_code"`
 
-	// LastSeenAt Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу.
+	// LastOnlineAt Последний успешный опрос состояния (RFC 3339 UTC); `null` — ещё ни разу. Список машин по нему показывает
+	// «не отвечает N мин». Совпадает с `last_seen_at` (поле оставлено для совместимости).
+	LastOnlineAt *string `json:"last_online_at"`
+
+	// LastSeenAt Когда машина последний раз отвечала (RFC 3339 UTC); `null` — ещё ни разу. То же значение, что `last_online_at`.
 	LastSeenAt *string `json:"last_seen_at"`
 
 	// Name Имя машины (как её знают в офисе).
@@ -480,6 +492,12 @@ type Machine struct {
 	// Online Состояние по последнему снимку (`/status`): `true` — подключились и скрипт вернул ответ, `false` — нет;
 	// `null` — машину ещё не опрашивали.
 	Online *bool `json:"online"`
+
+	// PollPausedReason Почему автоопрос эту машину не опрашивает: `ssh_auth_failed` — пароль или ключ не приняты, `host_key_mismatch` —
+	// отпечаток ключа хоста не совпал; `null` — не остановлен. Повторные неверные пароли могут заблокировать
+	// учётную запись на самой машине, поэтому после отказа автоопрос ждёт: ручной опрос, смена пароля машины,
+	// сброс отпечатка хоста или установка ключа снимают паузу.
+	PollPausedReason *string `json:"poll_paused_reason"`
 
 	// ReadOnly На машине с `read_only = true` сервис ничего не меняет.
 	ReadOnly bool `json:"read_only"`
@@ -494,8 +512,12 @@ type Machine struct {
 	// SshPasswordSet У машины задан свой пароль SSH (`password` при добавлении или изменении): `false` — вход идёт эталонным
 	// паролем из окружения сервиса. После установки служебного ключа пароль стирается и признак сбрасывается.
 	// Сам пароль — секрет и в API не возвращается.
-	SshPasswordSet bool      `json:"ssh_password_set"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	SshPasswordSet bool `json:"ssh_password_set"`
+
+	// StatusAttemptedAt Когда состояние опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. По нему список показывает свежесть данных.
+	StatusAttemptedAt *string   `json:"status_attempted_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // MachineCreate defines model for MachineCreate.
@@ -574,6 +596,47 @@ type NetworkAdapter struct {
 
 	// Mac MAC-адрес (инвентарные данные; в логах и аудите не выводится).
 	Mac string `json:"mac"`
+}
+
+// PollingInfo Автоопрос машин (шаг 10.15): настройки сервиса и состояние. Автоопрос работает, когда `enabled` и
+// `runtime_enabled` оба `true`. Интервалы — в секундах; `firewall_interval_seconds = 0` — брандмауэр
+// автоматически не опрашивается.
+type PollingInfo struct {
+	// BackoffMaxSeconds Предел паузы между опросами недоступной машины (`PC_ADMIN_POLL_BACKOFF_MAX`).
+	BackoffMaxSeconds int `json:"backoff_max_seconds"`
+
+	// Concurrency Сколько SSH-сеансов автоопрос занимает одновременно (`PC_ADMIN_POLL_CONCURRENCY`).
+	Concurrency int `json:"concurrency"`
+
+	// Enabled Автоопрос включён настройкой сервиса (`PC_ADMIN_POLL_ENABLED`). Выключен — `PUT /v1/poll` отвечает `409`.
+	Enabled bool `json:"enabled"`
+
+	// FirewallIntervalSeconds Как часто опрашивается брандмауэр (`PC_ADMIN_POLL_FIREWALL_INTERVAL`); `0` — не опрашивается.
+	FirewallIntervalSeconds int `json:"firewall_interval_seconds"`
+
+	// LastTickAt Когда планировщик в последний раз проверял, кого пора опрашивать; `null` — ещё не проверял.
+	LastTickAt *string `json:"last_tick_at"`
+
+	// PausedMachines Сколько машин автоопрос не опрашивает из-за отказа во входе (`ssh_auth_failed`, `host_key_mismatch`).
+	PausedMachines int `json:"paused_machines"`
+
+	// PortsIntervalSeconds Как часто опрашиваются порты (`PC_ADMIN_POLL_PORTS_INTERVAL`).
+	PortsIntervalSeconds int `json:"ports_interval_seconds"`
+
+	// RuntimeEnabled Рабочий выключатель (`PUT /v1/poll`); по умолчанию `true`. Хранится в базе.
+	RuntimeEnabled bool `json:"runtime_enabled"`
+
+	// SoftwareIntervalSeconds Как часто опрашивается список ПО (`PC_ADMIN_POLL_SOFTWARE_INTERVAL`).
+	SoftwareIntervalSeconds int `json:"software_interval_seconds"`
+
+	// StatusIntervalSeconds Как часто опрашивается состояние (`PC_ADMIN_POLL_STATUS_INTERVAL`).
+	StatusIntervalSeconds int `json:"status_interval_seconds"`
+}
+
+// PollingToggle defines model for PollingToggle.
+type PollingToggle struct {
+	// Enabled `false` — поставить автоопрос на паузу, `true` — возобновить. Поле обязательное: тело без него — 400.
+	Enabled *bool `json:"enabled"`
 }
 
 // Port Слушающая точка машины. PID, командная строка и путь процесса не собираются.
@@ -703,6 +766,10 @@ type PortMachineList struct {
 
 // PortsState Состояние сохранённого снимка портов машины.
 type PortsState struct {
+	// AttemptedAt Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
+	AttemptedAt *string `json:"attempted_at"`
+
 	// CollectedAt Когда собран сохранённый снимок (RFC 3339 UTC); `null` — ни одного удачного опроса.
 	CollectedAt *string `json:"collected_at"`
 	Count       int     `json:"count"`
@@ -914,6 +981,10 @@ type SoftwareSearchList struct {
 
 // SoftwareState Состояние сохранённого списка ПО машины.
 type SoftwareState struct {
+	// AttemptedAt Когда снимок опрашивали в последний раз — удачно или нет (ручной опрос или автоопрос); `null` — не
+	// опрашивали. При неудаче `collected_at` остаётся временем прежнего снимка.
+	AttemptedAt *string `json:"attempted_at"`
+
 	// CollectedAt Когда собран список, который сейчас сохранён (RFC 3339 UTC); `null` — ни одного удачного опроса.
 	CollectedAt *string `json:"collected_at"`
 
@@ -1360,6 +1431,27 @@ type RefreshMachineStatusParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// GetPollingParams defines parameters for GetPolling.
+type GetPollingParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// SetPollingParams defines parameters for SetPolling.
+type SetPollingParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // RefreshAllPortsParams defines parameters for RefreshAllPorts.
 type RefreshAllPortsParams struct {
 	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
@@ -1476,6 +1568,9 @@ type StartMachineServiceJSONRequestBody = ServiceStartRequest
 // InstallSoftwareJSONRequestBody defines body for InstallSoftware for application/json ContentType.
 type InstallSoftwareJSONRequestBody = SoftwareInstallSpec
 
+// SetPollingJSONRequestBody defines body for SetPolling for application/json ContentType.
+type SetPollingJSONRequestBody = PollingToggle
+
 // StartScanJSONRequestBody defines body for StartScan for application/json ContentType.
 type StartScanJSONRequestBody = ScanSpec
 
@@ -1562,6 +1657,12 @@ type ServerInterface interface {
 	// Опросить одну машину по SSH
 	// (POST /v1/machines/{machine_id}/status/refresh)
 	RefreshMachineStatus(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineStatusParams)
+	// Автоопрос машин — настройки и состояние
+	// (GET /v1/poll)
+	GetPolling(w http.ResponseWriter, r *http.Request, params GetPollingParams)
+	// Поставить автоопрос на паузу или возобновить
+	// (PUT /v1/poll)
+	SetPolling(w http.ResponseWriter, r *http.Request, params SetPollingParams)
 	// Опросить порты всех машин по SSH (в фоне)
 	// (POST /v1/ports/refresh)
 	RefreshAllPorts(w http.ResponseWriter, r *http.Request, params RefreshAllPortsParams)
@@ -3688,6 +3789,144 @@ func (siw *ServerInterfaceWrapper) RefreshMachineStatus(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetPolling operation middleware
+func (siw *ServerInterfaceWrapper) GetPolling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPollingParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPolling(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetPolling operation middleware
+func (siw *ServerInterfaceWrapper) SetPolling(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetPollingParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetPolling(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RefreshAllPorts operation middleware
 func (siw *ServerInterfaceWrapper) RefreshAllPorts(w http.ResponseWriter, r *http.Request) {
 
@@ -4397,6 +4636,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/ssh/install-key", wrapper.InstallMachineKey)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/status", wrapper.GetMachineStatus)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/status/refresh", wrapper.RefreshMachineStatus)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/poll", wrapper.GetPolling)
+	m.HandleFunc("PUT "+options.BaseURL+"/v1/poll", wrapper.SetPolling)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/ports/refresh", wrapper.RefreshAllPorts)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/ports/search", wrapper.SearchPorts)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/scans", wrapper.ListScans)
@@ -6499,6 +6740,141 @@ func (response RefreshMachineStatus500ApplicationProblemPlusJSONResponse) VisitR
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type GetPollingRequestObject struct {
+	Params GetPollingParams
+}
+
+type GetPollingResponseObject interface {
+	VisitGetPollingResponse(w http.ResponseWriter) error
+}
+
+type GetPolling200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetPolling200JSONResponse struct {
+	Body    PollingInfo
+	Headers GetPolling200ResponseHeaders
+}
+
+func (response GetPolling200JSONResponse) VisitGetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetPolling401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetPolling401ApplicationProblemPlusJSONResponse) VisitGetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetPolling500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetPolling500ApplicationProblemPlusJSONResponse) VisitGetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPollingRequestObject struct {
+	Params SetPollingParams
+	Body   *SetPollingJSONRequestBody
+}
+
+type SetPollingResponseObject interface {
+	VisitSetPollingResponse(w http.ResponseWriter) error
+}
+
+type SetPolling200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type SetPolling200JSONResponse struct {
+	Body    PollingInfo
+	Headers SetPolling200ResponseHeaders
+}
+
+func (response SetPolling200JSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling400ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling401ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling409ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling413ApplicationProblemPlusJSONResponse struct {
+	PayloadTooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling413ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(413)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SetPolling500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response SetPolling500ApplicationProblemPlusJSONResponse) VisitSetPollingResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type RefreshAllPortsRequestObject struct {
 	Params RefreshAllPortsParams
 }
@@ -7076,6 +7452,12 @@ type StrictServerInterface interface {
 	// Опросить одну машину по SSH
 	// (POST /v1/machines/{machine_id}/status/refresh)
 	RefreshMachineStatus(ctx context.Context, request RefreshMachineStatusRequestObject) (RefreshMachineStatusResponseObject, error)
+	// Автоопрос машин — настройки и состояние
+	// (GET /v1/poll)
+	GetPolling(ctx context.Context, request GetPollingRequestObject) (GetPollingResponseObject, error)
+	// Поставить автоопрос на паузу или возобновить
+	// (PUT /v1/poll)
+	SetPolling(ctx context.Context, request SetPollingRequestObject) (SetPollingResponseObject, error)
 	// Опросить порты всех машин по SSH (в фоне)
 	// (POST /v1/ports/refresh)
 	RefreshAllPorts(ctx context.Context, request RefreshAllPortsRequestObject) (RefreshAllPortsResponseObject, error)
@@ -7882,6 +8264,65 @@ func (sh *strictHandler) RefreshMachineStatus(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RefreshMachineStatusResponseObject); ok {
 		if err := validResponse.VisitRefreshMachineStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPolling operation middleware
+func (sh *strictHandler) GetPolling(w http.ResponseWriter, r *http.Request, params GetPollingParams) {
+	var request GetPollingRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPolling(ctx, request.(GetPollingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPolling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPollingResponseObject); ok {
+		if err := validResponse.VisitGetPollingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetPolling operation middleware
+func (sh *strictHandler) SetPolling(w http.ResponseWriter, r *http.Request, params SetPollingParams) {
+	var request SetPollingRequestObject
+
+	request.Params = params
+
+	var body SetPollingJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetPolling(ctx, request.(SetPollingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetPolling")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetPollingResponseObject); ok {
+		if err := validResponse.VisitSetPollingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -157,7 +157,7 @@ func (s *Server) ListSoftwareMachines(ctx context.Context, req gen.ListSoftwareM
 }
 
 func toSoftwareState(st domain.SoftwareState) gen.SoftwareState {
-	return gen.SoftwareState{MachineId: st.MachineID, CollectedAt: formatOptTime(st.CollectedAt), Count: st.Count,
+	return gen.SoftwareState{MachineId: st.MachineID, CollectedAt: formatOptTime(st.CollectedAt), AttemptedAt: formatOptTime(st.AttemptedAt), Count: st.Count,
 		Truncated: st.Truncated, ErrorCode: optString(st.ErrorCode)}
 }
 

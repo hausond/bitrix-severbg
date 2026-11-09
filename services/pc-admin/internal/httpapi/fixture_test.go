@@ -20,6 +20,7 @@ import (
 	"bitrix-auto/libs/go/bearer"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/secretbox"
 	"bitrix-auto/services/pc-admin/internal/sshx"
@@ -50,6 +51,7 @@ type fixtureOpts struct {
 	serverPasswd string           // пароль, который принимает поддельный сервер; пусто — sshPassword
 	autoInstall  bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
 	noSecretKey  bool             // ключ шифрования паролей машин не задан
+	polling      *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -87,6 +89,8 @@ type sshFixture struct {
 	startRuns  atomic.Int64
 	startArgs  map[string]string
 	writeDrop  bool
+	// sched — планировщик автоопроса теста (nil — не запущен): отсюда берётся last_tick_at.
+	sched atomic.Pointer[poller.Scheduler]
 }
 
 // noiseLine — строка постороннего вывода перед JSON и перевод строки (скрипты на машинах шумят до ответа).
@@ -380,6 +384,9 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	}
 	info.WriteMode = string(mode)
 	info.AutoInstallKey = o.autoInstall
+	if o.polling != nil {
+		info.Polling = *o.polling
+	}
 	sf.remote, err = remote.New(remote.Options{Store: st, Transport: client, Guard: guard, PublicKey: sf.pubLine,
 		AutoInstall: o.autoInstall, Metrics: reg, Logger: log})
 	if err != nil {
@@ -390,6 +397,12 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	h, err := NewHandler(Options{
 		Store: st, Remote: sf.remote, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
+		LastTick: func() (time.Time, bool) {
+			if sch := sf.sched.Load(); sch != nil {
+				return sch.LastTick()
+			}
+			return time.Time{}, false
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

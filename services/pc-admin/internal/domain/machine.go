@@ -44,8 +44,12 @@ type Machine struct {
 	SSHPassword Secret
 	// LastErrorCode — причина последнего неудачного опроса; nil — не опрашивали или опрос удался.
 	LastErrorCode *string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// StatusAttemptedAt — когда состояние опрашивали в последний раз (удачно или нет); nil — не опрашивали.
+	StatusAttemptedAt *time.Time
+	// PollPausedReason — почему автоопрос машину не опрашивает (domain.Pause*); nil — не остановлен.
+	PollPausedReason *string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // MachineSpec — поля новой машины после проверки.
