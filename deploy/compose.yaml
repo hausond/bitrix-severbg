@@ -276,6 +276,8 @@ services:
       dockerfile: services/panel/Dockerfile
       args:
         VERSION: ${BITRIX_AUTO_VERSION:-dev}
+        BUILD_VERSION: ${BITRIX_AUTO_VERSION:-dev}
+        BUILD_DATE: ${BITRIX_AUTO_BUILD_DATE:-}
     env_file:
       - path: ../services/panel/.env
         required: true

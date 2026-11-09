@@ -382,6 +382,7 @@ h2.sec .hintwrap{margin-left:auto}
     <span class="pill" id="pillCams"><span class="dot d-off"></span> камеры: —</span>
     <span class="pill" id="pillQueue"><span class="dot d-off"></span> очередь: —</span>
     <span class="pill mut" id="pillUpd">—</span>
+    <span class="pill mut" id="appVersion" title="Версия сборки панели">—</span>
     <button class="sm sec" onclick="btnLoad(this,()=>runCheck())"><svg class="i"><use href="#i-refresh"/></svg>Проверить камеры</button>
   </div>
   <div class="top-actions">
@@ -1057,6 +1058,11 @@ h2.sec .hintwrap{margin-left:auto}
   <section id="v-pmachines" class="view active">
     <div class="kpi" id="pcKpi" style="margin-bottom:16px"></div>
     <div class="panel">
+      <div class="toolbar" id="pcPollBar" style="margin-bottom:8px">
+        <span class="mut" id="pcPollText"></span>
+        <span class="sp"></span>
+        <button class="sec sm" id="pcPollBtn" style="display:none" onclick="pcPollToggle(this)"></button>
+      </div>
       <div class="toolbar">
         <select id="pcGroup" title="Группа" style="max-width:240px" onchange="pcLoad()"><option value="">все группы</option></select>
         <select id="pcOnline" onchange="pcLoad()">
@@ -1080,7 +1086,7 @@ h2.sec .hintwrap{margin-left:auto}
               <th style="width:120px">IP</th>
               <th style="width:150px">Группа</th>
               <th style="width:170px">Состояние</th>
-              <th style="width:150px">Отвечала</th>
+              <th style="width:190px">Данные</th>
               <th style="width:150px">Вход по SSH</th>
               <th style="width:190px"></th>
             </tr>
@@ -1825,6 +1831,8 @@ function sgo(v){
 /* ===================== ЛОГИКА: АДМИНИСТРИРОВАНИЕ ПК (шаг 10.11а) ===================== */
 let PC_MACHINES=[];
 let PC_INFO=null;
+let PC_POLL=null;          /* GET /api/v1/pcadmin/poll: настройки и рабочее состояние автоопроса; null — сервис не ответил */
+let PC_LOADING=false,PC_LAST_LOAD=0;
 let PC_AUDIT_CURSOR=null;
 
 const PC_ERR={
@@ -1857,6 +1865,39 @@ function pcTime(iso){
   return isNaN(d)?'—':d.toLocaleString('ru-RU');
 }
 function pcGB(bytes){return (bytes/1073741824).toFixed(0)}
+/* Длительность в миллисекундах: «5 мин», «3 ч», «2 дн» (меньше минуты — «меньше минуты»). */
+function pcDur(ms){
+  const m=Math.floor(Math.max(0,ms)/60000);
+  if(m<1)return 'меньше минуты';
+  if(m<60)return m+' мин';
+  const h=Math.floor(m/60);
+  if(h<48)return h+' ч';
+  return Math.floor(h/24)+' дн';
+}
+/* «5 мин назад» по метке времени; пусто — «—». */
+function pcAgo(iso){
+  if(!iso)return '—';
+  const t=Date.parse(iso);
+  if(isNaN(t))return '—';
+  return Date.now()-t<60000?'только что':pcDur(Date.now()-t)+' назад';
+}
+/* Данные устарели: последняя попытка опроса старше двух интервалов состояния (интервал берётся у сервиса). */
+function pcStale(iso){
+  const t=Date.parse(iso||'');
+  if(isNaN(t))return false;
+  const every=PC_POLL&&PC_POLL.status_interval_seconds>0?PC_POLL.status_interval_seconds:0;
+  return every>0&&Date.now()-t>2*every*1000;
+}
+/* Интервал автоопроса словами: 600 → «10 мин», 21600 → «6 ч», 0 → «не опрашивается». */
+function pcEvery(sec){
+  if(!sec)return 'не опрашивается';
+  return sec%3600===0?(sec/3600)+' ч':(sec%60===0?(sec/60)+' мин':sec+' с');
+}
+const PC_PAUSE_SHORT={ssh_auth_failed:'пароль не принят',host_key_mismatch:'ключ хоста сменился'};
+const PC_PAUSE_HINT={
+  ssh_auth_failed:'Автоопрос этой машины остановлен после отказа во входе: повторные неверные пароли могут заблокировать учётную запись на машине. Чтобы возобновить: исправьте пароль («Изменить»), установите служебный ключ или нажмите «Опросить сейчас» после исправления входа.',
+  host_key_mismatch:'Автоопрос этой машины остановлен: ключ хоста не совпал с запомненным отпечатком. Если машину переустановили — «Сбросить отпечаток хоста»; иначе разберитесь, почему ключ сменился.'
+};
 function pcUptime(sec){
   if(sec==null)return '—';
   const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600);
@@ -1910,39 +1951,104 @@ function pcFillGroupFilter(){
   pcFillGroups(sel,'все группы',cur&&!PC_OTHER_GROUPS.includes(cur)?PC_OTHER_GROUPS.concat([cur]):PC_OTHER_GROUPS);
 }
 
-async function pcLoad(){
-  const info=document.getElementById('pcInfo');
-  if(info)info.textContent='загрузка…';
-  pcFillGroupFilter();
-  const q=new URLSearchParams();
-  const g=(document.getElementById('pcGroup')?.value||'').trim();
-  const o=document.getElementById('pcOnline')?.value||'';
-  if(g)q.set('group',g);
-  if(o)q.set('online',o);
-  const [list,inf]=await Promise.all([
-    pcCall('/api/v1/pcadmin/machines?'+q.toString(),null,false),
-    PC_INFO?Promise.resolve(PC_INFO):pcCall('/api/v1/pcadmin/info',null,true)
-  ]);
-  if(inf)PC_INFO=inf;
-  if(!list){if(info)info.textContent='не удалось загрузить';pcRender([]);return}
-  PC_MACHINES=list.items||[];
-  if(!g&&!o){
-    PC_OTHER_GROUPS=[...new Set(PC_MACHINES.map(m=>m.group).filter(x=>x&&!PC_GROUPS.includes(x)))].sort();
-    pcFillGroupFilter();
+/* silent — фоновое перечитывание списка: без «загрузка…», без окон с ошибками, при сбое таблица остаётся прежней.
+   Только чтение из базы pc-admin, по SSH на машины не ходит. */
+async function pcLoad(silent){
+  if(PC_LOADING){
+    if(silent)return;                                     /* фоновая загрузка уже идёт */
+    while(PC_LOADING)await new Promise(r=>setTimeout(r,100)); /* ручная — после неё, чтобы список был свежим */
   }
-  if(info)info.textContent='машин: '+PC_MACHINES.length+(list.next_cursor?' (показаны первые 500)':'');
-  pcRender(PC_MACHINES);
+  PC_LOADING=true;
+  try{
+    const info=document.getElementById('pcInfo');
+    if(info&&!silent)info.textContent='загрузка…';
+    if(!silent)pcFillGroupFilter();
+    const q=new URLSearchParams();
+    const g=(document.getElementById('pcGroup')?.value||'').trim();
+    const o=document.getElementById('pcOnline')?.value||'';
+    if(g)q.set('group',g);
+    if(o)q.set('online',o);
+    const [list,inf,poll]=await Promise.all([
+      pcCall('/api/v1/pcadmin/machines?'+q.toString(),null,!!silent),
+      PC_INFO?Promise.resolve(PC_INFO):pcCall('/api/v1/pcadmin/info',null,true),
+      pcCall('/api/v1/pcadmin/poll',null,true)
+    ]);
+    if(inf)PC_INFO=inf;
+    PC_POLL=poll||null;
+    pcPollRender();
+    PC_LAST_LOAD=Date.now();
+    if(!list){
+      if(!silent){if(info)info.textContent='не удалось загрузить';pcRender([])}
+      return;
+    }
+    PC_MACHINES=list.items||[];
+    if(!g&&!o){
+      PC_OTHER_GROUPS=[...new Set(PC_MACHINES.map(m=>m.group).filter(x=>x&&!PC_GROUPS.includes(x)))].sort();
+      pcFillGroupFilter();
+    }
+    if(info)info.textContent='машин: '+PC_MACHINES.length+(list.next_cursor?' (показаны первые 500)':'');
+    pcRender(PC_MACHINES);
+  }finally{PC_LOADING=false}
 }
+
+/* Строка «Автоопрос»: состояние и кнопка паузы. Значения — только через textContent. */
+function pcPollRender(){
+  const txt=document.getElementById('pcPollText'),btn=document.getElementById('pcPollBtn');
+  if(!txt||!btn)return;
+  const p=PC_POLL;
+  btn.style.display='none';
+  if(!p){txt.textContent='';return}
+  if(!p.enabled){
+    txt.textContent='Автоопрос выключен настройками сервиса — данные обновляются только вручную.';
+    return;
+  }
+  const kinds='состояние — каждые '+pcEvery(p.status_interval_seconds)+', порты — '+pcEvery(p.ports_interval_seconds)
+    +', ПО — '+pcEvery(p.software_interval_seconds)
+    +(p.firewall_interval_seconds?', брандмауэр — '+pcEvery(p.firewall_interval_seconds):'');
+  const stopped=p.paused_machines>0?' · остановлен у '+p.paused_machines+' маш. из-за отказа во входе':'';
+  txt.textContent=p.runtime_enabled
+    ?'Автоопрос: включён ('+kinds+')'+stopped
+    :'Автоопрос: на паузе — данные сами не обновляются'+stopped;
+  btn.textContent=p.runtime_enabled?'Приостановить автоопрос':'Возобновить автоопрос';
+  btn.dataset.enable=p.runtime_enabled?'0':'1';
+  btn.style.display='';
+}
+
+async function pcPollToggle(btn){
+  const enable=btn.dataset.enable==='1';
+  const q=enable
+    ?'Возобновить автоопрос? Сервис начнёт сам опрашивать машины по расписанию (только чтение).'
+    :'Приостановить автоопрос? Данные перестанут обновляться сами, пока его не возобновят. Ручной опрос работает.';
+  if(!confirm(q))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/poll',
+    {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:enable})},false));
+  if(res){PC_POLL=res;pcPollRender()}
+}
+
+/* Фоновое обновление списка: раз в 45 с, только пока вкладка видна, открыт список машин и нет окна карточки/формы. */
+function pcAutoReload(){
+  if(MODULE!=='pcadmin'||document.visibilityState!=='visible')return;
+  const v=document.getElementById('v-pmachines');
+  if(!v||!v.classList.contains('active'))return;
+  const modal=document.getElementById('pcModal');
+  if(modal&&modal.style.display!=='none')return;
+  if(Date.now()-PC_LAST_LOAD<40000)return;
+  pcLoad(true);
+}
+setInterval(pcAutoReload,15000);
+document.addEventListener('visibilitychange',pcAutoReload);
 
 function pcRender(items){
   const online=items.filter(m=>m.online===true).length;
   const offline=items.filter(m=>m.online===false).length;
   const unknown=items.filter(m=>m.online===null||m.online===undefined).length;
+  const paused=items.filter(m=>m.poll_paused_reason).length;
   document.getElementById('pcKpi').innerHTML=`
     <div class="box"><div class="v">${items.length}</div><div class="l">Всего машин</div></div>
     <div class="box"><div class="v" style="color:var(--ok)">${online}</div><div class="l">Онлайн</div></div>
     <div class="box"><div class="v" style="color:var(--err)">${offline}</div><div class="l">Офлайн</div></div>
-    <div class="box"><div class="v" style="color:var(--mut)">${unknown}</div><div class="l">Не опрашивались</div></div>`;
+    <div class="box"><div class="v" style="color:var(--mut)">${unknown}</div><div class="l">Не опрашивались</div></div>
+    <div class="box"><div class="v" style="color:var(--warn)">${paused}</div><div class="l">Автоопрос остановлен</div></div>`;
   const hint=document.getElementById('pcHint');
   if(hint&&PC_INFO){
     hint.innerHTML='Режим записи на машинах: <b>'+esc(PC_INFO.write_mode)+'</b>'
@@ -1965,6 +2071,13 @@ function pcRender(items){
       // не выглядела просто «машину не видно».
       const why=m.last_error_code?(PC_ERR_SHORT[m.last_error_code]||m.last_error_code):null;
       st='<span class="badge b-err">офлайн</span>'+(why?' <span class="mut" title="'+esc(PC_ERR[m.last_error_code]||why)+'">причина: '+esc(why)+'</span>':'');
+      // Сколько машина не отвечает — по времени последнего ответа (last_online_at).
+      const since=m.last_online_at?Date.parse(m.last_online_at):NaN;
+      st+='<div class="mut">'+(isNaN(since)?'ни разу не отвечала':'не отвечает '+esc(pcDur(Date.now()-since)))+'</div>';
+    }
+    if(m.poll_paused_reason){
+      const pwhy=PC_PAUSE_SHORT[m.poll_paused_reason]||m.poll_paused_reason;
+      st+='<div><span class="badge b-rev" title="'+esc(PC_PAUSE_HINT[m.poll_paused_reason]||'Автоопрос этой машины остановлен')+'">автоопрос остановлен: '+esc(pwhy)+'</span></div>';
     }
     const ownPw=!m.ssh_key_installed&&m.ssh_password_set?' <span class="badge b-mut" title="у машины свой пароль SSH">свой пароль</span>':'';
     const ssh=(m.ssh_key_installed?'<span class="badge b-ok">ключ</span>':'<span class="badge b-mut">пароль</span>')
@@ -1975,12 +2088,20 @@ function pcRender(items){
       <td class="num">${esc(m.ip)}</td>
       <td>${esc(m.group||'—')}</td>
       <td>${st}</td>
-      <td>${pcTime(m.last_seen_at)}</td>
+      <td>${pcFresh(m)}</td>
       <td>${ssh}</td>
       <td><button class="sm sec" onclick="pcRefreshOne(this,${jsArg(m.id)})">Опросить</button>
           <button class="sm sec" onclick="pcOpenMachine(${jsArg(m.id)})">Подробно</button></td>
     </tr>`;
   }).join('');
+}
+
+/* Ячейка «Данные»: когда отвечала и как давно обновлялось. Серым — если последняя попытка старше двух интервалов. */
+function pcFresh(m){
+  if(!m.status_attempted_at)return '<span class="mut">не опрашивалась</span>';
+  const stale=pcStale(m.status_attempted_at);
+  return '<div>'+esc(pcTime(m.last_online_at))+'</div>'
+    +'<div class="'+(stale?'mut':'')+'" title="'+esc('последний опрос: '+pcTime(m.status_attempted_at)+(stale?' — старше двух интервалов автоопроса':''))+'">обновлено '+esc(pcAgo(m.status_attempted_at))+'</div>';
 }
 
 async function pcRefreshOne(btn,id){
@@ -2374,7 +2495,8 @@ async function pcOpenMachine(id){
       <h2 class="sec">${esc(m.name)} <span class="num mut">${esc(m.ip)}</span></h2>
       <button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button>
     </div>
-    <div class="modal-meta">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)}</div>
+    <div class="modal-meta">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)} (${esc(pcAgo(st.collected_at))}) · отвечала: ${pcTime(m.last_online_at)}</div>
+    ${m.poll_paused_reason?'<div class="hint" data-no-collapse="1" style="color:var(--warn)">'+esc(PC_PAUSE_HINT[m.poll_paused_reason]||'Автоопрос этой машины остановлен.')+'</div>':''}
     ${body}
     <div id="pc-sw-block" style="margin-top:14px">
       <div class="toolbar">
@@ -3356,7 +3478,19 @@ collapseHints();
 authTab('login');
 themeIcon();
 /* После входа: у роли pc_admin есть только «Администрирование ПК» — остальные модули скрыты, парковки не опрашиваются. */
+let APP_VER=null;
+async function loadVersion(){
+  if(APP_VER===null){ try{ APP_VER=await j('/api/v1/version'); }catch(e){ APP_VER={version:'—',build_version:'',build_date:''} } }
+  const el=document.getElementById('appVersion');
+  if(el){
+    const bv=APP_VER.build_version||APP_VER.version||'—';
+    const bd=APP_VER.build_date?(' · '+APP_VER.build_date):'';
+    el.textContent='v'+bv+bd;
+    el.title='Версия сборки панели';
+  }
+}
 function bootAfterAuth(){
+  loadVersion();
   if (CURRENT_USER && CURRENT_USER.role === 'pc_admin') {
     document.querySelectorAll('.modtab:not(.pcadmin-only)').forEach(el => { el.style.display = 'none'; });
     document.getElementById('pills').style.display = 'none';

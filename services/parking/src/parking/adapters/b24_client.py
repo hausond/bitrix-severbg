@@ -6,8 +6,8 @@ b24_client.py — клиент REST API Битрикс24 (облако), тол�
 (в выводе маскируется).
 
 Использование:
-    py -3 scripts/b24_client.py --env <путь_к_.env> profile
-    py -3 scripts/b24_client.py --env <путь_к_.env> check --category 1
+    python -m parking.adapters.b24_client --env <путь_к_.env> profile
+    python -m parking.adapters.b24_client --env <путь_к_.env> check --category 1
 """
 
 from __future__ import annotations

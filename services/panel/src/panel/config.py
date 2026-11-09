@@ -81,6 +81,11 @@ class Settings(BaseSettings):
 
     log_level: str = Field(default="info", alias="PANEL_LOG_LEVEL")
 
+    # Версия сборки: тег/номер сборки и дата. Задаются при сборке образа (ARG/ENV),
+    # показываются в шапке UI и в /v1/status.
+    build_version: str = Field(default="dev", alias="PANEL_BUILD_VERSION")
+    build_date: str = Field(default="", alias="PANEL_BUILD_DATE")
+
     @field_validator("log_level")
     @classmethod
     def _level(cls, v: str) -> str:

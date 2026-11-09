@@ -13,7 +13,7 @@ servers:
   - url: /api/v1
     description: Основной префикс версионированного API v1
   - url: /
-    description: Корневой путь (включая legacy-эндпоинты /api/*)
+    description: Корневой путь (служебные эндпоинты /, /healthz, /readyz, /metrics)
 
 security:
   - cookieAuth: []
@@ -1114,10 +1114,58 @@ paths:
         '503':
           $ref: '#/components/responses/PcAdminUnavailable'
 
+  /pcadmin/poll:
+    get:
+      tags: [PcAdmin]
+      summary: Автоопрос машин — настройки сервиса, рабочее состояние, число машин в паузе, время последнего тика
+      description: >
+        Проксирует GET /v1/poll. `enabled` — автоопрос включён настройкой сервиса (PC_ADMIN_POLL_ENABLED), его
+        нельзя включить из панели; `runtime_enabled` — рабочий выключатель (пауза/возобновление). Интервалы — в
+        секундах (`status_interval_seconds` и др.), у брандмауэра 0 — не опрашивается.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    put:
+      tags: [PcAdmin]
+      summary: Поставить автоопрос на паузу или возобновить (рабочий выключатель)
+      description: >
+        Проксирует PUT /v1/poll; роли pc_admin и admin. Имя вошедшего администратора уходит в pc-admin как X-Actor, запрос
+        идёт с новым Idempotency-Key на каждое нажатие; в аудит панели пишется `pcadmin_poll_toggle`. Режимом записи
+        pc-admin не ограничено: выключатель управляет только чтением. Автоопрос выключен настройкой сервиса — 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcPollToggleRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
   /pcadmin/machines:
     get:
       tags: [PcAdmin]
       summary: Список машин
+      description: >
+        Свежесть данных (шаг 10.15): у машины `last_online_at` (когда отвечала), `status_attempted_at` (когда
+        опрашивали, удачно или нет) и `poll_paused_reason` (`ssh_auth_failed`, `host_key_mismatch` или `null`) — по ним
+        панель показывает «обновлено N мин назад», «не отвечает N мин» и паузу автоопроса. Ответ pc-admin без изменений.
       parameters:
         - name: group
           in: query
@@ -1894,6 +1942,14 @@ components:
             request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
 
   schemas:
+    PcPollToggleRequest:
+      type: object
+      description: Рабочий выключатель автоопроса. Поле обязательное, других полей нет.
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: "`false` — поставить автоопрос на паузу, `true` — возобновить."
     PcPortCloseRequest:
       type: object
       description: >

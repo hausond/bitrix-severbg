@@ -36,25 +36,22 @@
 - [`docs/11_parking_bitrix_fields.md`](docs/11_parking_bitrix_fields.md) — **воронка «ПАРКИНГ-автооткрытие», поля и определение услуги** (живые данные портала).
 - [`docs/12_verification.md`](docs/12_verification.md) — **отчёт проверки**: доступность 3 камер, API, Битрикс, артефакты.
 - [`docs/13_plate_format_rules.md`](docs/13_plate_format_rules.md) — **формат госномера**: нормализация, требования к форме Битрикс24.
-- [`scripts/b24_client.py`](scripts/b24_client.py) — **клиент API Битрикс24** и выбор транспорта (`B24_TRANSPORT`, раздел «Битрикс24 и данные видео: переключатели»):
+- [`src/parking/adapters/b24_client.py`](src/parking/adapters/b24_client.py) — **клиент API Битрикс24** и выбор транспорта (`B24_TRANSPORT`, раздел «Битрикс24 и данные видео: переключатели»):
   - Token Bucket Rate Limiter: 1 запрос/с по умолчанию (`PARKING_B24_RATE`, не больше 2) — переходный лимит, пока `bitrix-gateway` тоже работает с 1 запросом/с.
   - Защита белым списком (`B24_WRITE_WHITELIST`) перед любыми мутирующими операциями — только в режиме `direct`.
   - Идемпотентность (`verify_idempotent`): автоматическая верификация через `get_deal` при сетевых таймаутах и ошибках HTTP 504.
-- [`scripts/b24_gateway.py`](scripts/b24_gateway.py) — тот же интерфейс воронки 1 через `bitrix-gateway` (клиент `clients/python/bitrix_gateway`).
-- [`dashboard/video_source.py`](dashboard/video_source.py) — данные видео для панели: база `video-access` или его API (`VIDEO_DATA_SOURCE`).
-- [`dashboard/`](dashboard/README.md) — **панель управления и воркер парковок**:
-  - `domain.py`: чистая доменная бизнес-логика (нормализация номеров, правила стадий, вычисление дельт add/remove/change, маскирование ПДн), 100% покрыта тестами `test_domain.py`.
-  - `redline_manager.py`: централизованный менеджер сессий и подключений к камерам Redline (in-memory сессии, мьютекс сериализации на камеру, защита от бана IP на 180 с), покрыт тестами `test_redline_manager.py`.
-  - `services.py`: изоляция фоновых служб (`BackgroundMonitor`, координатор `BackgroundServices`, планировщик бэкапов), покрыта тестами `test_services.py`.
-  - `sync.py`: движок автодобавления номеров в камеры (воркер-оркестратор, идемпотентная обработка перевода сделок).
-  - `app.py`: HTTP-сервер, REST API v1, аутентификация и RBAC, сессии.
-  - `test_b24_limiter.py`: интеграционные и юнит-тесты Rate Limiter и идемпотентности.
-  - `test_env_config.py`: тесты конфигурации через окружение, кроссплатформенности и Docker-готовности.
-  - `test_openapi_spec.py`: тесты контракта OpenAPI 3.1 и эндпоинта метрик Prometheus.
-  - `structured_logger.py`: структурированное JSON-логирование в stdout, генератор UUIDv7 и маскирование ПДн (../../docs/engineering-standards.md §9, §10).
-  - `test_structured_logging.py`: тесты валидности UUIDv7, JSON-логов и фильтрации ПДн.
+- [`src/parking/adapters/b24_gateway.py`](src/parking/adapters/b24_gateway.py) — тот же интерфейс воронки 1 через `bitrix-gateway` (клиент `clients/python/bitrix_gateway`).
+- [`src/parking/`](src/parking) — **бэкенд парковок и воркер**:
+  - `domain/`: чистая доменная логика (нормализация номеров, правила стадий, вычисление дельт add/remove/change, маскирование ПДн).
+  - `adapters/redline_manager.py`: менеджер сессий и подключений к камерам Redline (in-memory сессии, мьютекс на камеру, защита от бана IP на 180 с).
+  - `monitor.py`: фоновые службы (опрос камер, планировщик бэкапов).
+  - `sync.py`: движок автодобавления номеров в камеры (идемпотентная обработка перевода сделок).
+  - `api/`: HTTP API v1 (`../../api/parking.v1.yaml`), токены вызывающих, RFC 9457.
+  - `jsonlog.py`: структурированное JSON-логирование в stdout, UUIDv7 и маскирование ПДн (../../docs/engineering-standards.md §9, §10).
+  - Тесты — каталог `tests/`.
+- Интерфейс, аутентификация, роли и домофония — сервис [`../panel`](../panel); данные видео для панели (`VIDEO_DATA_SOURCE`) — `../panel/src/panel/adapters/video_source.py`.
 - [`../../api/panel.v1.yaml`](../../api/panel.v1.yaml) — **спецификация OpenAPI 3.1.0**: формальное описание REST API v1, схемы RFC 9457 и RBAC.
-- [`Dockerfile`](Dockerfile) и [`deploy/docker-compose.parking.yml`](deploy/docker-compose.parking.yml) — контейнеризация для Linux/Docker (../../docs/engineering-standards.md §14).
+- [`Dockerfile`](Dockerfile) — контейнеризация для Linux/Docker (../../docs/engineering-standards.md §14); запуск стека — `../../deploy/`.
 
 ## Модернизация и интеграция (Шаг 1: REST API v1 и подготовка к One Dashboard)
 
@@ -123,8 +120,8 @@ uv sync
 
 ## Битрикс24 и данные видео: переключатели (шаг 10.7a)
 
-Два переключателя, оба по умолчанию в прежнем поведении. Проверяются при старте панели (`dashboard/app.py`) и
-`dashboard/sync.py`: ошибка настройки — процесс не стартует (код 2) и пишет, какой параметр неверен (без значения
+Два переключателя, оба по умолчанию в прежнем поведении. Проверяются при старте панели и
+воркера (`src/parking/sync.py`): ошибка настройки — процесс не стартует (код 2) и пишет, какой параметр неверен (без значения
 секрета); недоступный сервис — только предупреждение, панель работает.
 
 | Переменная | Значения | Что делает |
@@ -158,8 +155,8 @@ py -3.12 -m pip install "httpx>=0.23.1,<0.29.0" "attrs>=22.2.0"
 ответ `504` под старым ключом 24 ч, и следующий запуск после разбора пойдёт с новым ключом. Лимит портала держит
 шлюз.
 
-Пока в портал напрямую ходят статистика продаж (`dashboard/sales.py`), диагностика (`dashboard/diagnostics.py`) и
-домофония (`intercom/autoadd.py`) — им нужен `B24_WEBHOOK_URL` и в режиме `gateway`; они делят лимит
+Пока в портал напрямую ходят статистика продаж (`src/parking/sales.py`), диагностика (`src/parking/diagnostics.py`) и
+домофония (`../panel/intercom/autoadd.py`) — им нужен `B24_WEBHOOK_URL` и в режиме `gateway`; они делят лимит
 `PARKING_B24_RATE` (вместе со шлюзом ≤ 2 запросов/с).
 
 **`VIDEO_DATA_SOURCE=api`.** `GET /v1/status` (счётчики, режим, зависимости), `GET /v1/requests` (все страницы,
@@ -182,17 +179,17 @@ openapi-python-client generate --path api/video-access.v1.yaml --config services
 HOST=11.100.24.18
 
 # 1) Логин (один раз; сессия кэшируется в services/parking/.session_cookie)
-py -3 scripts/redline_api.py $HOST login -U admin -P <пароль>
+.venv/Scripts/python -m parking.adapters.redline_api $HOST login -U admin -P <пароль>
 
 # 2) Полная выгрузка списка (решает проблему «одной страницы»)
-py -3 scripts/redline_api.py $HOST read-all -U admin -P <пароль> --group 1
+.venv/Scripts/python -m parking.adapters.redline_api $HOST read-all -U admin -P <пароль> --group 1
 
 # 3) Полный бэкап всех групп (JSON + TXT + SHA-256)
-py -3 scripts/backup.py $HOST -U admin -P <пароль> --out services/parking/backups
+.venv/Scripts/python -m parking.tools.camera_backup $HOST -U admin -P <пароль> --out services/parking/backups
 
 # 4) Добавить / удалить номер
-py -3 scripts/redline_api.py $HOST plate-add -U admin -P <пароль> --num A000AA00 --group 1
-py -3 scripts/redline_api.py $HOST plate-del -U admin -P <пароль> --num A000AA00 --group 1
+.venv/Scripts/python -m parking.adapters.redline_api $HOST plate-add -U admin -P <пароль> --num A000AA00 --group 1
+.venv/Scripts/python -m parking.adapters.redline_api $HOST plate-del -U admin -P <пароль> --num A000AA00 --group 1
 ```
 
 > Сессия камеры (cookie `HttpOnly` + токен) кэшируется в `.session_cookie`, поэтому

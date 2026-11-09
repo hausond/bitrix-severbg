@@ -5,6 +5,9 @@
 
 ARG PYTHON_IMAGE=python:3.12.9-slim-bookworm
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.6
+# Версия и дата сборки (передаются из compose/CI): показываются в шапке UI и /healthz.
+ARG BUILD_VERSION=dev
+ARG BUILD_DATE=
 
 FROM ${UV_IMAGE} AS uv
 
@@ -30,9 +33,12 @@ RUN groupadd -g 10001 panel && \
     useradd -u 10001 -g panel -M -s /usr/sbin/nologin panel
 
 WORKDIR /app
+ARG BUILD_VERSION=dev
+ARG BUILD_DATE=
 ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/src:/app/intercom PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     PANEL_HOST=0.0.0.0 PANEL_PORT=8080 PANEL_DATA_DIR=/data \
-    PANEL_DB_PATH=/data/panel.db PANEL_INTERCOM_LOGS_DIR=/intercom-logs
+    PANEL_DB_PATH=/data/panel.db PANEL_INTERCOM_LOGS_DIR=/intercom-logs \
+    PANEL_BUILD_VERSION=${BUILD_VERSION} PANEL_BUILD_DATE=${BUILD_DATE}
 
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /workspace/services/panel/src /app/src
