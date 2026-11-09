@@ -36,6 +36,15 @@ services:
       PC_ADMIN_AUTO_INSTALL_KEY: "true"
       PC_ADMIN_SSH_KEY_FILE: /run/secrets/pc-admin-ssh-key
       PC_ADMIN_SECRET_KEY_FILE: /run/secrets/pc-admin-secret-key
+      # Автоопрос машин по расписанию (шаг 10.15, только чтение): состояние, порты, список ПО. Брандмауэр не
+      # опрашивается (0). Отказ во входе останавливает автоопрос машины без повторов (см. deploy/README.md).
+      PC_ADMIN_POLL_ENABLED: "true"
+      PC_ADMIN_POLL_STATUS_INTERVAL: "10m"
+      PC_ADMIN_POLL_PORTS_INTERVAL: "6h"
+      PC_ADMIN_POLL_SOFTWARE_INTERVAL: "24h"
+      PC_ADMIN_POLL_FIREWALL_INTERVAL: "0"
+      PC_ADMIN_POLL_CONCURRENCY: "3"
+      PC_ADMIN_POLL_BACKOFF_MAX: "1h"
     volumes:
       - type: bind
         source: "${PC_ADMIN_SECRET_HOST_FILE:?encryption key file is missing - create it with pc-admin secret-keygen, see deploy/README.md}"

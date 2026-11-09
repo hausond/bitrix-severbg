@@ -10,7 +10,7 @@ import re
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from panel.adapters.pc_admin import PcAdminAdapter, PcAdminError
 from panel.api.errors import APIProblem
@@ -70,6 +70,33 @@ def _audit(
 @router.get("/info")
 def info(session: Session, pc: Pc) -> Any:
     return _call(pc, session, "GET", "/v1/info")
+
+
+class PollToggleBody(BaseModel):
+    """Рабочий выключатель автоопроса: поле обязательное, других полей нет."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+
+
+@router.get("/poll")
+def get_poll(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/poll")
+
+
+@router.put("/poll")
+def set_poll(body: PollToggleBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    # Имя администратора уходит в pc-admin как X-Actor (его аудит), в аудит панели — само действие и новое состояние.
+    _audit(store, session, req, "pcadmin_poll_toggle", details="resume" if body.enabled else "pause")
+    return _call(
+        pc,
+        session,
+        "PUT",
+        "/v1/poll",
+        json={"enabled": body.enabled},
+        idempotency_action="poll-toggle",
+    )
 
 
 @router.get("/machines")
