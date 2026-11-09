@@ -1528,6 +1528,103 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /pcadmin/onec:
+    get:
+      tags: [PcAdmin]
+      summary: Эталонная версия платформы 1С и сводка по машинам
+      description: >
+        Проксирует GET /v1/onec. Эталон — наибольшая версия платформы «1С:Предприятие» в каталоге на сетевой
+        обменке (SMB, только чтение). Ответ: `configured`, `check_interval_seconds`, `auto_check_paused_reason`,
+        `reference` (version, source_rel_path, source_kind, detected_at, previous_version, checked_at, stale,
+        error_code) и `summary` (total, current, outdated, ahead, no_data, none). Статусы машин вычисляются при
+        чтении по сохранённым спискам ПО.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/machines:
+    get:
+      tags: [PcAdmin]
+      summary: Версии 1С на машинах и статус относительно эталона
+      description: >
+        Проксирует GET /v1/onec/machines. Статус: current (эталонная версия установлена), outdated (устарела),
+        ahead (новее эталона), no_data (нет данных: список ПО не получен или эталон неизвестен), none (1С нет;
+        по умолчанию не показываются — `include_none=true`). Ответственного (assignee) в ответе нет.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [current, outdated, ahead, no_data, none]
+        - name: group
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока имени или IP машины
+        - name: include_none
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 500
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/check:
+    post:
+      tags: [PcAdmin]
+      summary: Проверить обменку сейчас (чтение по SMB)
+      description: >
+        Проксирует POST /v1/onec/check. Читает каталог на обменке, обновляет эталон и возвращает `ok` и, при
+        неудаче, `error_code` (smb_unreachable, smb_auth_failed, smb_path_not_found, no_version_found).
+        Ручная проверка возобновляет автопроверки, остановленные после отказа учётной записи. Не настроено — 409.
+        Запись в аудит панели — `pcadmin_onec_check`.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/machines/{machine_id}/ports:
     get:
       tags: [PcAdmin]
