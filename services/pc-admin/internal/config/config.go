@@ -134,6 +134,8 @@ type Config struct {
 	Poll Poll
 	// Secrets — шифрование паролей машин в базе; nil — ключ не задан. Значение ключа в Config не хранится.
 	Secrets *secretbox.Box
+	// OneC — эталон версий 1С на SMB-обменке (шаг 10.16a); не настроено — функция выключена.
+	OneC OneC
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -180,6 +182,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.Secrets, err = loadSecrets(getenv); err != nil {
+		return Config{}, err
+	}
+	if c.OneC, err = LoadOneC(getenv); err != nil {
 		return Config{}, err
 	}
 	if err := c.validate(); err != nil {
@@ -333,6 +338,9 @@ func (c Config) validate() error {
 		return fmt.Errorf("%s: ожидается debug, info, warn или error", EnvLogLevel)
 	}
 	if err := c.SSH.validate(); err != nil {
+		return err
+	}
+	if err := c.OneC.Validate(); err != nil {
 		return err
 	}
 	return c.Poll.validate(c.SSH.Concurrency)

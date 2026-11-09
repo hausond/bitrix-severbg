@@ -18,8 +18,11 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"bitrix-auto/libs/go/bearer"
+	"bitrix-auto/services/pc-admin/internal/config"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/onec"
+	"bitrix-auto/services/pc-admin/internal/onec/onectest"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/secretbox"
@@ -52,6 +55,7 @@ type fixtureOpts struct {
 	autoInstall  bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
 	noSecretKey  bool             // ключ шифрования паролей машин не задан
 	polling      *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
+	withOneC     bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -394,8 +398,19 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	}
 	t.Cleanup(sf.remote.Close)
 
+	var oc OneC
+	share := &onectest.Share{}
+	if o.withOneC {
+		svc, oerr := onec.New(onec.Options{Config: config.OneC{User: domain.Secret(onecUser), Password: domain.Secret(onecPass), Domain: ".",
+			ShareHost: "files.example.test", ShareName: "share", SharePath: "Версии 1с", CheckInterval: time.Hour, Timeout: time.Second},
+			Dial: share.Dial, Store: st, Metrics: reg, Logger: log})
+		if oerr != nil {
+			t.Fatal(oerr)
+		}
+		oc = svc
+	}
 	h, err := NewHandler(Options{
-		Store: st, Remote: sf.remote, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
+		Store: st, Remote: sf.remote, OneC: oc, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
 		LastTick: func() (time.Time, bool) {
 			if sch := sf.sched.Load(); sch != nil {
@@ -409,7 +424,7 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath}
+	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath, share: share, reg: reg}
 }
 
 func orDuration(v, def time.Duration) time.Duration {

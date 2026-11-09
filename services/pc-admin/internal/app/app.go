@@ -16,6 +16,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/onec"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/sshx"
@@ -70,8 +71,18 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		lastTick = sched.LastTick
 	}
 
+	// Контроль версий 1С (шаг 10.16a): только чтение обменки. Цикл автопроверки живёт до остановки сервиса.
+	oc, err := onec.New(onec.Options{Config: cfg.OneC, Store: st, Metrics: reg, Logger: log})
+	if err != nil {
+		return err
+	}
+	octx, ocancel := context.WithCancel(ctx)
+	ocDone := make(chan struct{})
+	go func() { defer close(ocDone); oc.Run(octx) }()
+	defer func() { ocancel(); <-ocDone }()
+
 	handler, err := httpapi.NewHandler(httpapi.Options{
-		Store: st, Remote: rs, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
+		Store: st, Remote: rs, OneC: oc, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
 		LastTick: lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
@@ -190,7 +201,8 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 	log.Info("сервис запущен", "addr", cfg.Addr, "callers", callers, "write_mode", string(cfg.Guard.Mode()),
 		"deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath, "ssh_user", cfg.SSH.User,
 		"ssh_password_configured", cfg.SSH.Password != "", "ssh_key_configured", cfg.SSH.KeyFile != "", "secrets_enabled", cfg.Secrets != nil,
-		"ssh_concurrency", cfg.SSH.Concurrency, "auto_install_key", cfg.AutoInstallKey, "poll_enabled", cfg.Poll.Enabled)
+		"ssh_concurrency", cfg.SSH.Concurrency, "auto_install_key", cfg.AutoInstallKey, "poll_enabled", cfg.Poll.Enabled,
+		"onec_configured", cfg.OneC.Configured(), "onec_check_interval", cfg.OneC.CheckInterval.String())
 	if cfg.Guard.Mode() != domain.WriteOff {
 		log.Warn("действия на машинах включены", "write_mode", string(cfg.Guard.Mode()))
 	}
