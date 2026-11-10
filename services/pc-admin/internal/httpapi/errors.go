@@ -97,6 +97,14 @@ func classify(err error) spec {
 		return spec{status: re.status, code: re.code, title: "Повтор запроса", detail: re.detail}
 	case errors.As(err, &ge):
 		return spec{status: http.StatusForbidden, code: problem.CodeForbiddenByGuard, title: "Действие запрещено защитой", detail: ge.Reason}
+	case errors.Is(err, store.ErrBaseNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("onec_base"), title: "Запись каталога не найдена",
+			detail: "записи каталога баз с таким id нет"}
+	case errors.Is(err, errFoundBaseNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("found_base"), title: "Найденная база не найдена",
+			detail: "в найденных базах нет группы с таким ключом: обновите список"}
+	case errors.Is(err, store.ErrBaseKeyTaken), errors.Is(err, store.ErrBaseNameTaken), errors.Is(err, store.ErrBaseCatalogFull):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния", detail: err.Error()}
 	case errors.As(err, &ru):
 		return refusalSpec(ru.Code)
 	case errors.As(err, &nu):
@@ -149,6 +157,9 @@ func classifyRemote(err error) (spec, bool) {
 	case errors.Is(err, remote.ErrBulkRunning):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "опрос всех машин уже идёт"}, true
+	case errors.Is(err, remote.ErrOneCBasesBulkRunning):
+		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
+			detail: "сбор баз 1С со всех машин уже идёт"}, true
 	case errors.Is(err, remote.ErrSoftwareBulkRunning):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния",
 			detail: "опрос ПО всех машин уже идёт"}, true

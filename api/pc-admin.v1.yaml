@@ -91,7 +91,7 @@ tags:
   - name: software
     description: Этап г — инвентаризация установленного ПО (чтение); этап в — установка ПО (пока 501).
   - name: onec
-    description: Шаги 10.16a–b — эталонная версия платформы 1С на SMB-обменке, контроль версий на машинах и обновление платформы (запись на машинах).
+    description: Шаги 10.16a–b, 10.17a — эталонная версия платформы 1С на SMB-обменке, контроль версий на машинах и обновление платформы (запись на машинах), базы 1С на машинах и каталог баз (10.17a, чтение).
   - name: scans
     description: Этап д — скан сети (пока 501).
   - name: files
@@ -1697,6 +1697,364 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/onec/bases:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [onec]
+      operationId: listMachineOnecBases
+      summary: Базы 1С, найденные на машине, — последний сохранённый снимок (шаг 10.17a)
+      description: |
+        Снимок из базы сервиса, собранный последним удачным сбором (`…/onec/bases/refresh`, `/v1/onec/bases/refresh`);
+        по SSH не ходит. Сбор не удавался или не проводился — `collected_at = null`, `items = []`. Последний сбор не
+        удался — прежний снимок остаётся, причина в `error_code`. Дубли (одна база в нескольких профилях или и в
+        общем списке, и в личном) схлопнуты: у записи — источник и число профилей. Ответственного за машину и имён
+        профилей Windows в ответе нет.
+      responses:
+        "200":
+          description: Снимок баз машины.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecMachineBases"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/onec/bases/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [onec]
+      operationId: refreshMachineOnecBases
+      summary: Собрать списки баз 1С с одной машины по SSH (шаг 10.17a, только чтение)
+      description: |
+        Подключается к машине и выполняет команду каталога `onec_bases_collect` (чтение): читает только общий список
+        баз (`CommonInfoBases` из `1cestart.cfg` и указанные там локальные файлы `.v8i`) и личный файл
+        `AppData\Roaming\1C\1CEStart\ibases.v8i` каждого профиля пользователя; больше ничего в профилях не читается.
+        Из записей берётся только белый список полей; логины и пароли отбрасываются на машине (в ответ попадает лишь
+        их счётчик). Снимок машины заменяется атомарно только при успехе. Машина недоступна, ответ не разобран —
+        это не ошибка запроса: `200`, прежний снимок остаётся, причина в `error_code`. `409 conflict` — нет способа
+        войти. Каждое обращение пишется в аудит (`machine.onec_bases_collect`, без значений). Режимом записи и
+        `read_only` не ограничено.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Состояние снимка после сбора.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesState"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [onec]
+      operationId: refreshAllOnecBases
+      summary: Собрать списки баз 1С со всех подходящих машин (в фоне, шаг 10.17a)
+      description: |
+        Запускает сбор в фоне и сразу отвечает `202`; `machines` — сколько машин будет опрошено. Подходят машины
+        онлайн (не отмеченные как недоступные), у которых по сохранённому списку ПО есть платформа 1С; остальные
+        пропускаются. Пока предыдущий такой сбор идёт, повторный запуск — `409 conflict`; подходящих машин нет —
+        тоже `409`. Одновременно к машинам подключается не больше `PC_ADMIN_SSH_CONCURRENCY` сессий (общих с
+        остальными опросами), на машину — один сеанс. Ход и итог — `running` и `collection` в `GET /v1/onec/bases/found`.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "202":
+          description: Сбор запущен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshStarted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/found:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: listFoundOnecBases
+      summary: Сводка «найденные базы» по всем машинам (шаг 10.17a)
+      description: |
+        Считается при чтении из снимков машин, в базе не хранится. Базы группируются по ключу: для клиент-серверных —
+        тип, сервер и имя базы на сервере без учёта регистра; для файловых — путь; для веб — адрес. У группы —
+        варианты названий (с числом машин у каждого), число машин, источники (`common`, `user`), идентификаторы базы
+        и тип. Порядок: по числу машин (больше — раньше), затем по ключу. Не клиент-серверные базы показываются, но
+        в каталог по умолчанию не предлагаются.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/OnecBaseKind"
+        - name: q
+          in: query
+          required: false
+          description: Подстрока названия, сервера или имени базы (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница сводки и итог сбора.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FoundOnecBaseList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/found/machines:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: listFoundOnecBaseMachines
+      summary: На каких машинах стоит найденная база (шаг 10.17a)
+      description: Ключ группы (`key`) — из `GET /v1/onec/bases/found`; передаётся параметром запроса. Ответственного нет.
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 600
+      responses:
+        "200":
+          description: Машины с этой базой.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FoundOnecBaseMachineList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: listOnecBaseCatalog
+      summary: Каталог баз 1С (утверждённый список, шаг 10.17a)
+      description: |
+        Каталог ведётся вручную (до 50 записей); на машины в этом шаге он не раскатывается. У записи —
+        `machines_found`: на скольких машинах такая база (сервер и имя на сервере) найдена сейчас.
+      responses:
+        "200":
+          description: Записи каталога.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBaseCatalogList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [onec]
+      operationId: createOnecBase
+      summary: Добавить базу в каталог вручную
+      description: |
+        Значения проверяются строго (позже они попадут в строку подключения): сервер — `host[:port]` или список через
+        запятую (латиница, цифры, точка, дефис, двоеточие); имя на сервере — буквы, цифры, подчёркивание, дефис,
+        точка, пробел; кавычки, точка с запятой и управляющие символы запрещены. Сервер вместе с именем на сервере и
+        название должны быть уникальны (`409 conflict`). Изменение пишется в аудит (имена полей, без значений).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecBaseCreate"
+      responses:
+        "201":
+          description: Запись создана.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBaseCatalogItem"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/from-found:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [onec]
+      operationId: createOnecBaseFromFound
+      summary: Создать запись каталога из найденной базы
+      description: |
+        Берёт сервер, имя на сервере, порядок и идентификатор (если у найденной базы он единый) из найденной группы
+        `key`; название и папка — из тела (нет названия — самый частый вариант). В каталог попадают только
+        клиент-серверные базы. Такая запись уже есть — `409 conflict`; группы нет — `404`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecBaseFromFound"
+      responses:
+        "201":
+          description: Запись создана.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBaseCatalogItem"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/{base_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - name: base_id
+        in: path
+        required: true
+        description: Идентификатор записи каталога (UUIDv7).
+        schema:
+          type: string
+          minLength: 36
+          maxLength: 36
+    patch:
+      tags: [onec]
+      operationId: updateOnecBase
+      summary: Изменить запись каталога
+      description: Меняются только присланные поля; проверка и уникальность — как при создании. Аудит — имена полей.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecBasePatch"
+      responses:
+        "200":
+          description: Запись после изменения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBaseCatalogItem"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+    delete:
+      tags: [onec]
+      operationId: deleteOnecBase
+      summary: Удалить запись каталога
+      description: Удаляется только запись каталога; ни на машинах, ни в снимках ничего не меняется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "204":
+          description: Запись удалена.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -3533,3 +3891,339 @@ components:
         next_cursor:
           type: [string, "null"]
           x-go-type: "*string"
+
+    OnecBaseKind:
+      type: string
+      enum: [server, file, web, other]
+      description: Тип базы по строке подключения. `server` — клиент-серверная (`Srvr` и `Ref`), `file` — файловая (`File`), `web` — веб (`ws`).
+
+    OnecBasesState:
+      type: object
+      description: Состояние сохранённого снимка баз 1С машины.
+      required: [machine_id, collected_at, attempted_at, count, truncated, user_profiles_with_list, common_lists_found, unsupported_common_paths, dropped_sensitive_keys, error_code]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда собран сохранённый снимок; `null` — удачных сборов не было.
+        attempted_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда сбор запускали в последний раз (удачно или нет); `null` — не запускали.
+        count:
+          type: integer
+          minimum: 0
+          description: Сколько баз в снимке после схлопывания дублей.
+        truncated:
+          type: boolean
+          description: Снимок обрезан по пределу 500 записей.
+        user_profiles_with_list:
+          type: integer
+          minimum: 0
+          description: В скольких профилях пользователей найден личный список (имена профилей не сохраняются).
+        common_lists_found:
+          type: integer
+          minimum: 0
+          description: Сколько общих списков баз найдено и прочитано.
+        unsupported_common_paths:
+          type: integer
+          minimum: 0
+          description: Сколько путей `CommonInfoBases` пропущено (сетевые, относительные или не `.v8i`); значения не сохраняются.
+        dropped_sensitive_keys:
+          type: integer
+          minimum: 0
+          description: Сколько параметров подключения и ключей записей отброшено на машине (логины, пароли и прочее); только число.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Почему последний сбор не удался: `ssh_unreachable`, `ssh_auth_failed`, `host_key_mismatch`,
+            `command_timeout`, `script_failed`, `output_too_large`, `bad_output`, `ssh_not_configured`; `null` —
+            последний сбор удался или сборов не было. Прежний снимок при ошибке остаётся.
+
+    OnecMachineBase:
+      type: object
+      description: База 1С, найденная на машине (после схлопывания дублей).
+      required: [source, name, kind, srvr, ref, file_path, ws_url, folder, guid, order_in_list, app, version_hint, profiles]
+      properties:
+        source:
+          type: string
+          enum: [common, user]
+        name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/OnecBaseKind"
+        srvr:
+          type: string
+        ref:
+          type: string
+        file_path:
+          type: string
+          description: Каталог файловой базы как записан в списке; для других типов пусто.
+        ws_url:
+          type: string
+        folder:
+          type: string
+        guid:
+          type: string
+        order_in_list:
+          type: integer
+        app:
+          type: string
+        version_hint:
+          type: string
+        profiles:
+          type: integer
+          minimum: 1
+          description: В скольких профилях пользователей запись найдена (для `common` — 1).
+
+    OnecMachineBases:
+      type: object
+      required: [state, items]
+      properties:
+        state:
+          $ref: "#/components/schemas/OnecBasesState"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecMachineBase"
+
+    OnecFoundName:
+      type: object
+      required: [name, machines]
+      properties:
+        name:
+          type: string
+        machines:
+          type: integer
+          minimum: 1
+
+    OnecFoundBase:
+      type: object
+      description: Найденная база — группа записей по ключу.
+      required: [key, kind, srvr, ref, file_path, ws_url, names, machines, sources, guids, client_server, in_catalog]
+      properties:
+        key:
+          type: string
+          description: Ключ группы; передаётся как есть в `found/machines` и `from-found`.
+        kind:
+          $ref: "#/components/schemas/OnecBaseKind"
+        srvr:
+          type: string
+        ref:
+          type: string
+        file_path:
+          type: string
+        ws_url:
+          type: string
+        names:
+          type: array
+          description: Варианты названий, чаще встречающиеся — раньше.
+          items:
+            $ref: "#/components/schemas/OnecFoundName"
+        machines:
+          type: integer
+          minimum: 1
+        sources:
+          type: array
+          items:
+            type: string
+            enum: [common, user]
+        guids:
+          type: array
+          items:
+            type: string
+        client_server:
+          type: boolean
+          description: Клиент-серверная база (`kind = server`); остальные в каталог по умолчанию не предлагаются.
+        in_catalog:
+          type: boolean
+          description: Такая база уже есть в каталоге (клиент-серверная с тем же сервером и именем).
+
+    OnecCollection:
+      type: object
+      description: Итог сбора по машинам реестра на сейчас.
+      required: [running, machines_total, machines_ok, machines_error, machines_no_data, last_collected_at]
+      properties:
+        running:
+          type: boolean
+          description: Сбор со всех машин идёт.
+        machines_total:
+          type: integer
+          minimum: 0
+        machines_ok:
+          type: integer
+          minimum: 0
+          description: Машин, у которых сохранён снимок и последний сбор удался.
+        machines_error:
+          type: integer
+          minimum: 0
+          description: Машин, у которых последний сбор не удался.
+        machines_no_data:
+          type: integer
+          minimum: 0
+          description: Машин без снимка и без ошибки (не опрашивались или пропущены — офлайн, нет 1С).
+        last_collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+
+    FoundOnecBaseList:
+      type: object
+      required: [collection, items, next_cursor]
+      properties:
+        collection:
+          $ref: "#/components/schemas/OnecCollection"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecFoundBase"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+
+    FoundOnecBaseMachine:
+      type: object
+      required: [id, name, ip, group, sources]
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        name:
+          type: string
+        ip:
+          type: string
+        group:
+          type: [string, "null"]
+          x-go-type: "*string"
+        sources:
+          type: array
+          items:
+            type: string
+            enum: [common, user]
+
+    FoundOnecBaseMachineList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FoundOnecBaseMachine"
+
+    OnecBaseCatalogItem:
+      type: object
+      required: [id, name, kind, srvr, ref, folder, order_in_list, guid, enabled, machines_found, created_at, updated_at, created_by]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [server]
+        srvr:
+          type: string
+        ref:
+          type: string
+        folder:
+          type: string
+        order_in_list:
+          type: integer
+        guid:
+          type: string
+        enabled:
+          type: boolean
+        machines_found:
+          type: integer
+          minimum: 0
+          description: На скольких машинах найдена такая база (по последним снимкам).
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        created_by:
+          type: string
+
+    OnecBaseCatalogList:
+      type: object
+      required: [items, limit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBaseCatalogItem"
+        limit:
+          type: integer
+          description: Предел числа записей каталога.
+
+    OnecBaseCreate:
+      type: object
+      required: [name, srvr, ref]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        srvr:
+          type: string
+          minLength: 1
+          maxLength: 200
+        ref:
+          type: string
+          minLength: 1
+          maxLength: 100
+        folder:
+          type: string
+          maxLength: 100
+        order_in_list:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        enabled:
+          type: boolean
+
+    OnecBasePatch:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        srvr:
+          type: string
+          minLength: 1
+          maxLength: 200
+        ref:
+          type: string
+          minLength: 1
+          maxLength: 100
+        folder:
+          type: string
+          maxLength: 100
+        order_in_list:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        enabled:
+          type: boolean
+
+    OnecBaseFromFound:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 600
+        name:
+          type: string
+          maxLength: 100
+        folder:
+          type: string
+          maxLength: 100

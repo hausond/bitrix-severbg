@@ -20,6 +20,11 @@ const (
 	OpCheckOnec Operation = "checkOnec"
 	// OpUpdateOnec — задача обновления платформы 1С на машине (шаг 10.16b, запись на машине).
 	OpUpdateOnec Operation = "updateMachineOnec"
+	// Каталог баз 1С (шаг 10.17a).
+	OpCreateOnecBase          Operation = "createOnecBase"
+	OpCreateOnecBaseFromFound Operation = "createOnecBaseFromFound"
+	OpUpdateOnecBase          Operation = "updateOnecBase"
+	OpDeleteOnecBase          Operation = "deleteOnecBase"
 )
 
 // Действия в журнале аудита.
@@ -48,9 +53,15 @@ const (
 	ActionOneCAutoPaused = "onec.auto_check_paused"
 	// Обновление платформы 1С (шаг 10.16b): «начато» до выполнения и результат после — актор, машина, версия, режим,
 	// код результата, id задачи; без путей, учётных данных и логов. Проверка готовности (чтение) в аудит не пишется.
-	ActionOneCUpdate    = "onec.update"
-	ActionInstallKey    = "machine.install_key"
-	ActionForgetHostKey = "machine.forget_host_key"
+	ActionOneCUpdate = "onec.update"
+	ActionInstallKey = "machine.install_key"
+	// Базы 1С (шаг 10.17a): сбор со списков на машине (чтение; результат и код причины) и правки каталога баз (имена
+	// полей, без значений).
+	ActionOneCBasesCollect = "machine.onec_bases_collect"
+	ActionOneCBaseCreate   = "onec_base.create"
+	ActionOneCBaseUpdate   = "onec_base.update"
+	ActionOneCBaseDelete   = "onec_base.delete"
+	ActionForgetHostKey    = "machine.forget_host_key"
 )
 
 // Результат действия в журнале аудита.

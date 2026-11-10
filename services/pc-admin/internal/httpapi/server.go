@@ -43,6 +43,17 @@ type Store interface {
 	ListSoftware(ctx context.Context, machineID string) ([]domain.SoftwareItem, error)
 	SoftwareVersions(ctx context.Context) ([]domain.SoftwareVersionRow, map[string]int, error)
 	SoftwareMachines(ctx context.Context, name string, version *string) ([]domain.SoftwareMachine, error)
+	// Базы 1С (шаг 10.17a): снимки машин, сводка найденных и каталог баз.
+	GetOneCBasesState(ctx context.Context, machineID string) (domain.OneCBasesState, error)
+	ListMachineOneCBases(ctx context.Context, machineID string) ([]domain.OneCBase, error)
+	ListAllOneCBases(ctx context.Context) ([]domain.FoundRow, error)
+	FoundBaseMachines(ctx context.Context, key string) ([]domain.FoundMachine, error)
+	OneCBasesCollectionSummary(ctx context.Context) (store.OneCBasesCollection, error)
+	OneCBaseMachineCounts(ctx context.Context) (map[string]int, error)
+	ListOneCBaseCatalog(ctx context.Context) ([]domain.OneCBaseCatalogItem, error)
+	CreateOneCBaseCatalog(ctx context.Context, c domain.OneCBaseCatalogItem, a domain.AuditRecord) error
+	UpdateOneCBaseCatalog(ctx context.Context, id string, p domain.OneCBasePatch, now time.Time, a domain.AuditRecord) (domain.OneCBaseCatalogItem, error)
+	DeleteOneCBaseCatalog(ctx context.Context, id string, now time.Time, a domain.AuditRecord) error
 	// Порты и брандмауэр (этап б, часть 1): чтение сохранённых снимков.
 	GetPortsState(ctx context.Context, machineID string) (domain.PortsState, error)
 	ListPorts(ctx context.Context, machineID string) ([]domain.PortEntry, error)
@@ -64,6 +75,10 @@ type Remote interface {
 	// RefreshSoftware и RefreshAllSoftware опрашивают установленное ПО (команда чтения, этап г).
 	RefreshSoftware(ctx context.Context, who remote.Who, m domain.Machine) (domain.SoftwareState, error)
 	RefreshAllSoftware(who remote.Who) (int, error)
+	// Базы 1С (шаг 10.17a): сбор списков с машин (чтение).
+	CollectOneCBases(ctx context.Context, who remote.Who, m domain.Machine) (domain.OneCBasesState, error)
+	CollectAllOneCBases(who remote.Who) (int, error)
+	OneCBasesRunning() bool
 	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
 	// Порты и брандмауэр (этап б, часть 1): опросы (чтение) и команды записи.
 	RefreshPorts(ctx context.Context, who remote.Who, m domain.Machine) (domain.PortsState, error)

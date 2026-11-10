@@ -75,6 +75,12 @@ type sshFixture struct {
 	sw     []byte
 	swGate chan struct{}
 	swRuns atomic.Int64
+	// Базы 1С (шаг 10.17a): basesOut — вывод onec_bases_collect (пусто — basesDefault), basesFail — скрипт завершается
+	// ошибкой, basesGate — не nil: ждёт закрытия, basesRuns — сколько раз скрипт запускали.
+	basesOut  string
+	basesFail bool
+	basesGate chan struct{}
+	basesRuns atomic.Int64
 	// Порты и брандмауэр (шаг 10.14): ports — «слушающие точки» машин (nil — portsDefault), закрытие порта убирает
 	// точку; portsOut — готовый вывод скрипта вместо ports; fwOut — вывод firewall_rules (пусто — fwDefault);
 	// fwFail — скрипт firewall_rules завершается ошибкой; closeReply/startReply — ответ скриптов записи;
@@ -207,6 +213,20 @@ const softwareDefault = `{"items":[{"name":"Example Office","version":"16.0.1","
 	`{"name":"Пример Архиватор","version":"2.5","publisher":"ООО Пример","arch":32},` +
 	`{"name":"100% Free_Tool","version":"1","publisher":"","arch":64}]}`
 
+// basesDefault — вывод onec_bases_collect по умолчанию: выдуманные базы (две клиент-серверные, файловая).
+const basesDefault = `{"bases":[` +
+	`{"source":"common","name":"Бухгалтерия","srvr":"srv-1c:1541","ref":"buh_main","file":"","ws":"","folder":"/Бух","guid":"4b9e2c7a-1111-2222-3333-444455556666","order_in_list":2,"app":"","version":""},` +
+	`{"source":"user","name":"Бух","srvr":"SRV-1C:1541","ref":"BUH_MAIN","file":"","ws":"","folder":"","guid":"","order_in_list":2,"app":"","version":""},` +
+	`{"source":"user","name":"ЗУП","srvr":"srv-1c:1541","ref":"zup","file":"","ws":"","folder":"","guid":"","order_in_list":5,"app":"","version":""},` +
+	`{"source":"user","name":"Локальная","srvr":"","ref":"","file":"D:\\Bases\\Demo","ws":"","folder":"","guid":"","order_in_list":0,"app":"","version":""}` +
+	`],"user_profiles_with_list":2,"common_lists_found":1,"unsupported_common_paths":0,"dropped_sensitive_keys":2}`
+
+func (s *sshFixture) setBases(out string, fail bool, gate chan struct{}) {
+	s.mu.Lock()
+	s.basesOut, s.basesFail, s.basesGate = out, fail, gate
+	s.mu.Unlock()
+}
+
 func (s *sshFixture) setSoftware(out string, gate chan struct{}) {
 	s.mu.Lock()
 	s.sw, s.swGate = nil, gate
@@ -270,6 +290,21 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 			sw = []byte(softwareDefault)
 		}
 		return sshxtest.Reply{Stdout: append([]byte("noise before\n"), append(sw, '\n')...)}
+	case strings.Contains(script, "# catalog:onec_bases_collect"):
+		s.basesRuns.Add(1)
+		s.mu.Lock()
+		bout, bfail, bgate := s.basesOut, s.basesFail, s.basesGate
+		s.mu.Unlock()
+		if bgate != nil {
+			<-bgate
+		}
+		if bfail {
+			return sshxtest.Reply{Exit: 5, Stderr: []byte("Access is denied" + string(nl))}
+		}
+		if bout == "" {
+			bout = basesDefault
+		}
+		return sshxtest.Reply{Stdout: []byte(noiseLine + bout + string(nl))}
 	case strings.Contains(script, "# catalog:ports_listening"):
 		s.portsRuns.Add(1)
 		s.portsMu.Lock()

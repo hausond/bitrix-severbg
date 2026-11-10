@@ -136,3 +136,47 @@ func (j jsonResponse) VisitGetMachineOnecUpdateResponse(w http.ResponseWriter) e
 
 // VisitListOnecUpdatesResponse пишет ответ.
 func (j jsonResponse) VisitListOnecUpdatesResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// Базы 1С (шаг 10.17a).
+
+// VisitListMachineOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitListMachineOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRefreshMachineOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitRefreshMachineOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRefreshAllOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitRefreshAllOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListFoundOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitListFoundOnecBasesResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListFoundOnecBaseMachinesResponse пишет ответ.
+func (j jsonResponse) VisitListFoundOnecBaseMachinesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListOnecBaseCatalogResponse пишет ответ.
+func (j jsonResponse) VisitListOnecBaseCatalogResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitCreateOnecBaseResponse пишет ответ.
+func (j jsonResponse) VisitCreateOnecBaseResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCreateOnecBaseFromFoundResponse пишет ответ.
+func (j jsonResponse) VisitCreateOnecBaseFromFoundResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitUpdateOnecBaseResponse пишет ответ.
+func (j jsonResponse) VisitUpdateOnecBaseResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitDeleteOnecBaseResponse пишет ответ.
+func (j jsonResponse) VisitDeleteOnecBaseResponse(w http.ResponseWriter) error { return j.visit(w) }
