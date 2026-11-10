@@ -257,6 +257,21 @@ h2.sec .hintwrap{margin-left:auto}
 [data-theme="light"] .overlay{background:rgba(30,30,45,.28)}
 .modal{width:min(760px,96vw);background:var(--card);border:1px solid var(--line-strong);border-radius:12px;
   padding:20px 22px;box-shadow:var(--shadow)}
+.overlay.overlay-wide{padding:28px 28px}
+.overlay.overlay-wide .modal{width:100%;max-width:none;border-radius:16px;padding:24px 28px;
+  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.04);animation:pcFloat .22s ease-out}
+@keyframes pcFloat{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+details.spoiler{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02);overflow:hidden}
+details.spoiler>summary{display:flex;align-items:center;gap:12px;padding:12px 16px;cursor:pointer;list-style:none;user-select:none}
+details.spoiler>summary::-webkit-details-marker{display:none}
+details.spoiler>summary:hover{background:rgba(255,255,255,.035)}
+details.spoiler>summary::before{content:"";width:8px;height:8px;flex:none;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);
+  transform:rotate(-45deg);transition:transform .18s}
+details.spoiler[open]>summary::before{transform:rotate(45deg)}
+details.spoiler[open]>summary{border-bottom:1px solid var(--line)}
+details.spoiler>summary b{font-size:14px}
+details.spoiler>summary .sp{flex:1}
+details.spoiler>.spoiler-body{padding:12px 16px 16px}
 .modal-h{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
 .modal-h h2.sec{margin:0;font-size:15px}
 .modal-meta{font-size:12.5px;color:var(--mut);margin-bottom:6px}
@@ -3593,16 +3608,18 @@ async function pcFwRefresh(btn,id){
 }
 
 /* ---- карточка машины ---- */
-function pcShowModal(html){
+function pcShowModal(html,wide){
   document.getElementById('pcModalBox').innerHTML=html;
-  document.getElementById('pcModal').style.display='flex';
+  const ov=document.getElementById('pcModal');
+  ov.classList.toggle('overlay-wide',!!wide);
+  ov.style.display='flex';
 }
 function pcCloseModal(){document.getElementById('pcModal').style.display='none'}
 
 async function pcOpenMachine(id){
   const m=PC_MACHINES.find(x=>x.id===id);
   if(!m)return;
-  pcShowModal('<div class="empty">Загрузка…</div>');
+  pcShowModal('<div class="empty">Загрузка…</div>',true);
   const st=await pcCall('/api/v1/pcadmin/machines/'+id+'/status',null,false);
   if(!st){pcCloseModal();return}
   const s=st.system;
@@ -3643,15 +3660,15 @@ async function pcOpenMachine(id){
     <div class="modal-meta">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)} (${esc(pcAgo(st.collected_at))}) · отвечала: ${pcTime(m.last_online_at)}</div>
     ${m.poll_paused_reason?'<div class="hint" data-no-collapse="1" style="color:var(--warn)">'+esc(PC_PAUSE_HINT[m.poll_paused_reason]||'Автоопрос этой машины остановлен.')+'</div>':''}
     ${body}
-    <div id="pc-sw-block" style="margin-top:14px">
+    <details class="spoiler" id="pc-sw-block">
+      <summary><b>Программы</b><span class="sp"></span><span class="mut" id="pcSwInfo"></span></summary>
+      <div class="spoiler-body">
       <div class="toolbar">
-        <b>Программы</b>
         <input type="search" id="pcSwFilter" placeholder="фильтр по названию" style="max-width:260px" oninput="pcSwFilterRows()">
         <span class="sp"></span>
-        <span class="mut" id="pcSwInfo"></span>
         <button class="sm sec" onclick="pcSwRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить список</button>
       </div>
-      <div class="tablebox">
+      <div class="tablebox" style="max-height:60vh;overflow:auto">
         <table>
           <thead>
             <tr>
@@ -3664,15 +3681,16 @@ async function pcOpenMachine(id){
           <tbody id="pcSwRows"></tbody>
         </table>
       </div>
-    </div>
-    <div id="pc-ports-block" style="margin-top:14px">
+      </div>
+    </details>
+    <details class="spoiler" id="pc-ports-block">
+      <summary><b>Открытые порты</b><span class="sp"></span><span class="mut" id="pcPortInfo"></span></summary>
+      <div class="spoiler-body">
       <div class="toolbar">
-        <b>Открытые порты</b>
         <input type="search" id="pcPortFilter" placeholder="порт, процесс или служба" style="max-width:220px" oninput="pcPortsDebounce(${jsArg(m.id)})">
         <select id="pcPortFProto" title="Протокол" onchange="pcPortsLoad(${jsArg(m.id)},true)"><option value="">TCP и UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select>
         <select id="pcPortFScope" title="Область" onchange="pcPortsLoad(${jsArg(m.id)},true)"><option value="">любая область</option><option value="all">все интерфейсы</option><option value="loopback">только localhost</option><option value="specific">один интерфейс</option></select>
         <span class="sp"></span>
-        <span class="mut" id="pcPortInfo"></span>
         <button class="sm sec" onclick="pcPortsRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить порты</button>
       </div>
       <div class="hint" data-no-collapse="1" id="pcPortAction" style="margin:4px 0"></div>
@@ -3695,16 +3713,17 @@ async function pcOpenMachine(id){
       <div class="toolbar" style="margin:8px 0 0">
         <button class="sec sm" id="pcPortsMore" style="display:none" onclick="pcPortsLoad(${jsArg(m.id)},false)">Показать ещё</button>
       </div>
-    </div>
-    <div id="pc-fw-block" style="margin-top:14px">
+      </div>
+    </details>
+    <details class="spoiler" id="pc-fw-block">
+      <summary><b>Брандмауэр Windows</b><span class="mut">(только просмотр)</span><span class="sp"></span><span class="mut" id="pcFwInfo"></span></summary>
+      <div class="spoiler-body">
       <div class="toolbar">
-        <b>Брандмауэр Windows</b> <span class="mut">(только просмотр)</span>
         <input type="search" id="pcFwFilter" placeholder="название, группа или программа" style="max-width:220px" oninput="pcFwDebounce(${jsArg(m.id)})">
         <select id="pcFwDir" title="Направление" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">любое направление</option><option value="inbound">входящие</option><option value="outbound">исходящие</option></select>
         <select id="pcFwAct" title="Действие" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">любое действие</option><option value="allow">разрешить</option><option value="block">блокировать</option></select>
         <select id="pcFwEn" title="Состояние" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">включённые и выключенные</option><option value="true">только включённые</option><option value="false">только выключенные</option></select>
         <span class="sp"></span>
-        <span class="mut" id="pcFwInfo"></span>
         <button class="sm sec" onclick="pcFwRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить правила</button>
       </div>
       <div id="pcFwProfiles" style="margin:4px 0 6px;display:flex;gap:8px;flex-wrap:wrap"></div>
@@ -3728,7 +3747,8 @@ async function pcOpenMachine(id){
         <button class="sec sm" id="pcFwMore" style="display:none" onclick="pcFwLoad(${jsArg(m.id)},false)">Показать ещё</button>
       </div>
       <div class="hint" data-no-collapse="1">Правила брандмауэра только показываются: сервис их не создаёт и не меняет. Для чтения нужны права администратора на машине; без них опрос завершится ошибкой, а прежний список останется.</div>
-    </div>
+      </div>
+    </details>
     <div class="toolbar" style="margin-top:14px">
       <button class="sm" onclick="pcRefreshFromModal(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Опросить сейчас</button>
       ${keyBtn}
@@ -3736,7 +3756,7 @@ async function pcOpenMachine(id){
       <span class="sp"></span>
       <button class="sm sec" onclick="pcOpenForm(${jsArg(m.id)})">Изменить</button>
       <button class="sm danger" onclick="pcDelete(${jsArg(m.id)})">Удалить из реестра</button>
-    </div>`);
+    </div>`,true);
   PC_ROLLBACK=null;
   pcSwForMachine(id);
   pcPortsLoad(id,true);
