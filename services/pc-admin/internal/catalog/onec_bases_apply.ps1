@@ -62,7 +62,8 @@ function Test-ListPath([string]$Path) {
 }
 
 function Get-Bom([byte[]]$B) {
-    if ($B.Length -ge 2 -and (($B[0] -eq 0xFF -and $B[1] -eq 0xFE) -or ($B[0] -eq 0xFE -and $B[1] -eq 0xFF))) { return 'utf16' }
+    if ($B.Length -ge 2 -and $B[0] -eq 0xFF -and $B[1] -eq 0xFE) { return 'utf16le' }
+    if ($B.Length -ge 2 -and $B[0] -eq 0xFE -and $B[1] -eq 0xFF) { return 'utf16be' }
     if ($B.Length -ge 3 -and $B[0] -eq 0xEF -and $B[1] -eq 0xBB -and $B[2] -eq 0xBF) { return 'utf8_bom' }
     return 'none'
 }
@@ -83,12 +84,17 @@ function Write-Atomic([string]$Path, [byte[]]$Bytes) {
     } finally { if ([System.IO.File]::Exists($tmp)) { [System.IO.File]::Delete($tmp) } }
 }
 
-# Разбор 1cestart.cfg по байтам: индексы строк CommonInfoBases. Кодировка UTF-8 (с BOM или без); UTF-16 не поддерживается.
+# Разбор 1cestart.cfg по байтам: индексы строк CommonInfoBases. Кодировка UTF-8 (с BOM или без) и UTF-16 LE с BOM (так пишет сама 1С); UTF-16 BE не поддерживается.
 function Get-CfgInfo([byte[]]$Bytes) {
     $bom = Get-Bom $Bytes
     $start = 0
     if ($bom -eq 'utf8_bom') { $start = 3 }
-    $text = $utf8.GetString($Bytes, $start, $Bytes.Length - $start)
+    $enc = $utf8
+    if ($bom -eq 'utf16le' -or $bom -eq 'utf16be') {
+        $start = 2
+        $enc = New-Object System.Text.UnicodeEncoding(($bom -eq 'utf16be'), $false)
+    }
+    $text = $enc.GetString($Bytes, $start, $Bytes.Length - $start)
     $lines = New-Object System.Collections.ArrayList
     $pos = 0
     while ($pos -lt $text.Length) {
@@ -99,7 +105,7 @@ function Get-CfgInfo([byte[]]$Bytes) {
         [void]$lines.Add(@{ raw = $raw; body = $body; common = ($body.Trim([char]0xFEFF) -match '^\s*CommonInfoBases\s*=') })
         $pos = $next
     }
-    return @{ bom = $bom; start = $start; text = $text; lines = $lines }
+    return @{ bom = $bom; start = $start; text = $text; lines = $lines; enc = $enc }
 }
 
 function Split-Paths([string]$Value) {
@@ -131,7 +137,7 @@ function Remove-OurPath([string]$Cfg, [string]$Arch, [string]$Backup) {
         $bytes = Read-Plain $Cfg
         if ($null -eq $bytes) { return $false }
         $info = Get-CfgInfo $bytes
-        if ($info.bom -eq 'utf16') { return $false }
+        if ($info.bom -eq 'utf16be') { return $false }
         $out = New-Object System.Text.StringBuilder
         $changed = $false
         $kept = 0
@@ -158,8 +164,8 @@ function Remove-OurPath([string]$Cfg, [string]$Arch, [string]$Backup) {
             [System.IO.File]::Delete($marker)
         } else {
             $bom = [byte[]]@()
-            if ($info.bom -eq 'utf8_bom') { $bom = [byte[]]@(0xEF, 0xBB, 0xBF) }
-            Write-Atomic $Cfg ([byte[]]($bom + [byte[]]$utf8.GetBytes($out.ToString())))
+            if ($info.bom -eq 'utf8_bom') { $bom = [byte[]]@(0xEF, 0xBB, 0xBF) } elseif ($info.bom -eq 'utf16le') { $bom = [byte[]]@(0xFF, 0xFE) }
+            Write-Atomic $Cfg ([byte[]]($bom + [byte[]]$info.enc.GetBytes($out.ToString())))
         }
         return $true
     } catch { return $false }
@@ -201,7 +207,7 @@ function Invoke-Main {
             $plan.action = 'create'
         } else {
             $info = Get-CfgInfo $bytes
-            if ($info.bom -eq 'utf16') { return Out-Result 'cfg_unsupported_encoding' @{ confs = $confs.Count } }
+            if ($info.bom -eq 'utf16be') { return Out-Result 'cfg_unsupported_encoding' @{ confs = $confs.Count } }
             $commons = @($info.lines | Where-Object { $_.common })
             if ($commons.Count -eq 0) {
                 $plan.action = 'append'
@@ -241,15 +247,16 @@ function Invoke-Main {
         if ($plan.action -eq 'none') { continue }
         $line = 'CommonInfoBases=' + $listPath
         if ($plan.action -eq 'create') {
-            $new = [byte[]](@(0xEF, 0xBB, 0xBF) + [byte[]]$utf8.GetBytes($line + $crlf))
+            $new = [byte[]](@(0xFF, 0xFE) + [byte[]][System.Text.Encoding]::Unicode.GetBytes($line + $crlf))
             [System.IO.File]::WriteAllBytes((Join-Path $backup ('1cestart.' + $plan.arch + '.created')), [byte[]]@())
         } else {
             $orig = Join-Path $backup ('1cestart.' + $plan.arch + '.cfg.orig')
             if (-not [System.IO.File]::Exists($orig)) { [System.IO.File]::WriteAllBytes($orig, $plan.bytes) }
             $eol = Get-Eol $plan.info
+            $enc = $plan.info.enc
             $tail = [byte[]]@()
-            if ($plan.bytes.Length -gt 0 -and $plan.bytes[$plan.bytes.Length - 1] -ne 10) { $tail = [byte[]]$utf8.GetBytes($eol) }
-            $new = [byte[]]($plan.bytes + $tail + [byte[]]$utf8.GetBytes($line + $eol))
+            if ($plan.info.text.Length -gt 0 -and -not $plan.info.text.EndsWith("`n")) { $tail = [byte[]]$enc.GetBytes($eol) }
+            $new = [byte[]]($plan.bytes + $tail + [byte[]]$enc.GetBytes($line + $eol))
         }
         Write-Atomic $plan.cfg $new
         $cfgChanged++

@@ -135,7 +135,7 @@ func TestOnecBasesApply_FreshMachine_CreatesFilesAndIsIdempotent(t *testing.T) {
 		t.Error("ожидается UTF-8 с BOM без отключённой базы")
 	}
 	cfg := readFile(t, filepath.Join(f.x64, "1cestart.cfg"))
-	if wantCfg := append([]byte{0xEF, 0xBB, 0xBF}, []byte("CommonInfoBases="+f.list+"\r\n")...); !bytes.Equal(cfg, wantCfg) {
+	if wantCfg := utf16le("CommonInfoBases=" + f.list + "\r\n"); !bytes.Equal(cfg, wantCfg) {
 		t.Errorf("cfg: %q", cfg)
 	}
 	if !exists(filepath.Join(f.backup, "1cestart.common.created")) {
@@ -246,9 +246,32 @@ func TestOnecBasesApply_RefusalsChangeNothing(t *testing.T) {
 	}
 }
 
-func TestOnecBasesApply_UTF16CfgRefused(t *testing.T) {
+func TestOnecBasesApply_UTF16LECfgEditedKeepingEncoding(t *testing.T) {
 	f := newApplyFixture(t, false)
-	cfg := utf16le("Key=1\r\n")
+	orig := utf16le("InstalledLocation=C:\\Program Files\\1cv8\r\nKey=Значение")
+	if err := os.WriteFile(filepath.Join(f.x64, "1cestart.cfg"), orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := runBasesScript(t, OnecBasesApply.Script, f, applyParams(t, f, testCatalog()))
+	if res.Status != "ok" || !res.Verified || res.CfgChanged != 1 {
+		t.Fatalf("%+v", res)
+	}
+	want := append(append([]byte{}, orig...), utf16le("\r\nCommonInfoBases=" + f.list + "\r\n")[2:]...)
+	if got := readFile(t, filepath.Join(f.x64, "1cestart.cfg")); !bytes.Equal(got, want) {
+		t.Errorf("UTF-16 LE cfg: исходные байты и одна строка в конце:\n%x\n%x", got, want)
+	}
+	// Откат убирает только нашу строку и сохраняет кодировку.
+	if res := runBasesScript(t, OnecBasesRemove.Script, f, map[string]any{"list_path": f.list}); res.Status != "ok" || !res.Verified || res.CfgChanged != 1 {
+		t.Fatalf("откат: %+v", res)
+	}
+	if got := readFile(t, filepath.Join(f.x64, "1cestart.cfg")); !bytes.Equal(got, append(append([]byte{}, orig...), utf16le("\r\n")[2:]...)) {
+		t.Errorf("cfg после отката: %x", got)
+	}
+}
+
+func TestOnecBasesApply_UTF16BECfgRefused(t *testing.T) {
+	f := newApplyFixture(t, false)
+	cfg := []byte{0xFE, 0xFF, 0x00, 'K', 0x00, '=', 0x00, '1'}
 	if err := os.WriteFile(filepath.Join(f.x64, "1cestart.cfg"), cfg, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +308,7 @@ func TestOnecBasesApply_LegacyConfLineIsRemoved_ForeignKept(t *testing.T) {
 	if got := string(readFile(t, filepath.Join(f.leg86, "1cestart.cfg"))); got != "A=1\r\nCommonInfoBases=C:\\keep\\a.v8i\r\n" {
 		t.Errorf("чужое в conf должно остаться: %q", got)
 	}
-	if !bytes.Contains(readFile(t, filepath.Join(f.x64, "1cestart.cfg")), []byte("CommonInfoBases="+f.list)) {
+	if !bytes.Contains(readFile(t, filepath.Join(f.x64, "1cestart.cfg")), utf16le("CommonInfoBases=" + f.list)[2:]) {
 		t.Error("в общей папке строки нет")
 	}
 	// Чужой путь в conf не трогается и не мешает.
