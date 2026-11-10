@@ -36,6 +36,9 @@ var portCloseScript string
 //go:embed service_start.ps1
 var serviceStartScript string
 
+//go:embed onec_bases_collect.ps1
+var onecBasesCollectScript string
+
 // Kind — тип команды.
 type Kind string
 
@@ -117,6 +120,13 @@ var (
 		Description: "запустить службу по имени (откат остановки)",
 		Params:      []ParamSpec{{Name: ParamServiceName, Description: "имя службы", Validate: validateService}},
 		Script:      serviceStartScript, Timeout: MaxCommandTimeout,
+	}
+	// OnecBasesCollect — списки баз 1С, прописанные на машине (шаг 10.17a): общий список из CommonInfoBases и личные
+	// ibases.v8i профилей. Только чтение; логины и пароли отбрасываются на машине.
+	OnecBasesCollect = Command{
+		Name: "onec_bases_collect", Kind: Read,
+		Description: "списки баз 1С на машине: общий список (CommonInfoBases) и личный ibases.v8i профилей (белый список полей, без логинов и паролей, без имён профилей)",
+		Script:      onecBasesCollectScript, Timeout: 45 * time.Second, MaxOutput: domain.MaxOneCBasesOutput,
 	}
 	// SoftwareInventory — список установленных программ из реестра, только чтение (этап г).
 	SoftwareInventory = Command{
@@ -200,7 +210,7 @@ func validateServiceOrEmpty(v string) (string, error) {
 // All возвращает команды каталога, упорядоченные по имени.
 func All() []Command {
 	cmds := []Command{SystemStatus, InstallServiceKey, SoftwareInventory, PortsListening, FirewallRules, PortClose, ServiceStart,
-		OnecPreflight, OnecStage, OnecInstallStart, OnecJobStatus, OnecCleanup}
+		OnecPreflight, OnecStage, OnecInstallStart, OnecJobStatus, OnecCleanup, OnecBasesCollect, OnecBasesVerify, OnecBasesApply, OnecBasesRemove}
 	sort.Slice(cmds, func(i, j int) bool { return cmds[i].Name < cmds[j].Name })
 	return cmds
 }

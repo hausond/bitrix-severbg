@@ -1183,6 +1183,12 @@ h2.sec .hintwrap{margin-left:auto}
       <div id="ocRef" style="margin-bottom:12px"></div>
       <div id="ocBanner"></div>
       <div class="kpi" id="ocKpi" style="margin-bottom:16px"></div>
+      <div class="toolbar" id="ocTabs">
+        <button type="button" class="sm" id="ocTabHave" onclick="ocSection('have')">Есть 1С</button>
+        <button type="button" class="sec sm" id="ocTabNone" onclick="ocSection('none')">Нет 1С</button>
+        <button type="button" class="sec sm" id="ocTabBases" onclick="ocSection('bases')">Базы</button>
+      </div>
+      <div id="ocHave">
       <div class="toolbar">
         <select id="ocStatus" title="Статус" onchange="ocLoad()">
           <option value="">все статусы</option>
@@ -1216,6 +1222,140 @@ h2.sec .hintwrap{margin-left:auto}
         </table>
       </div>
       <div class="hint" data-no-collapse="1">Версия 1С определяется по списку установленного ПО машины. Обменка читается только на чтение. «Обновить» ставит эталонную версию рядом со старыми (старые не удаляются); дистрибутив копируется на машину с обменки и проверяется по контрольным суммам; автоматической перезагрузки нет.</div>
+      </div>
+      <div id="ocBasesBox" style="display:none">
+        <h2 class="sec" style="margin-top:4px">Найденные на ПК</h2>
+        <div class="toolbar">
+          <button type="button" class="sm" id="ocbCollect" onclick="ocbCollectAll(this)">Собрать базы со всех ПК с 1С</button>
+          <select id="ocbKind" title="Тип" onchange="ocbLoad()"><option value="">все типы</option><option value="server">клиент-серверные</option><option value="file">файловые</option><option value="web">веб</option><option value="other">прочие</option></select>
+          <input type="search" id="ocbQuery" placeholder="Название, сервер или база" style="max-width:260px" onkeydown="if(event.key==='Enter')ocbLoad()">
+          <span class="sp"></span>
+          <span class="mut" id="ocbInfo"></span>
+        </div>
+        <div class="hint" data-no-collapse="1">Списки баз читаются с машин только на чтение: из общего списка и из пользовательского файла списка баз 1С. Строки подключения хранятся без логинов и паролей; имена профилей Windows не сохраняются. Сбор запускается вручную.</div>
+        <div class="tablebox">
+          <table>
+            <thead>
+              <tr>
+                <th>Название</th>
+                <th>Сервер</th>
+                <th>База</th>
+                <th style="width:110px">Тип</th>
+                <th style="width:80px">Машин</th>
+                <th style="width:130px">Действие</th>
+              </tr>
+            </thead>
+            <tbody id="ocbRows"><tr><td colspan="6" class="empty">Загрузка…</td></tr></tbody>
+          </table>
+        </div>
+        <h2 class="sec" style="margin-top:20px">Каталог баз</h2>
+        <div class="toolbar">
+          <button type="button" class="sm" onclick="ocbEdit(null)">Добавить вручную</button>
+          <span class="sp"></span>
+          <span class="mut" id="ocbCatInfo"></span>
+        </div>
+        <div class="tablebox">
+          <table>
+            <thead>
+              <tr>
+                <th>Название</th>
+                <th>Сервер</th>
+                <th>База</th>
+                <th style="width:150px">Папка</th>
+                <th style="width:80px">Порядок</th>
+                <th style="width:110px">Найдена на ПК</th>
+                <th style="width:170px">Действие</th>
+              </tr>
+            </thead>
+            <tbody id="ocbCatRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+          </table>
+        </div>
+        <h2 class="sec" style="margin-top:20px">Назначение баз по машинам</h2>
+        <div id="ocbAsgBox">
+          <div class="toolbar">
+            <select id="ocbAsgGroup" title="Группа" style="max-width:240px" onchange="ocbAsgLoad()"><option value="">все группы</option></select>
+            <input type="search" id="ocbAsgQuery" placeholder="Имя или IP" style="max-width:220px" onkeydown="if(event.key==='Enter')ocbAsgLoad()">
+            <select id="ocbAsgState" title="Состояние" onchange="ocbAsgLoad()">
+              <option value="">все состояния</option>
+              <option value="never">не применялось</option>
+              <option value="pending">ожидает применения</option>
+              <option value="applied">применено</option>
+              <option value="drift">расхождение с ПК</option>
+              <option value="failed">ошибка применения</option>
+              <option value="blocked">заблокировано</option>
+            </select>
+            <span class="sp"></span>
+            <span class="mut" id="ocbAsgInfo"></span>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="sm sec" id="ocbAsgBulkAssign" disabled onclick="ocbAsgBulk()">Назначить базы…</button>
+            <button type="button" class="sm" id="ocbAsgBulkApply" disabled onclick="ocbAsgApplySelected()">Применить на ПК</button>
+            <button type="button" class="sm sec" id="ocbAsgApplyDrift" disabled onclick="ocbAsgApplyDrift()">Применить на всех с расхождением</button>
+            <span class="mut" id="ocbAsgSel"></span>
+          </div>
+          <div class="tablebox">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:32px"><input type="checkbox" id="ocbAsgAll" title="Выбрать все" onchange="ocbAsgToggleAll(this.checked)"></th>
+                  <th>Машина</th>
+                  <th style="width:120px">IP</th>
+                  <th style="width:150px">Группа</th>
+                  <th>Назначенные базы</th>
+                  <th style="width:200px">Состояние</th>
+                  <th style="width:340px">Действие</th>
+                </tr>
+              </thead>
+              <tbody id="ocbAsgRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="hint" data-no-collapse="1">Назначения хранятся в панели и ничего на ПК не пишут. «Применить» записывает на машину общий список баз (файл ibases.v8i) и строку CommonInfoBases в 1cestart.cfg платформы; личные списки пользователей не трогаются, 1С и ПК не перезапускаются. Логины и пароли баз в список не попадают. Применять можно только на машины с актуальной платформой 1С.</div>
+      </div>
+      <div id="ocNoneBox" style="display:none">
+        <div id="ocnPlate"></div>
+        <div class="kpi" id="ocnKpi" style="margin-bottom:12px"></div>
+        <div class="toolbar">
+          <select id="ocnGroup" title="Группа" style="max-width:240px" onchange="ocLoad()"><option value="">все группы</option></select>
+          <input type="search" id="ocnQuery" placeholder="Имя или IP" style="max-width:220px" onkeydown="if(event.key==='Enter')ocLoad()">
+          <label class="mut" style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" id="ocnOnline" onchange="ocLoad()">только онлайн</label>
+          <span class="sp"></span>
+          <span class="mut" id="ocnInfo"></span>
+        </div>
+        <div class="tablebox">
+          <table>
+            <thead>
+              <tr>
+                <th>Машина</th>
+                <th style="width:120px">IP</th>
+                <th style="width:150px">Группа</th>
+                <th style="width:90px">Онлайн</th>
+                <th style="width:200px">ОС</th>
+                <th style="width:170px">Данные ПО от</th>
+                <th style="width:170px">Действие</th>
+              </tr>
+            </thead>
+            <tbody id="ocnRows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="hint" data-no-collapse="1">Установка с нуля — только на машины, где по свежему списку ПО платформы 1С нет. Ставится эталонная версия; перед установкой на самом ПК проверяется, что 1С там действительно нет. Установка не настраивает список информационных баз, не вводит лицензии и ключи, не копирует ярлыки и шаблоны. Серверные ОС заблокированы. Автоматической перезагрузки нет. Массовой установки нет: только по одной машине.</div>
+      </div>
+      <h3 class="sec" style="margin-top:18px">Последние операции</h3>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:150px">Время</th>
+              <th>Машина</th>
+              <th style="width:110px">Тип</th>
+              <th style="width:110px">Версия</th>
+              <th style="width:180px">Состояние</th>
+              <th>Итог</th>
+            </tr>
+          </thead>
+          <tbody id="ocRecent"><tr><td colspan="6" class="empty">Загрузка…</td></tr></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -2281,7 +2421,7 @@ const OC_STATUS={
   no_data:['b-mut','Нет данных'],none:['b-mut','1С нет']
 };
 const OC_REASON={no_snapshot:'список ПО не собирался',reference_unknown:'эталон не определён'};
-let OC_INFO=null,OC_LOADING=false,OC_AGAIN=false;
+let OC_INFO=null,OC_LOADING=false,OC_AGAIN=false,OC_SECTION='have',OC_NONE_ITEMS=[];
 
 function ocReasonText(code){return OC_REASON[code]||PC_ERR_SHORT[code]||code||''}
 
@@ -2325,27 +2465,503 @@ function ocRenderInfo(){
   const tile=(st,val,label,color)=>'<div class="box" style="cursor:pointer" title="показать" onclick="ocSetStatus('+jsArg(st)+')"><div class="v"'
     +(color?' style="color:var(--'+color+')"':'')+'>'+(val==null?0:val)+'</div><div class="l">'+esc(label)+'</div></div>';
   kpi.innerHTML=tile('',sm.total,'Всего (с 1С)')+tile('current',sm.current,'Актуальная','ok')+tile('outdated',sm.outdated,'Устарела','err')
-    +tile('ahead',sm.ahead,'Новее эталона','warn')+tile('no_data',sm.no_data,'Нет данных','mut');
+    +tile('ahead',sm.ahead,'Новее эталона','warn')+tile('no_data',sm.no_data,'Нет данных','mut')+tile('none',sm.none,'Без 1С','mut');
 }
 
 function ocSetStatus(st){
+  if(st==='none'){ocSection('none');return}
   const sel=document.getElementById('ocStatus');
   if(sel)sel.value=st;
-  ocLoad();
+  OC_SECTION='have';
+  ocSection('have');
 }
 
 function ocFillGroups(items){
-  const sel=document.getElementById('ocGroup');
-  if(!sel)return;
-  const cur=sel.value;
-  const set=new Set(PC_GROUPS);
-  (PC_MACHINES||[]).forEach(m=>{if(m.group)set.add(m.group)});
-  items.forEach(m=>{if(m.group)set.add(m.group)});
-  if(cur)set.add(cur);
-  sel.textContent='';
-  sel.appendChild(pcOption('','все группы'));
-  Array.from(set).forEach(g=>sel.appendChild(pcOption(g,g)));
-  sel.value=cur;
+  ['ocGroup','ocnGroup'].forEach(sid=>{
+    const sel=document.getElementById(sid);
+    if(!sel)return;
+    const cur=sel.value;
+    const set=new Set(PC_GROUPS);
+    (PC_MACHINES||[]).forEach(m=>{if(m.group)set.add(m.group)});
+    items.forEach(m=>{if(m.group)set.add(m.group)});
+    if(cur)set.add(cur);
+    sel.textContent='';
+    sel.appendChild(pcOption('','все группы'));
+    Array.from(set).forEach(g=>sel.appendChild(pcOption(g,g)));
+    sel.value=cur;
+  });
+}
+
+/* Переключатель разделов вкладки «1С»: «Есть 1С» (обновление) и «Нет 1С» (установка с нуля). */
+function ocSection(s){
+  OC_SECTION=s==='none'?'none':(s==='bases'?'bases':'have');
+  const none=OC_SECTION==='none',bases=OC_SECTION==='bases';
+  const have=document.getElementById('ocHave'),nb=document.getElementById('ocNoneBox'),bb=document.getElementById('ocBasesBox');
+  if(have)have.style.display=(none||bases)?'none':'';
+  if(nb)nb.style.display=none?'':'none';
+  if(bb)bb.style.display=bases?'':'none';
+  const th=document.getElementById('ocTabHave'),tn=document.getElementById('ocTabNone'),tb2=document.getElementById('ocTabBases');
+  if(th)th.className=(none||bases)?'sec sm':'sm';
+  if(tn)tn.className=none?'sm':'sec sm';
+  if(tb2)tb2.className=bases?'sm':'sec sm';
+  if(bases){ocbLoad();ocbAsgLoad();return}
+  ocLoad();
+}
+
+/* ---- Базы 1С: найденные на ПК и каталог (шаг 10.17a; на машинах только чтение) ---- */
+const OCB_KIND={server:'клиент-серверная',file:'файловая',web:'веб',other:'прочая'};
+let OCB_FOUND=[],OCB_CAT=[],OCB_POLL=null,OCB_LOADING=false;
+function ocbErr(code){
+  return {validation_failed:'Проверьте значения полей.',base_key_taken:'База с таким сервером и именем уже есть в каталоге.',base_name_taken:'Название уже занято.',
+    base_catalog_full:'Каталог заполнен (не больше 50 баз).',found_base_not_found:'Группа не найдена — обновите список.',bulk_running:'Сбор уже идёт.'}[code]||'';
+}
+async function ocbLoad(){
+  if(OCB_LOADING)return;
+  OCB_LOADING=true;
+  try{
+    const params=new URLSearchParams({limit:'500'});
+    const k=(document.getElementById('ocbKind')||{}).value;
+    const q=((document.getElementById('ocbQuery')||{}).value||'').trim();
+    if(k)params.set('kind',k);
+    if(q)params.set('q',q);
+    const [found,cat]=await Promise.all([
+      pcCall('/api/v1/pcadmin/onec/bases/found?'+params.toString(),null,true),
+      pcCall('/api/v1/pcadmin/onec/bases',null,true)]);
+    const rows=document.getElementById('ocbRows'),crow=document.getElementById('ocbCatRows');
+    if(!rows||!crow)return;
+    if(!found){rows.innerHTML='<tr><td colspan="6" class="empty">Не удалось получить список.</td></tr>'}
+    else{OCB_FOUND=found.items||[];ocbRenderFound(found.collection)}
+    if(!cat){crow.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить каталог.</td></tr>'}
+    else{OCB_CAT=cat.items||[];ocbRenderCatalog(cat.limit)}
+    const running=!!(found&&found.collection&&found.collection.running);
+    clearTimeout(OCB_POLL);
+    if(running&&OC_SECTION==='bases')OCB_POLL=setTimeout(ocbLoad,3000);
+  }finally{OCB_LOADING=false}
+}
+function ocbRenderFound(c){
+  const rows=document.getElementById('ocbRows'),info=document.getElementById('ocbInfo');
+  if(c){
+    const noData=c.machines_no_data!=null?c.machines_no_data:0;
+    info.textContent=(c.running?'Сбор идёт… ':'')+'опрошено '+c.machines_ok+' из '+c.machines_total+' машин, ошибок '+c.machines_error+', нет данных '+noData
+      +(c.last_collected_at?' · последний сбор: '+String(c.last_collected_at).replace('T',' ').slice(0,16):'');
+  }
+  if(!OCB_FOUND.length){rows.innerHTML='<tr><td colspan="6" class="empty">Баз не найдено. Нажмите «Собрать базы со всех ПК с 1С».</td></tr>';return}
+  rows.innerHTML=OCB_FOUND.map((b,i)=>{
+    const names=(b.names||[]).map(n=>esc(n.name)+((b.names||[]).length>1?' <span class="mut">('+esc(n.machines)+')</span>':'')).join('<br>')||'—';
+    const target=b.kind==='server'?[b.srvr,b.ref]:(b.kind==='file'?['',b.file_path]:['',b.ws_url]);
+    const warn=b.client_server?'':' <span class="badge b-mut" title="Не клиент-серверная база: в каталог для рассылки не подходит">не клиент-серверная</span>';
+    const act=b.client_server
+      ?(b.in_catalog?'<span class="badge b-ok">в каталоге</span>':'<button class="sm sec" onclick="ocbFromFound('+i+')">В каталог</button>')
+      :'<span class="mut">—</span>';
+    return '<tr><td>'+names+'</td><td>'+esc(target[0])+'</td><td>'+esc(target[1])+'</td><td>'+esc(OCB_KIND[b.kind]||b.kind)+warn+'</td>'
+      +'<td class="num"><a href="#" onclick="ocbMachines('+i+');return false">'+esc(b.machines)+'</a></td><td>'+act+'</td></tr>';
+  }).join('');
+}
+function ocbRenderCatalog(limit){
+  const rows=document.getElementById('ocbCatRows'),info=document.getElementById('ocbCatInfo');
+  info.textContent='в каталоге '+OCB_CAT.length+' из '+(limit||50)+' · ожидается около 9';
+  if(!OCB_CAT.length){rows.innerHTML='<tr><td colspan="7" class="empty">Каталог пуст.</td></tr>';return}
+  rows.innerHTML=OCB_CAT.map((b,i)=>'<tr><td>'+esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена</span>')+'</td><td>'+esc(b.srvr)+'</td><td>'+esc(b.ref)+'</td><td>'+esc(b.folder)
+    +'</td><td class="num">'+esc(b.order_in_list)+'</td><td class="num">'+esc(b.machines_found)+'</td>'
+    +'<td><button class="sm sec" onclick="ocbEdit('+i+')">Изменить</button> <button class="sm sec" onclick="ocbDelete('+i+',this)">Удалить</button></td></tr>').join('');
+}
+async function ocbCollectAll(btn){
+  if(!confirm('Собрать списки баз 1С со всех машин, где найдена платформа?\n\nНа машинах выполняется только чтение файлов списков баз.'))return;
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/onec/bases/refresh',{method:'POST'},false));
+  if(res===null)return;
+  ocbLoad();
+}
+async function ocbMachines(i){
+  const b=OCB_FOUND[i];
+  if(!b)return;
+  pcShowModal('<div class="modal-h"><h2 class="sec">Машины с базой</h2><button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div><div class="empty">Загрузка…</div>');
+  const res=await pcCall('/api/v1/pcadmin/onec/bases/found/machines?key='+encodeURIComponent(b.key),null,false);
+  const box=document.getElementById('pcModalBox');
+  if(!box)return;
+  const items=(res&&res.items)||[];
+  const rows=items.map(m=>'<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+esc(m.group||'')+'</td><td>'+esc((m.sources||[]).map(s=>s==='common'?'общий список':'пользовательский').join(', '))+'</td></tr>').join('')
+    ||'<tr><td colspan="4" class="empty">Нет данных.</td></tr>';
+  box.innerHTML='<div class="modal-h"><h2 class="sec">Машины с базой</h2><button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div>'
+    +'<div class="tablebox"><table><thead><tr><th>Машина</th><th>IP</th><th>Группа</th><th>Откуда</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+}
+function ocbForm(title,v,keyEditable,onsave){
+  const f=(id,label,val,ph)=>'<label class="mut" style="display:block;margin-top:8px">'+label+'<input type="text" id="'+id+'" value="'+esc(val==null?'':val)+'" placeholder="'+esc(ph||'')+'" style="display:block;width:100%"></label>';
+  pcShowModal('<div class="modal-h"><h2 class="sec">'+esc(title)+'</h2><button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div>'
+    +f('ocbfName','Название',v.name)
+    +(keyEditable?f('ocbfSrvr','Сервер (имя[:порт])',v.srvr)+f('ocbfRef','Имя базы на сервере',v.ref):'')
+    +f('ocbfFolder','Папка в списке',v.folder,'необязательно')
+    +(keyEditable?f('ocbfOrder','Порядок в списке',v.order_in_list==null?'':v.order_in_list,'число, необязательно'):'')
+    +'<div id="ocbfErr" style="margin-top:8px;color:var(--err)"></div>'
+    +'<div class="toolbar" style="margin-top:12px"><span class="sp"></span><button class="sm" id="ocbfSave">Сохранить</button></div>');
+  document.getElementById('ocbfSave').onclick=function(){onsave(this)};
+}
+function ocbVal(id){const e=document.getElementById(id);return e?e.value.trim():''}
+async function ocbSend(btn,url,method,body){
+  const err=document.getElementById('ocbfErr');
+  if(err)err.textContent='';
+  let res;
+  try{res=await btnLoad(btn,()=>j(url,{method:method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}))}catch(e){res=null}
+  if(!res||(res.status&&res.status>=400&&res.code)){
+    if(err){
+      const fe=(res&&res.errors||[]).map(x=>(x.field?x.field+': ':'')+(x.message||'')).join('; ');
+      err.textContent=ocbErr(res&&res.code)||(res&&res.detail)||'Не удалось сохранить.';
+      if(fe)err.textContent+=' '+fe;
+    }
+    return false;
+  }
+  pcCloseModal();
+  ocbLoad();
+  return true;
+}
+function ocbEdit(i){
+  const cur=i==null?null:OCB_CAT[i];
+  if(!cur){
+    ocbForm('Добавить базу в каталог',{},true,btn=>{
+      const body={name:ocbVal('ocbfName'),srvr:ocbVal('ocbfSrvr'),ref:ocbVal('ocbfRef')};
+      const fo=ocbVal('ocbfFolder');if(fo)body.folder=fo;
+      const o=ocbVal('ocbfOrder');if(o!=='')body.order_in_list=Number(o);
+      ocbSend(btn,'/api/v1/pcadmin/onec/bases','POST',body);
+    });
+    return;
+  }
+  ocbForm('Изменить базу',cur,true,btn=>{
+    const body={name:ocbVal('ocbfName'),srvr:ocbVal('ocbfSrvr'),ref:ocbVal('ocbfRef'),folder:ocbVal('ocbfFolder')};
+    const o=ocbVal('ocbfOrder');if(o!=='')body.order_in_list=Number(o);
+    ocbSend(btn,'/api/v1/pcadmin/onec/bases/'+encodeURIComponent(cur.id),'PATCH',body);
+  });
+}
+function ocbFromFound(i){
+  const b=OCB_FOUND[i];
+  if(!b)return;
+  const nm=(b.names&&b.names[0]&&b.names[0].name)||b.ref||'';
+  ocbForm('Добавить в каталог: '+(b.ref||''),{name:nm,folder:''},false,btn=>{
+    const body={key:b.key,name:ocbVal('ocbfName')};
+    const fo=ocbVal('ocbfFolder');if(fo)body.folder=fo;
+    ocbSend(btn,'/api/v1/pcadmin/onec/bases/from-found','POST',body);
+  });
+}
+async function ocbDelete(i,btn){
+  const b=OCB_CAT[i];
+  if(!b)return;
+  if(!confirm('Удалить базу «'+b.name+'» из каталога?\n\nНа машинах ничего не меняется.'))return;
+  await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/onec/bases/'+encodeURIComponent(b.id),{method:'DELETE'},false));
+  ocbLoad();
+}
+
+/* ---- Назначение баз машинам и прописывание общего списка на ПК (шаг 10.17b). Запись на машинах — только через pc-admin;
+   в запросах уходят только идентификаторы, значения из ответов выводятся через esc()/textContent. ---- */
+const OCB_ST={never:['b-mut','не применялось'],pending:['b-rev','ожидает применения'],applied:['b-ok','применено'],
+  drift:['b-err','расхождение с ПК'],failed:['b-err','ошибка применения'],blocked:['b-rev','заблокировано']};
+const OCB_BLOCK={write_mode_off:'режим записи выключен',read_only:'машина помечена read-only',offline:'машина не в сети',
+  server_os:'серверная ОС: применение через панель заблокировано',platform_not_current:'платформа 1С не актуальна: сначала обновите 1С',
+  no_assignments:'машине не назначено ни одной включённой базы'};
+const OCB_ERR={platform_not_current:'Платформа 1С на машине не актуальна: сначала обновите 1С.',no_assignments:'Машине не назначено ни одной включённой базы.',
+  machine_offline:'Машина не в сети.',server_os:'Серверная ОС: применение через панель заблокировано.',
+  common_list_conflict:'На ПК уже задан другой общий список баз (CommonInfoBases): он не перезаписывается, на ПК ничего не менялось.',
+  no_platform:'На ПК не найдена папка conf платформы 1С.',cfg_unsupported_encoding:'Файл 1cestart.cfg в кодировке UTF-16: правка не поддерживается.',
+  outcome_unknown:'Связь оборвалась после отправки команды: исход неизвестен. Нажмите «Проверить на ПК», прежде чем повторять.',
+  outcome_unknown_unresolved:'Прошлая запись закончилась неизвестным исходом: сначала нажмите «Проверить на ПК».',
+  forbidden_by_guard:'Запись выключена или машина помечена read-only.',content_mismatch:'Команда на машине отказала: содержимое списка не совпало.',
+  write_failed:'Запись на машине не прошла самопроверку: нажмите «Проверить на ПК».',invalid_params:'Команда на машине отказала: значения не прошли проверку.',
+  apply_in_progress:'Применение уже идёт.',base_assigned:'База назначена машинам: сначала снимите назначения.',validation_failed:'Проверьте выбранные значения.',
+  not_applied:'На ПК нет нашего общего списка: откатывать нечего.'};
+const OCB_WARN={already_in_user_list:'Уже есть в личных списках профилей: у этих пользователей база может отображаться дважды (личные списки не меняются).',
+  disabled_skipped:'Отключена в каталоге и в файл не попадёт.',restart_required:'Для применения перезапустите 1С на ПК.'};
+let OCB_ASG=[],OCB_ASG_MAP={},OCB_ASG_SEL=new Set(),OCB_ASG_POLL=null,OCB_ASG_LOADING=false,OCB_ASG_BULK=false,OCB_ASG_WATCH=null,OCB_ASG_RUN=[];
+async function ocbJ(u,opt){try{return await j(u,opt)}catch(e){return null}}
+function ocbAsgErr(res){
+  if(!res)return 'Нет ответа от сервиса.';
+  return OCB_ERR[res.code]||OC_JOB_ERR[res.code]||res.detail||res.title||'Не удалось выполнить действие.';
+}
+function ocbAsgBadge(m){
+  const s=OCB_ST[m.deploy_state]||['b-mut',m.deploy_state];
+  let h='<span class="badge '+s[0]+'">'+esc(s[1])+'</span>';
+  if((m.deploy_state==='failed'||m.deploy_state==='blocked')&&m.error_code)h+='<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(OCB_ERR[m.error_code]||OC_JOB_ERR[m.error_code]||m.error_code)+'</div>';
+  if(m.applied_at)h+='<div class="mut" style="font-size:11.5px;margin-top:2px">применено: '+esc(pcTime(m.applied_at))+'</div>';
+  return h;
+}
+function ocbAsgActions(m){
+  const why=m.blocked_reason?(OCB_BLOCK[m.blocked_reason]||m.blocked_reason):'';
+  const idArg=jsArg(m.id);
+  const canOff=m.deploy_state!=='never'&&m.blocked_reason!=='write_mode_off'&&m.blocked_reason!=='read_only'&&m.blocked_reason!=='offline';
+  let h='<button class="sm sec" onclick="ocbAsgEdit('+idArg+')">Базы…</button> '
+    +'<button class="sm" '+(why||OCB_ASG_BULK?'disabled title="'+esc(why||'идёт массовое применение')+'" ':'')+'onclick="ocbAsgApplyDialog(['+idArg+'],'+jsArg('Применить базы')+')">Применить</button> '
+    +'<button class="sm sec" onclick="ocbAsgVerify('+idArg+')">Проверить на ПК</button> '
+    +'<button class="sm sec" '+(canOff&&!OCB_ASG_BULK?'':'disabled ')+'onclick="ocbAsgRemove('+idArg+')">Отключить</button>';
+  if(why)h+='<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(why)+'</div>';
+  return h;
+}
+function ocbAsgRender(){
+  const rows=document.getElementById('ocbAsgRows'),info=document.getElementById('ocbAsgInfo'),sel=document.getElementById('ocbAsgSel');
+  if(!rows)return;
+  OCB_ASG_MAP={};
+  OCB_ASG.forEach(x=>{OCB_ASG_MAP[x.id]=x});
+  Array.from(OCB_ASG_SEL).forEach(id=>{if(!OCB_ASG_MAP[id])OCB_ASG_SEL.delete(id)});
+  rows.innerHTML=OCB_ASG.map(m=>{
+    const names=(m.assigned||[]).map(b=>esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выкл.</span>')).join('<br>')||'<span class="mut">не назначены</span>';
+    return '<tr><td style="width:32px"><input type="checkbox" '+(OCB_ASG_SEL.has(m.id)?'checked ':'')+'onchange="ocbAsgToggle('+jsArg(m.id)+',this.checked)"></td>'
+      +'<td>'+esc(m.name)+(m.online===false?' <span class="badge b-err">не в сети</span>':'')+'</td><td class="num">'+esc(m.ip)+'</td><td>'+esc(m.group||'—')+'</td>'
+      +'<td>'+names+'</td><td>'+ocbAsgBadge(m)+'</td><td>'+ocbAsgActions(m)+'</td></tr>';
+  }).join('')||'<tr><td colspan="7" class="empty">Подходящих машин нет (машины с 1С появляются после опроса списка ПО).</td></tr>';
+  if(info)info.textContent='машин в списке: '+OCB_ASG.length+(OCB_ASG_BULK?' · идёт массовое применение…':'');
+  const drift=OCB_ASG.filter(m=>(m.deploy_state==='pending'||m.deploy_state==='drift'||m.deploy_state==='failed')&&!m.blocked_reason).length;
+  const bA=document.getElementById('ocbAsgBulkAssign'),bP=document.getElementById('ocbAsgBulkApply'),bD=document.getElementById('ocbAsgApplyDrift'),bAll=document.getElementById('ocbAsgAll');
+  const n=OCB_ASG_SEL.size;
+  if(sel)sel.textContent=n?'выбрано машин: '+n:'';
+  if(bA){bA.disabled=!n||n>50;bA.title=n>50?'не больше 50 машин за раз':''}
+  if(bP){bP.disabled=!n||n>50||OCB_ASG_BULK||ocWriteOff();bP.title=ocWriteOff()?'режим записи выключен':(OCB_ASG_BULK?'идёт массовое применение':'')}
+  if(bD){bD.disabled=!drift||drift>50||OCB_ASG_BULK||ocWriteOff();bD.title=ocWriteOff()?'режим записи выключен':(drift>50?'не больше 50 машин за раз: сузьте фильтр':'');bD.textContent='Применить на всех с расхождением'+(drift?' ('+drift+')':'')}
+  if(bAll)bAll.checked=!!OCB_ASG.length&&OCB_ASG.every(m=>OCB_ASG_SEL.has(m.id));
+}
+function ocbAsgToggle(id,on){if(on)OCB_ASG_SEL.add(id);else OCB_ASG_SEL.delete(id);ocbAsgRender()}
+function ocbAsgToggleAll(on){OCB_ASG.forEach(m=>{if(on)OCB_ASG_SEL.add(m.id);else OCB_ASG_SEL.delete(m.id)});ocbAsgRender()}
+/* ocbAsgEnd */
+async function ocbAsgLoad(silent){
+  if(OCB_ASG_LOADING)return;
+  OCB_ASG_LOADING=true;
+  try{
+    const params=new URLSearchParams({limit:'500'});
+    const g=(document.getElementById('ocbAsgGroup')||{}).value,q=((document.getElementById('ocbAsgQuery')||{}).value||'').trim(),st=(document.getElementById('ocbAsgState')||{}).value;
+    if(g)params.set('group',g);
+    if(q)params.set('q',q);
+    if(st)params.set('state',st);
+    if(!PC_INFO){const inf=await pcCall('/api/v1/pcadmin/info',null,true);if(inf)PC_INFO=inf}
+    let items=[],cursor=null,failed=false,bulk=false;
+    for(let n=0;n<20;n++){
+      const p=new URLSearchParams(params);
+      if(cursor)p.set('cursor',cursor);
+      const res=await pcCall('/api/v1/pcadmin/onec/bases/machines?'+p.toString(),null,true);
+      if(!res){failed=true;break}
+      items=items.concat(res.items||[]);
+      bulk=!!res.bulk_running;
+      cursor=res.next_cursor||null;
+      if(!cursor)break;
+    }
+    const rows=document.getElementById('ocbAsgRows');
+    if(!rows)return;
+    if(failed){if(!silent)rows.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';return}
+    OCB_ASG=items;
+    OCB_ASG_BULK=bulk;
+    const gs=document.getElementById('ocbAsgGroup');
+    if(gs){const extra=[];items.forEach(m=>{if(m.group&&!extra.includes(m.group))extra.push(m.group)});pcFillGroups(gs,'все группы',extra)}
+    ocbAsgRender();
+    ocbAsgProgressRender();
+  }finally{
+    OCB_ASG_LOADING=false;
+    clearTimeout(OCB_ASG_POLL);
+    if((OCB_ASG_BULK||(OCB_ASG_WATCH==='run'&&document.getElementById('ocbAsgProg')))&&OC_SECTION==='bases')OCB_ASG_POLL=setTimeout(()=>ocbAsgLoad(true),5000);
+  }
+}
+/* Обзор баз по машинам нужен и в списке задач 1С (строка «Базы 1С: …» у машин с установкой): подгружается тихо. */
+async function ocbAsgPrime(){
+  const res=await pcCall('/api/v1/pcadmin/onec/bases/machines?limit=500',null,true);
+  if(!res)return;
+  OCB_ASG_MAP={};
+  (res.items||[]).forEach(x=>{OCB_ASG_MAP[x.id]=x});
+}
+function ocbAsgNote(m){
+  const j=m.last_update,x=OCB_ASG_MAP[m.id];
+  if(!j||j.state!=='succeeded'||j.kind!=='install'||!x||!(x.assigned||[]).length)return '';
+  const s=OCB_ST[x.deploy_state]||['b-mut',x.deploy_state];
+  return '<div class="mut" style="font-size:11.5px;margin-top:2px">Базы 1С: '+esc(s[1])+(x.error_code&&x.deploy_state!=='applied'?' ('+esc(OCB_ERR[x.error_code]||x.error_code)+')':'')+'</div>';
+}
+/* Строка для окон обновления и установки: какие базы пропишутся после успешной установки. */
+async function ocbAsgAfterLine(id){
+  const res=await ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned');
+  if(!res||(res.status&&res.status>=400))return '';
+  const names=(res.bases||[]).filter(b=>b.enabled).map(b=>esc(b.name));
+  if(!names.length)return '';
+  return '<div class="modal-meta" style="margin-top:8px">Платформа будет установлена; после установки будут прописаны базы: <b>'+names.join(', ')+'</b>. Это автоматическое применение; если оно не удастся, результат установки не изменится, состояние видно в разделе «Базы».</div>';
+}
+function ocbAsgLines(el,lines,isErr){
+  el.textContent='';
+  lines.forEach(t=>{const d=document.createElement('div');d.textContent=t;if(isErr)d.style.color='var(--err)';el.appendChild(d)});
+}
+function ocbAsgHead(title){
+  return '<div class="modal-h"><h2 class="sec">'+esc(title)+'</h2><button class="sm ghost icon-btn" onclick="ocbAsgClose()" aria-label="Закрыть">✕</button></div>';
+}
+function ocbAsgClose(){OCB_ASG_WATCH=null;pcCloseModal();ocbAsgLoad(true)}
+function ocbAsgResultLines(res){
+  const lines=['Применено: баз '+res.bases+(res.unchanged?' (на ПК уже было записано то же самое).':'.')];
+  (res.warnings||[]).forEach(w=>{
+    if(w.code==='already_in_user_list')lines.push('Одна из баз уже есть в личных списках профилей ('+w.profiles+'): у этих пользователей она может отображаться дважды.');
+    else if(OCB_WARN[w.code])lines.push(OCB_WARN[w.code]);
+  });
+  return lines;
+}
+/* Окно применения: один или несколько ПК; подтверждение флажком; результат по каждой машине. */
+function ocbAsgApplyDialog(ids,title){
+  const ok=[],skip=[];
+  ids.forEach(id=>{const m=OCB_ASG_MAP[id];if(!m)return;(m.blocked_reason?skip:ok).push(m)});
+  if(!ok.length){alert('Нет машин, на которые сейчас можно применить базы: '+(skip.length?skip.length+' заблокировано (причина указана в строке).':'ничего не выбрано.'));return}
+  OCB_ASG_RUN=ok.map(m=>m.id);
+  const list=ok.map(m=>'<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+(m.assigned||[]).filter(b=>b.enabled).map(b=>esc(b.name)).join(', ')+'</td></tr>').join('');
+  const sk=skip.length?'<div class="mut" style="margin-top:8px">Пропущены: '+skip.map(m=>esc(m.name)+' — '+esc(OCB_BLOCK[m.blocked_reason]||m.blocked_reason)).join('; ')+'</div>':'';
+  pcShowModal(ocbAsgHead(title)
+    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (папка conf платформы). Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
+    +'<div class="tablebox" style="max-height:260px;overflow:auto"><table><thead><tr><th>Машина</th><th style="width:110px">IP</th><th>Базы</th></tr></thead><tbody>'+list+'</tbody></table></div>'+sk
+    +'<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="ocbAsgAck" onchange="document.getElementById(\'ocbAsgGo\').disabled=!this.checked">Пользователи предупреждены: 1С на этих ПК нужно перезапустить</label>'
+    +'<div id="ocbAsgRes" style="margin-top:10px"></div><div id="ocbAsgProg"></div>'
+    +'<div class="toolbar" style="margin-top:12px"><span class="sp"></span><button class="sm" id="ocbAsgGo" disabled onclick="ocbAsgApplyRun(this)">Применить</button></div>');
+}
+async function ocbAsgApplyRun(btn){
+  const ids=OCB_ASG_RUN.slice(),res=document.getElementById('ocbAsgRes');
+  if(!ids.length||!res)return;
+  let r;
+  try{
+    if(ids.length===1)r=await btnLoad(btn,()=>j('/api/v1/pcadmin/machines/'+encodeURIComponent(ids[0])+'/onec/bases/apply',{method:'POST'}));
+    else r=await btnLoad(btn,()=>j('/api/v1/pcadmin/onec/bases/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({machine_ids:ids})}));
+  }catch(e){r=null}
+  if(!r||(r.status&&r.status>=400&&r.code)){
+    ocbAsgLines(res,[ocbAsgErr(r)],true);
+    ocbAsgLoad(true);
+    return;
+  }
+  btn.disabled=true;
+  if(ids.length===1){
+    ocbAsgLines(res,ocbAsgResultLines(r),false);
+    ocbAsgLoad(true);
+    return;
+  }
+  ocbAsgLines(res,['Массовое применение запущено: машин '+(r.machines||ids.length)+'. Состояние обновляется каждые 5 секунд.'],false);
+  OCB_ASG_WATCH='run';
+  OCB_ASG_SEL.clear();
+  await ocbAsgLoad(true);
+}
+/* Прогресс массового применения: по каждой машине состояние и причина; обновляется вместе со списком. */
+function ocbAsgProgressRender(){
+  const box=document.getElementById('ocbAsgProg');
+  if(!box||!OCB_ASG_WATCH)return;
+  const rows=OCB_ASG_RUN.map(id=>{
+    const m=OCB_ASG_MAP[id];
+    if(!m)return '';
+    return '<tr><td>'+esc(m.name)+'</td><td>'+ocbAsgBadge(m)+'</td></tr>';
+  }).join('');
+  const done=OCB_ASG_RUN.filter(id=>{const m=OCB_ASG_MAP[id];return m&&m.deploy_state==='applied'}).length;
+  if(OCB_ASG_WATCH==='run'&&!OCB_ASG_BULK)OCB_ASG_WATCH='done';
+  box.innerHTML='<div class="mut" style="margin:8px 0">'+(OCB_ASG_WATCH==='run'?'Идёт применение… ':'Применение завершено. ')+'Применено: '+done+' из '+OCB_ASG_RUN.length+'.</div>'
+    +'<div class="tablebox" style="max-height:240px;overflow:auto"><table><thead><tr><th>Машина</th><th>Результат</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+}
+function ocbAsgApplySelected(){ocbAsgApplyDialog(Array.from(OCB_ASG_SEL),'Применить базы на выбранных ПК')}
+function ocbAsgApplyDrift(){
+  const ids=OCB_ASG.filter(m=>(m.deploy_state==='pending'||m.deploy_state==='drift'||m.deploy_state==='failed')&&!m.blocked_reason).map(m=>m.id);
+  ocbAsgApplyDialog(ids,'Применить базы на всех с расхождением');
+}
+async function ocbAsgVerify(id){
+  const m=OCB_ASG_MAP[id];
+  if(!m)return;
+  pcShowModal(ocbAsgHead('Проверка на ПК — '+m.name)+'<div class="empty">Читаем файлы на ПК по SSH…</div>');
+  const r=await ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/verify');
+  const box=document.getElementById('pcModalBox');
+  if(!box||document.getElementById('pcModal').style.display==='none')return;
+  let body;
+  if(!r||(r.status&&r.status>=400&&r.code))body='<div style="color:var(--err)">'+esc(ocbAsgErr(r))+'</div>';
+  else if(!r.reachable)body='<div style="color:var(--err)">Машина не ответила ('+esc(r.error_code||'нет связи')+').</div>';
+  else{
+    const s=OCB_ST[r.deploy_state]||['b-mut',r.deploy_state];
+    const confs=(r.confs||[]).filter(c=>c.conf_exists);
+    const withOurs=confs.filter(c=>(c.common_info_bases||[]).length>0).length;
+    const match=r.match===true?'<span class="badge b-ok">совпадает с назначенным набором</span>':(r.match===false?'<span class="badge b-err">не совпадает с назначенным набором</span>':'<span class="badge b-mut">сравнить нельзя (набор не применялся или менялся после применения)</span>');
+    body='<div>'+match+' <span class="badge '+s[0]+'">'+esc(s[1])+'</span></div>'
+      +'<ul style="margin:8px 0 0 18px"><li>Файл общего списка на ПК: '+(r.list&&r.list.exists?'есть':'нет')+(r.list&&r.list.exists&&r.list.users_can_read===false?' (обычным пользователям недоступен для чтения)':'')+'</li>'
+      +'<li>Папок conf платформы: '+confs.length+', с параметром CommonInfoBases: '+withOurs+'</li></ul>';
+  }
+  box.innerHTML=ocbAsgHead('Проверка на ПК — '+m.name)+body;
+  ocbAsgLoad(true);
+}
+async function ocbAsgRemove(id){
+  const m=OCB_ASG_MAP[id];
+  if(!m)return;
+  if(!confirm('Отключить общий список баз на ПК «'+m.name+'»?\n\nНа ПК будут убраны только наш файл общего списка и наша строка CommonInfoBases в 1cestart.cfg (копии сохраняются в папке backup). Личные списки пользователей и чужие настройки не трогаются. Назначения в панели остаются. 1С на ПК нужно перезапустить.'))return;
+  const r=await ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/remove',{method:'POST'});
+  if(!r||(r.status&&r.status>=400&&r.code))alert('⚠️ '+ocbAsgErr(r));
+  else alert(r.unchanged?'На ПК нашего общего списка не было — менять нечего.':'Общий список на ПК отключён. Перезапустите 1С на ПК.');
+  ocbAsgLoad(true);
+}
+/* Базы машины: выбор из каталога (сохраняется набор целиком) и предпросмотр того, что будет записано на ПК. */
+async function ocbAsgEdit(id){
+  const m=OCB_ASG_MAP[id];
+  if(!m)return;
+  pcShowModal(ocbAsgHead('Базы — '+m.name)+'<div class="empty">Загрузка…</div>');
+  const [cat,asg]=await Promise.all([pcCall('/api/v1/pcadmin/onec/bases',null,true),pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned',null,true)]);
+  const box=document.getElementById('pcModalBox');
+  if(!box||document.getElementById('pcModal').style.display==='none')return;
+  if(!cat||!asg){box.innerHTML=ocbAsgHead('Базы — '+m.name)+'<div class="empty">Не удалось получить данные.</div>';return}
+  const have=new Set((asg.bases||[]).map(b=>b.id));
+  const items=(cat.items||[]).map(b=>'<label style="display:flex;align-items:center;gap:8px;margin:4px 0"><input type="checkbox" class="ocbAsgCb" value="'+esc(b.id)+'" '+(have.has(b.id)?'checked':'')+'>'
+    +esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена в каталоге</span>')+' <span class="mut">'+esc(b.srvr)+' / '+esc(b.ref)+'</span></label>').join('')||'<div class="empty">Каталог пуст: сначала добавьте базы в каталог.</div>';
+  box.innerHTML=ocbAsgHead('Базы — '+m.name)
+    +'<div class="modal-meta">Отметьте базы, которые должны быть в общем списке этой машины. Сохранение ничего на ПК не пишет: запись — кнопкой «Применить».</div>'
+    +'<div style="max-height:240px;overflow:auto">'+items+'</div><div id="ocbAsgErr" style="margin-top:8px;color:var(--err)"></div>'
+    +'<div class="toolbar" style="margin-top:8px"><span class="sp"></span><button class="sm" onclick="ocbAsgSaveEdit('+jsArg(id)+',this)">Сохранить набор</button></div>'
+    +'<h3 class="sec" style="margin-top:14px">Предпросмотр: что будет записано на ПК</h3><div id="ocbAsgPrev"><div class="empty">Загрузка…</div></div>';
+  ocbAsgPreview(id);
+}
+async function ocbAsgPreview(id){
+  const pv=await pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/preview',null,true);
+  const box=document.getElementById('ocbAsgPrev');
+  if(!box)return;
+  if(!pv){box.innerHTML='<div class="empty">Предпросмотр недоступен.</div>';return}
+  box.textContent='';
+  const meta=document.createElement('div');
+  meta.className='mut';
+  meta.textContent='Файл: '+pv.list_path+' · баз в файле: '+pv.bases+' · sha256: '+String(pv.content_sha256||'').slice(0,12)+'…';
+  box.appendChild(meta);
+  const pre=document.createElement('pre');
+  pre.style.cssText='font-family:var(--mono,monospace);font-size:12px;white-space:pre-wrap;max-height:200px;overflow:auto;margin:6px 0;padding:8px;background:var(--card2);border-radius:6px';
+  pre.textContent=pv.content||'(файл пуст: баз для записи нет)';
+  box.appendChild(pre);
+  const ul=document.createElement('ul');
+  ul.style.margin='4px 0 0 18px';
+  (pv.cfg_plan||[]).forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});
+  (pv.warnings||[]).forEach(w=>{
+    const li=document.createElement('li');
+    li.style.color='var(--warn)';
+    li.textContent=w.code==='already_in_user_list'?'Одна из баз уже есть в личных списках профилей ('+w.profiles+'): у этих пользователей она может отображаться дважды.':(OCB_WARN[w.code]||w.code);
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
+}
+async function ocbAsgSaveEdit(id,btn){
+  const ids=Array.from(document.querySelectorAll('.ocbAsgCb')).filter(c=>c.checked).map(c=>c.value);
+  const err=document.getElementById('ocbAsgErr');
+  let r;
+  try{r=await btnLoad(btn,()=>j('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_ids:ids})}))}catch(e){r=null}
+  if(!r||(r.status&&r.status>=400&&r.code)){if(err)err.textContent=ocbAsgErr(r);return}
+  if(err)err.textContent='';
+  ocbAsgPreview(id);
+  ocbAsgLoad(true);
+}
+/* Назначить или снять базы у выбранных машин (до 50): только идентификаторы. */
+async function ocbAsgBulk(){
+  const ids=Array.from(OCB_ASG_SEL);
+  if(!ids.length||ids.length>50)return;
+  pcShowModal(ocbAsgHead('Назначить базы — машин: '+ids.length)+'<div class="empty">Загрузка…</div>');
+  const cat=await pcCall('/api/v1/pcadmin/onec/bases',null,true);
+  const box=document.getElementById('pcModalBox');
+  if(!box||document.getElementById('pcModal').style.display==='none')return;
+  if(!cat){box.innerHTML=ocbAsgHead('Назначить базы')+'<div class="empty">Не удалось получить каталог.</div>';return}
+  const items=(cat.items||[]).map(b=>'<label style="display:flex;align-items:center;gap:8px;margin:4px 0"><input type="checkbox" class="ocbAsgCb" value="'+esc(b.id)+'">'
+    +esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена</span>')+' <span class="mut">'+esc(b.srvr)+' / '+esc(b.ref)+'</span></label>').join('')||'<div class="empty">Каталог пуст.</div>';
+  box.innerHTML=ocbAsgHead('Назначить базы — машин: '+ids.length)
+    +'<div class="modal-meta">Назначения хранятся в панели; на ПК ничего не пишется — запись кнопкой «Применить на ПК».</div>'
+    +'<div style="margin-bottom:8px"><label style="margin-right:16px"><input type="radio" name="ocbAsgMode" value="add" checked> Добавить к имеющимся</label><label><input type="radio" name="ocbAsgMode" value="remove"> Снять</label></div>'
+    +'<div style="max-height:240px;overflow:auto">'+items+'</div><div id="ocbAsgErr" style="margin-top:8px;color:var(--err)"></div>'
+    +'<div class="toolbar" style="margin-top:8px"><span class="sp"></span><button class="sm" onclick="ocbAsgBulkSave(this)">Сохранить</button></div>';
+}
+async function ocbAsgBulkSave(btn){
+  const ids=Array.from(OCB_ASG_SEL);
+  const picked=Array.from(document.querySelectorAll('.ocbAsgCb')).filter(c=>c.checked).map(c=>c.value);
+  const mode=(document.querySelector('input[name=ocbAsgMode]:checked')||{}).value;
+  const err=document.getElementById('ocbAsgErr');
+  if(!picked.length){if(err)err.textContent='Отметьте хотя бы одну базу.';return}
+  const body={machine_ids:ids};
+  body[mode==='remove'?'remove':'add']=picked;
+  let r;
+  try{r=await btnLoad(btn,()=>j('/api/v1/pcadmin/onec/bases/assignments/bulk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}))}catch(e){r=null}
+  if(!r||(r.status&&r.status>=400&&r.code)){if(err)err.textContent=ocbAsgErr(r);return}
+  pcCloseModal();
+  ocbAsgLoad(true);
 }
 
 async function ocLoad(){
@@ -2382,6 +2998,9 @@ async function ocLoad(){
     if(failed){tb.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';if(info)info.textContent='';return}
     if(!PC_INFO){const inf=await pcCall('/api/v1/pcadmin/info',null,true);if(inf)PC_INFO=inf}
     OC_ITEMS=items;
+    OC_NONE_ITEMS=[];
+    if(items.some(m=>m.last_update&&m.last_update.kind==='install'&&m.last_update.state==='succeeded'))await ocbAsgPrime();
+    if(OC_SECTION==='none')await ocLoadNone();
     tb.innerHTML=items.map(m=>{
       const s=OC_STATUS[m.status]||['b-mut',m.status];
       const reason=m.status==='no_data'&&m.status_reason?'<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(ocReasonText(m.status_reason))+'</div>':'';
@@ -2391,14 +3010,16 @@ async function ocLoad(){
         <td class="num">${esc(m.ip)}</td>
         <td>${esc(m.group||'—')}</td>
         <td class="num">${inst}</td>
-        <td><span class="badge ${s[0]}">${esc(s[1])}</span>${reason}${ocJobBadge(m.last_update)}</td>
+        <td><span class="badge ${s[0]}">${esc(s[1])}</span>${reason}${ocJobBadge(m.last_update)}${ocbAsgNote(m)}</td>
         <td class="mut">${esc(pcTime(m.software_collected_at))}</td>
         <td>${ocActionCell(m)}</td>
       </tr>`;
     }).join('')||'<tr><td colspan="7" class="empty">Подходящих машин нет.</td></tr>';
     if(info)info.textContent='машин в списке: '+items.length;
-    ocBanner(items);
-    ocSchedulePoll(items);
+    const all=items.concat(OC_NONE_ITEMS);
+    ocBanner(all);
+    ocSchedulePoll(all);
+    ocLoadRecent();
   }finally{
     OC_LOADING=false;
     if(OC_AGAIN){OC_AGAIN=false;ocLoad()}
@@ -2418,7 +3039,7 @@ const OC_JOB_ERR={
   reference_unknown:'эталонная версия не определена',manifest_not_ready:'контрольные суммы дистрибутива ещё не рассчитаны',
   smb_auth_failed:'учётная запись обменки не принята',smb_credentials_conflict:'у машины уже есть подключение к обменке под другой учётной записью',
   smb_unreachable:'обменка недоступна с машины',machine_offline:'машина не отвечает',application_running:'на машине запущен клиент 1С',
-  onec_server_present:'на машине работает сервер 1С (сервис его не трогает)',reboot_pending:'на машине ждёт перезагрузка',
+  onec_server_present:'на машине работает сервер 1С (сервис его не трогает)',
   disk_space:'на системном диске мало места',installer_busy:'на машине идёт другая установка',unsupported_os:'нужна 64-разрядная Windows с PowerShell 5.1',
   update_in_progress:'обновление этой машины уже выполняется',outcome_unknown_unresolved:'исход прошлого обновления неясен — сначала обновите список ПО машины',
   onec_not_configured:'обменка не настроена',hash_mismatch:'контрольная сумма скопированного файла не совпала',
@@ -2426,13 +3047,24 @@ const OC_JOB_ERR={
   install_not_started:'установка не запустилась',install_interrupted:'установка прервана',install_timeout:'машина не вернулась после установки',
   service_restarted:'сервис перезапускался во время задачи',ssh_unreachable:'нет соединения по SSH',ssh_auth_failed:'пароль не принят',
   host_key_mismatch:'ключ хоста сменился',command_timeout:'команда не уложилась в срок',bad_output:'ответ машины не разобран',
-  forbidden_by_guard:'запись выключена или машина помечена read-only',write_denied:'запись на машине запрещена'
+  forbidden_by_guard:'запись выключена или машина помечена read-only',write_denied:'запись на машине запрещена',
+  server_os:'серверная ОС: установка 1С с нуля заблокирована',os_unknown:'неизвестна ОС: обновите состояние машины',
+  onec_already_present:'1С на ПК уже есть; обновите список ПО и повторите',kind_mismatch:'состояние машины изменилось: обновите список'
+};
+const OC_INSTALL_WHY={
+  server_os:'серверная ОС: установка с нуля через панель заблокирована',os_unknown:'неизвестна ОС: обновите состояние машины',
+  offline:'машина не в сети',read_only:'машина помечена read-only',write_mode_off:'режим записи выключен',
+  reference_unknown:'эталонная версия не определена',manifest_not_ready:'контрольные суммы дистрибутива ещё не рассчитаны',
+  smb_paused:'обмен с обменкой остановлен до ручной проверки'
 };
 const OC_CHECK_NAME={
   reference_unknown:'эталонная версия определена',manifest_not_ready:'контрольные суммы дистрибутива рассчитаны',
   smb_auth_failed:'обменка не остановлена после отказа учётной записи',unsupported_os:'64-разрядная Windows',
   disk_space:'достаточно места на диске',application_running:'клиент 1С не запущен',onec_server_present:'сервер 1С не работает',
-  reboot_pending:'нет ожидающей перезагрузки',installer_busy:'нет другой установки',machine_offline:'машина отвечает'
+  installer_busy:'нет другой установки',machine_offline:'машина отвечает',
+  server_os:'ОС не серверная',os_unknown:'ОС машины известна',onec_already_present:'1С на ПК не найдена',
+  kind_mismatch:'вид задачи совпадает с состоянием машины',update_in_progress:'нет другой задачи на машине',
+  outcome_unknown_unresolved:'исход прошлой задачи выяснен'
 };
 let OC_ITEMS=[],OC_POLL_TIMER=null;
 
@@ -2448,7 +3080,7 @@ function ocJobBadge(j){
   if(!j)return '';
   const s=OC_JOB_STATE[j.state]||['b-mut',j.state];
   let t='<div style="margin-top:4px"><span class="badge '+s[0]+'">'+esc(s[1])+'</span> <span class="mut" style="font-size:11.5px">'
-    +(j.mode==='stage_only'?'копирование · ':'')+esc(j.version);
+    +(j.kind==='install'?'установка · ':'')+(j.mode==='stage_only'?'копирование · ':'')+esc(j.version);
   if(j.state==='queued'||j.state==='running')t+=' · '+esc(OC_JOB_PHASE[j.phase]||j.phase);
   t+='</span>';
   if(j.state==='failed')t+='<div class="mut" style="font-size:11.5px">'+esc(ocJobErr(j.error_code))+(j.exit_code!=null?' (код '+esc(j.exit_code)+')':'')+'</div>';
@@ -2530,22 +3162,24 @@ async function ocUpdateOpen(id){
   const size=pf.distribution_bytes!=null?'Дистрибутив: '+esc(ocSize(pf.distribution_bytes))+'; ':'';
   const free=pf.free_bytes!=null?'свободно на диске: '+esc(ocSize(pf.free_bytes)):'свободное место не прочитано';
   const can=pf.ready&&!pf.already_current&&!ocWriteOff();
+  const basesAfter=await ocbAsgAfterLine(id);
   let note='';
   if(pf.already_current)note='<div class="mut" style="margin-top:8px">Эталонная версия уже установлена на этой машине.</div>';
   else if(ocWriteOff())note='<div style="margin-top:8px;color:var(--warn)">Режим записи сервиса — off: действие будет отклонено.</div>';
   else if(!pf.ready)note='<div style="margin-top:8px;color:var(--err)">Условия не выполнены — обновление не начато, на машине ничего не менялось.</div>';
   box.innerHTML='<div class="modal-h"><h2 class="sec">Обновление 1С — '+esc(m.name)+'</h2><button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div>'
     +'<div class="modal-meta">Будет установлена версия <b>'+esc(pf.version||'—')+'</b> рядом со старыми (старые не удаляются). '+size+free+'. Машина не перезагружается автоматически.</div>'
-    +'<table><tbody>'+rows+'</tbody></table>'+note
+    +basesAfter+'<table><tbody>'+rows+'</tbody></table>'+note
     +'<div class="toolbar" style="margin-top:12px"><span class="sp"></span>'
     +'<button class="sec sm" '+(can?'':'disabled ')+'onclick="ocUpdateStart('+jsArg(id)+',true,this)">Только скопировать дистрибутив</button>'
     +'<button class="sm" '+(can?'':'disabled ')+'onclick="ocUpdateStart('+jsArg(id)+',false,this)">Обновить</button></div>';
 }
 
 async function ocUpdateStart(id,stageOnly,btn){
-  const m=OC_ITEMS.find(x=>x.id===id);
+  const m=OC_ITEMS.concat(OC_NONE_ITEMS).find(x=>x.id===id);
   const name=m?m.name:'машина';
-  if(!confirm((stageOnly?'Скопировать дистрибутив 1С на машину «':'Обновить платформу 1С на машине «')+name+'»?\n\nЗапись на машине. '
+  const fresh=!!m&&m.status==='none';
+  if(!confirm((stageOnly?'Скопировать дистрибутив 1С на машину «':(fresh?'Установить платформу 1С с нуля на машину «':'Обновить платформу 1С на машине «'))+name+'»?\n\nЗапись на машине. '
     +(stageOnly?'Установка не выполняется.':'Установка идёт в фоне, пользователи на машине не должны работать в 1С; перезагрузка — вручную.')))return;
   const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/update',
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({stage_only:!!stageOnly})},false));
@@ -2553,6 +3187,124 @@ async function ocUpdateStart(id,stageOnly,btn){
   pcCloseModal();
   if(res.status==='already_current')alert('Эталонная версия уже установлена, задача не создавалась.');
   ocLoad();
+}
+
+/* ---- 1С: установка с нуля на машины без 1С (шаг 10.16c). Вид задачи определяет сервис; из браузера уходит только stage_only. ---- */
+async function ocLoadNone(){
+  const tb=document.getElementById('ocnRows');
+  if(!tb)return;
+  const params=new URLSearchParams({limit:'500',status:'none'});
+  const grp=(document.getElementById('ocnGroup')||{}).value;
+  const q=((document.getElementById('ocnQuery')||{}).value||'').trim();
+  if(grp)params.set('group',grp);
+  if(q)params.set('q',q);
+  let items=[],cursor=null,failed=false;
+  for(let n=0;n<20;n++){
+    const p=new URLSearchParams(params);
+    if(cursor)p.set('cursor',cursor);
+    const res=await pcCall('/api/v1/pcadmin/onec/machines?'+p.toString(),null,true);
+    if(!res){failed=true;break}
+    items=items.concat(res.items||[]);
+    cursor=res.next_cursor||null;
+    if(!cursor)break;
+  }
+  if(!tb.isConnected)return;
+  const info=document.getElementById('ocnInfo');
+  if(failed){tb.innerHTML='<tr><td colspan="7" class="empty">Не удалось получить список.</td></tr>';if(info)info.textContent='';return}
+  OC_NONE_ITEMS=items;
+  const onlyOnline=!!(document.getElementById('ocnOnline')||{}).checked;
+  const list=onlyOnline?items.filter(m=>m.online===true):items;
+  const sm=(OC_INFO&&OC_INFO.summary)||{};
+  const kpi=document.getElementById('ocnKpi');
+  if(kpi){
+    const tile=(val,label,color)=>'<div class="box"><div class="v"'+(color?' style="color:var(--'+color+')"':'')+'>'+(val==null?0:val)+'</div><div class="l">'+esc(label)+'</div></div>';
+    kpi.innerHTML=tile(sm.none!=null?sm.none:items.length,'Всего без 1С')+tile(items.filter(m=>m.online===true).length,'Из них онлайн','ok')+tile(sm.no_data,'Нет данных по ПО','mut');
+  }
+  const plate=document.getElementById('ocnPlate');
+  if(plate){
+    const nd=Number(sm.no_data)||0;
+    plate.innerHTML=nd?'<div class="notice" style="border-left:3px solid var(--warn);padding:8px 12px;margin-bottom:12px;background:var(--card);display:flex;align-items:center;gap:12px"><div><b>Нет данных по ПО ('+esc(nd)+' машин)</b> '
+      +'<span class="mut">Списка ПО нет или опрос не удался: установка на такие машины недоступна, пока список не обновлён.</span></div><span class="sp"></span>'
+      +'<button class="sec sm" onclick="ocRefreshSoftware(this)"><svg class="i"><use href="#i-pulse"/></svg>Обновить списки ПО на всех</button></div>':'';
+  }
+  tb.innerHTML=list.map(m=>{
+    const on=m.online===true?'<span class="badge b-ok">в сети</span>':(m.online===false?'<span class="badge b-err">не в сети</span>':'<span class="badge b-mut">—</span>');
+    const os=esc(m.os_caption||'—')+(m.os_family==='server'?' <span class="badge b-mut">серверная ОС</span>':(m.os_family==='unknown'?' <span class="badge b-mut">ОС неизвестна</span>':''));
+    return '<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+esc(m.group||'—')+'</td><td>'+on+'</td><td>'+os+'</td>'
+      +'<td class="mut">'+esc(pcTime(m.software_collected_at))+'</td><td>'+ocInstallCell(m)+'</td></tr>';
+  }).join('')||'<tr><td colspan="7" class="empty">Подходящих машин нет.</td></tr>';
+  if(info)info.textContent='машин в списке: '+list.length;
+}
+
+/* Кнопка «Установить 1С»: неактивна с причиной (install_blocked_reason сервиса, активная задача). */
+function ocInstallCell(m){
+  const j=m.last_update;
+  const active=j&&(j.state==='queued'||j.state==='running');
+  let why='';
+  if(active)why='задача на этой машине уже выполняется';
+  else if(m.install_blocked_reason)why=OC_INSTALL_WHY[m.install_blocked_reason]||m.install_blocked_reason;
+  return '<button class="sec sm" '+(why?'disabled title="'+esc(why)+'" ':'')+'onclick="ocInstallOpen('+jsArg(m.id)+')">Установить 1С</button>'
+    +(why?'<div class="mut" style="font-size:11.5px;margin-top:2px">'+esc(why)+'</div>':'')+ocJobBadge(j);
+}
+
+async function ocInstallOpen(id){
+  const m=OC_NONE_ITEMS.find(x=>x.id===id);
+  if(!m)return;
+  const head='<div class="modal-h"><h2 class="sec">Установка 1С — '+esc(m.name)+' ('+esc(m.ip)+')</h2><button class="sm ghost icon-btn" onclick="pcCloseModal()" aria-label="Закрыть">✕</button></div>';
+  pcShowModal(head+'<div class="empty">Проверяем готовность машины по SSH…</div>');
+  const pf=await pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/preflight?kind=install',null,true);
+  const box=document.getElementById('pcModalBox');
+  if(!box||document.getElementById('pcModal').style.display==='none')return;
+  if(!pf){
+    box.innerHTML=head+'<div class="empty">Не удалось проверить машину: нет ответа от сервиса или машина недоступна по SSH.</div>';
+    return;
+  }
+  const rows=(pf.checks||[]).map(c=>'<tr><td style="width:28px">'+(c.ok?'<span class="badge b-ok">✓</span>':'<span class="badge b-err">✕</span>')+'</td><td>'
+    +esc(OC_CHECK_NAME[c.code]||c.code)+(c.ok?'':' <span class="mut">— '+esc(ocJobErr(c.code))+'</span>')+(c.detail?' <span class="mut">('+esc(c.detail)+')</span>':'')+'</td></tr>').join('');
+  const size=pf.distribution_bytes!=null?'копирование дистрибутива (около '+esc(ocSize(pf.distribution_bytes))+')':'копирование дистрибутива';
+  const can=pf.ready&&pf.kind==='install'&&!ocWriteOff();
+  const basesAfter=await ocbAsgAfterLine(id);
+  let note='';
+  if(ocWriteOff())note='<div style="margin-top:8px;color:var(--warn)">Режим записи сервиса — off: действие будет отклонено.</div>';
+  else if(!pf.ready)note='<div style="margin-top:8px;color:var(--err)">Условия не выполнены — установка не начата, на машине ничего не менялось.</div>';
+  box.innerHTML=head
+    +'<div class="modal-meta">Будет установлена платформа 1С:Предприятие <b>'+esc(pf.version||'—')+'</b> с нуля.</div>'
+    +'<div style="margin:8px 0"><b>Что будет сделано:</b><ul style="margin:4px 0 0 18px"><li>'+size+';</li><li>установка платформы (идёт в фоне, без участия пользователя);</li><li>перезагрузка не выполняется — если она потребуется, её делают вручную.</li></ul></div>'
+    +basesAfter
+    +'<div style="margin:8px 0"><b>Чего не будет:</b><ul style="margin:4px 0 0 18px"><li>личные списки информационных баз не настраиваются (общий список — только из назначенных баз);</li><li>лицензии и ключи не вводятся;</li><li>ярлыки и шаблоны не копируются; конфигурации не обновляются.</li></ul></div>'
+    +'<table><tbody>'+rows+'</tbody></table>'+note
+    +'<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="ocInstallAck" onchange="ocInstallAckChange()">Пользователь предупреждён, установка идёт без его участия</label>'
+    +'<div class="toolbar" style="margin-top:12px"><span class="sp"></span>'
+    +'<button class="sec sm" '+(can?'':'disabled ')+'onclick="ocUpdateStart('+jsArg(id)+',true,this)">Только подготовить (без установки)</button>'
+    +'<button class="sm" id="ocInstallGo" disabled data-can="'+(can?'1':'0')+'" onclick="ocUpdateStart('+jsArg(id)+',false,this)">Установить</button></div>';
+}
+
+function ocInstallAckChange(){
+  const cb=document.getElementById('ocInstallAck'),go=document.getElementById('ocInstallGo');
+  if(go)go.disabled=!(cb&&cb.checked&&go.dataset.can==='1');
+}
+
+/* Последние операции: задачи обновления и установки, новые сверху; колонка «Тип». */
+async function ocLoadRecent(){
+  const tb=document.getElementById('ocRecent');
+  if(!tb)return;
+  const res=await pcCall('/api/v1/pcadmin/onec/updates?limit=20',null,true);
+  if(!tb.isConnected)return;
+  if(!res){tb.innerHTML='<tr><td colspan="6" class="empty">Не удалось получить список.</td></tr>';return}
+  const names={};
+  (PC_MACHINES||[]).forEach(x=>{names[x.id]=x.name});
+  OC_ITEMS.concat(OC_NONE_ITEMS).forEach(x=>{names[x.id]=x.name});
+  tb.innerHTML=(res.items||[]).map(j=>{
+    const s=OC_JOB_STATE[j.state]||['b-mut',j.state];
+    const type=(j.kind==='install'?'установка':'обновление')+(j.mode==='stage_only'?' (копирование)':'');
+    let out='';
+    if(j.state==='failed')out=ocJobErr(j.error_code)+(j.exit_code!=null?' (код '+j.exit_code+')':'');
+    else if(j.state==='unknown')out='исход неясен: обновите список ПО машины';
+    else if(j.state==='succeeded')out=j.reboot_required?'нужна перезагрузка машины':(j.warning?'выполнено с предупреждением':'выполнено');
+    else out=OC_JOB_PHASE[j.phase]||j.phase;
+    return '<tr><td class="mut">'+esc(pcTime(j.created_at))+'</td><td>'+esc(names[j.machine_id]||'—')+'</td><td>'+esc(type)+'</td><td class="num">'+esc(j.version)
+      +'</td><td><span class="badge '+s[0]+'">'+esc(s[1])+'</span></td><td class="mut">'+esc(out)+'</td></tr>';
+  }).join('')||'<tr><td colspan="6" class="empty">Операций ещё не было.</td></tr>';
 }
 
 async function ocCheck(btn){

@@ -47,6 +47,12 @@ type Store interface {
 	ReplaceSoftware(ctx context.Context, machineID string, at time.Time, inv domain.SoftwareInventory) error
 	MarkSoftwareError(ctx context.Context, machineID, code string) error
 	GetSoftwareState(ctx context.Context, machineID string) (domain.SoftwareState, error)
+	ListSoftwareStates(ctx context.Context) (map[string]domain.SoftwareState, error)
+	ListOneCSoftware(ctx context.Context) (map[string][]domain.SoftwareItem, error)
+	// Базы 1С машин (шаг 10.17a): снимок заменяется целиком только при успехе.
+	ReplaceOneCBases(ctx context.Context, machineID string, at time.Time, col domain.OneCBasesCollected) error
+	MarkOneCBasesError(ctx context.Context, machineID string, at time.Time, code string) error
+	GetOneCBasesState(ctx context.Context, machineID string) (domain.OneCBasesState, error)
 	PinHostKey(ctx context.Context, machineID, fingerprint string) (bool, error)
 	// MarkKeyInstalled ставит флаг установки ключа и стирает пароль машины (в одной транзакции).
 	MarkKeyInstalled(ctx context.Context, machineID string, now time.Time, a domain.AuditRecord) error
@@ -70,6 +76,8 @@ type Options struct {
 	Guard     domain.Guard
 	// PublicKey — публичный ключ сервиса («ssh-ed25519 … pc-admin»); пусто — не настроен.
 	PublicKey string
+	// CommonListPath — путь нашего файла общего списка баз 1С на машинах (шаг 10.17b); пусто — по умолчанию.
+	CommonListPath string
 	// AutoInstall — класть служебный ключ на добавленные машины сразу после добавления (AutoInstall).
 	AutoInstall bool
 	// Now — часы; nil — time.Now.
@@ -97,6 +105,8 @@ type Service struct {
 	running atomic.Bool
 	// swRunning — идёт фоновый опрос ПО всех машин (отдельный от опроса состояния).
 	swRunning atomic.Bool
+	// basesRunning — идёт сбор баз 1С со всех машин (шаг 10.17a).
+	basesRunning atomic.Bool
 	// portsRunning — идёт фоновый опрос портов всех машин.
 	portsRunning atomic.Bool
 	// locks — не больше одного сеанса на машину: ручные действия и автоопрос занимают её по очереди.

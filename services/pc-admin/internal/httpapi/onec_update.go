@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -25,6 +26,8 @@ import (
 // OneCUpdater — обновление платформы 1С (реализация — onecupdate.Service).
 type OneCUpdater interface {
 	Preflight(ctx context.Context, m domain.Machine, stageOnly bool) (onecupdate.Preflight, error)
+	PreflightKind(ctx context.Context, m domain.Machine, stageOnly bool, want domain.JobKind) (onecupdate.Preflight, error)
+	InstallBlocker(ctx context.Context) (func(m domain.Machine, osName string) string, error)
 	Request(ctx context.Context, who remote.Who, m domain.Machine, stageOnly bool) (onecupdate.Accepted, error)
 	Job(ctx context.Context, id string) (domain.Job, error)
 	LatestJob(ctx context.Context, machineID string) (domain.Job, bool, error)
@@ -39,6 +42,12 @@ type disabledUpdater struct{}
 
 func (disabledUpdater) Preflight(context.Context, domain.Machine, bool) (onecupdate.Preflight, error) {
 	return onecupdate.Preflight{FreeBytes: -1, Checks: []domain.PreflightCheck{{Code: domain.UpdErrNotConfigured}}}, nil
+}
+func (disabledUpdater) PreflightKind(context.Context, domain.Machine, bool, domain.JobKind) (onecupdate.Preflight, error) {
+	return onecupdate.Preflight{FreeBytes: -1, Checks: []domain.PreflightCheck{{Code: domain.UpdErrNotConfigured}}}, nil
+}
+func (disabledUpdater) InstallBlocker(context.Context) (func(domain.Machine, string) string, error) {
+	return func(domain.Machine, string) string { return "reference_unknown" }, nil
 }
 func (disabledUpdater) Request(context.Context, remote.Who, domain.Machine, bool) (onecupdate.Accepted, error) {
 	return onecupdate.Accepted{}, &onecupdate.RefusedError{Code: domain.UpdErrNotConfigured}
@@ -78,7 +87,13 @@ func (s *Server) GetMachineOnecPreflight(ctx context.Context, req gen.GetMachine
 	if err != nil {
 		return nil, err
 	}
-	pf, err := s.o.OneCUpdate.Preflight(ctx, m, false)
+	var want domain.JobKind
+	if p := req.Params.Kind; p != nil {
+		if want = domain.JobKind(*p); !domain.ValidJobKind(string(want)) {
+			return nil, &domain.FieldError{Field: "kind", Reason: "ожидается update или install"}
+		}
+	}
+	pf, err := s.o.OneCUpdate.PreflightKind(ctx, m, false, want)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +101,11 @@ func (s *Server) GetMachineOnecPreflight(ctx context.Context, req gen.GetMachine
 }
 
 func toOnecPreflight(machineID string, pf onecupdate.Preflight) gen.OnecPreflight {
-	out := gen.OnecPreflight{MachineId: machineID, Version: optString(pf.Version), Ready: pf.Ready, AlreadyCurrent: pf.AlreadyCurrent,
+	kind := pf.Kind
+	if kind == "" {
+		kind = domain.KindUpdate
+	}
+	out := gen.OnecPreflight{MachineId: machineID, Kind: gen.OnecJobKind(kind), Version: optString(pf.Version), Ready: pf.Ready, AlreadyCurrent: pf.AlreadyCurrent,
 		Checks: make([]gen.OnecPreflightCheck, 0, len(pf.Checks)), RequiredFreeBytes: pf.RequiredFreeBytes}
 	if pf.DistributionBytes > 0 {
 		out.DistributionBytes = &pf.DistributionBytes
@@ -194,11 +213,19 @@ func (s *Server) UpdateMachineOnec(ctx context.Context, req gen.UpdateMachineOne
 
 func toOnecJob(j domain.Job) gen.OnecUpdateJob {
 	return gen.OnecUpdateJob{
-		Id: j.ID, MachineId: j.MachineID, Version: j.Version, Mode: gen.OnecUpdateJobMode(j.Mode), State: gen.OnecUpdateState(j.State),
+		Id: j.ID, MachineId: j.MachineID, Kind: gen.OnecJobKind(jobKind(j)), Version: j.Version, Mode: gen.OnecUpdateJobMode(j.Mode), State: gen.OnecUpdateState(j.State),
 		Phase: gen.OnecUpdatePhase(j.Phase), CreatedAt: j.CreatedAt.UTC(), StartedAt: formatOptTime(j.StartedAt),
 		FinishedAt: formatOptTime(j.FinishedAt), ExitCode: j.ExitCode, ErrorCode: optString(j.ErrorCode), Warning: optString(j.Warning),
 		RebootRequired: j.RebootRequired, Verified: j.Verified, Actor: j.Actor,
 	}
+}
+
+// jobKind — вид задачи; пустой (запись без вида) — update.
+func jobKind(j domain.Job) domain.JobKind {
+	if j.Kind == "" {
+		return domain.KindUpdate
+	}
+	return j.Kind
 }
 
 func toOnecManifest(m domain.Manifest) gen.OnecManifest {
@@ -214,7 +241,6 @@ var refusalDetails = map[string]string{
 	domain.UpdErrSMBCredentialsConflict: "на машине уже есть подключение к этому серверу под другой учётной записью",
 	domain.UpdErrMachineOffline:         "машина не в сети по последнему опросу",
 	domain.UpdErrApplicationRunning:     "на машине запущен клиент 1С",
-	domain.UpdErrRebootPending:          "на машине ожидается перезагрузка",
 	domain.UpdErrDiskSpace:              "на системном диске машины не хватает места",
 	domain.UpdErrInstallerBusy:          "на машине выполняется другая установка",
 	domain.UpdErrServerPresent:          "на машине работает сервер 1С: сервис его не трогает",
@@ -222,6 +248,10 @@ var refusalDetails = map[string]string{
 	domain.UpdErrInProgress:             "у машины уже есть задача обновления",
 	domain.UpdErrUnknownUnresolved:      "исход предыдущей задачи неизвестен: обновите список ПО машины и проверьте её состояние",
 	domain.UpdErrNotConfigured:          "контроль версий 1С не настроен",
+	domain.UpdErrServerOS:               "серверная ОС: установка 1С с нуля через панель заблокирована (PC_ADMIN_1C_ALLOW_SERVER_OS)",
+	domain.UpdErrOSUnknown:              "ОС машины неизвестна: обновите состояние машины",
+	domain.UpdErrAlreadyPresent:         "1С на ПК уже есть; обновите список ПО и повторите",
+	domain.UpdErrKindMismatch:           "вид задачи не совпадает с состоянием машины",
 }
 
 // refusalSpec — ответ 409 с кодом причины (поле code) и пояснением.
@@ -233,14 +263,34 @@ func refusalSpec(code string) spec {
 	return spec{status: http.StatusConflict, code: problem.Code(code), title: "Обновление не начато", detail: d}
 }
 
-// onecBodyRe — путь запроса на обновление: тело проверяется строго.
-var onecBodyRe = regexp.MustCompile(`^/v1/machines/[^/]+/onec/update$`)
+// strictBodyRule — путь и допустимые поля тела: версию, пути, значения баз и учётные данные вызывающий не задаёт.
+type strictBodyRule struct {
+	re     *regexp.Regexp
+	fields []string
+}
 
-// strictOnecBody отклоняет тело запроса на обновление с любыми полями, кроме stage_only: версию, пути, ссылки и учётные
-// данные вызывающий не задаёт. Сгенерированный сервер лишние поля не отклоняет, поэтому проверка здесь.
+var strictBodyRules = []strictBodyRule{
+	{regexp.MustCompile(`^/v1/machines/[^/]+/onec/update$`), []string{"stage_only"}},
+	{regexp.MustCompile(`^/v1/machines/[^/]+/onec/bases/(apply|remove)$`), nil},
+	{regexp.MustCompile(`^/v1/machines/[^/]+/onec/bases/assigned$`), []string{"base_ids"}},
+	{regexp.MustCompile(`^/v1/onec/bases/assignments/bulk$`), []string{"machine_ids", "add", "remove"}},
+	{regexp.MustCompile(`^/v1/onec/bases/apply$`), []string{"machine_ids"}},
+}
+
+// strictOnecBody отклоняет тело запроса с полями вне списка правила (обновление 1С, назначение и применение баз).
+// Сгенерированный сервер лишние поля не отклоняет, поэтому проверка здесь.
 func (s *Server) strictOnecBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || !onecBodyRe.MatchString(r.URL.Path) {
+		var rule *strictBodyRule
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			for i := range strictBodyRules {
+				if strictBodyRules[i].re.MatchString(r.URL.Path) {
+					rule = &strictBodyRules[i]
+					break
+				}
+			}
+		}
+		if rule == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -252,8 +302,8 @@ func (s *Server) strictOnecBody(next http.Handler) http.Handler {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err == nil {
 			for name := range fields {
-				if name != "stage_only" {
-					problem.ValidationFailed(w, r, "тело запроса: допустимо только поле stage_only (версия, пути и учётные данные не принимаются)")
+				if !slices.Contains(rule.fields, name) {
+					problem.ValidationFailed(w, r, "тело запроса: недопустимое поле (версия, пути, значения баз и учётные данные не принимаются)")
 					return
 				}
 			}

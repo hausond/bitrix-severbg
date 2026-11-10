@@ -15,7 +15,7 @@ import (
 // ErrJobActive — у машины уже есть задача обновления в очереди или в работе.
 var ErrJobActive = errors.New("у машины уже есть активная задача обновления 1С")
 
-const jobColumns = `id, machine_id, version, mode, state, phase, created_at, started_at, finished_at, exit_code, error_code,
+const jobColumns = `id, machine_id, kind, version, mode, state, phase, created_at, started_at, finished_at, exit_code, error_code,
 	warning, reboot_required, verified, actor, remote_job_id`
 
 // CreateJob добавляет задачу в очередь и пишет запись аудита «начато» в одной транзакции. Активная задача у машины
@@ -23,9 +23,9 @@ const jobColumns = `id, machine_id, version, mode, state, phase, created_at, sta
 func (s *Store) CreateJob(ctx context.Context, j domain.Job, a domain.AuditRecord, now time.Time) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO onec_update_jobs
-			(id, machine_id, version, mode, state, phase, created_at, reboot_required, actor)
-			VALUES (?, ?, ?, ?, 'queued', 'queued', ?, 0, ?)`,
-			j.ID, j.MachineID, j.Version, string(j.Mode), formatTime(now), j.Actor)
+			(id, machine_id, kind, version, mode, state, phase, created_at, reboot_required, actor)
+			VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, 0, ?)`,
+			j.ID, j.MachineID, string(j.Kind), j.Version, string(j.Mode), formatTime(now), j.Actor)
 		if err != nil {
 			var se *sqlite.Error
 			switch {
@@ -208,15 +208,16 @@ func (s *Store) queryJobs(ctx context.Context, q string, args ...any) ([]domain.
 func scanJob(r rowScanner) (domain.Job, error) {
 	var (
 		j                                    domain.Job
-		mode, state, phase, created          string
+		kind, mode, state, phase, created    string
 		started, finished, code, warn, remID sql.NullString
 		exit, verified                       sql.NullInt64
 		reboot                               int
 	)
-	if err := r.Scan(&j.ID, &j.MachineID, &j.Version, &mode, &state, &phase, &created, &started, &finished, &exit, &code,
+	if err := r.Scan(&j.ID, &j.MachineID, &kind, &j.Version, &mode, &state, &phase, &created, &started, &finished, &exit, &code,
 		&warn, &reboot, &verified, &j.Actor, &remID); err != nil {
 		return domain.Job{}, err
 	}
+	j.Kind = domain.JobKind(kind)
 	j.Mode, j.State, j.Phase = domain.JobMode(mode), domain.JobState(state), domain.JobPhase(phase)
 	j.ErrorCode, j.Warning, j.RemoteJobID, j.RebootRequired = code.String, warn.String, remID.String, reboot == 1
 	var err error

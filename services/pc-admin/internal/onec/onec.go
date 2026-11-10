@@ -53,6 +53,7 @@ type Store interface {
 	ListMachines(ctx context.Context, f store.MachineFilter) ([]domain.Machine, error)
 	ListSoftwareStates(ctx context.Context) (map[string]domain.SoftwareState, error)
 	ListOneCSoftware(ctx context.Context) (map[string][]domain.SoftwareItem, error)
+	ListMachineOSNames(ctx context.Context) (map[string]string, error)
 }
 
 // Clock — часы цикла автопроверки (в тестах подменяются).
@@ -153,6 +154,8 @@ type Row struct {
 	Installed   []domain.OneCInstall
 	Class       domain.OneCClass
 	CollectedAt *time.Time
+	// OSName — название ОС из последнего снимка состояния ("" — снимка нет).
+	OSName string
 }
 
 // Overview — эталон и сводка.
@@ -194,12 +197,16 @@ func (s *Service) collect(ctx context.Context) (*domain.OneCReference, []Row, er
 	if err != nil {
 		return nil, nil, err
 	}
+	osNames, err := s.o.Store.ListMachineOSNames(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	rows := make([]Row, 0, len(machines))
 	for _, m := range machines {
 		st := states[m.ID]
 		installed := domain.OneCInstalls(items[m.ID])
 		rows = append(rows, Row{
-			Machine: m, Installed: installed, CollectedAt: st.CollectedAt,
+			Machine: m, Installed: installed, CollectedAt: st.CollectedAt, OSName: osNames[m.ID],
 			Class: domain.ClassifyOneC(refVer, installed, st.CollectedAt, st.ErrorCode),
 		})
 	}
@@ -253,6 +260,13 @@ func (s *Service) Machines(ctx context.Context, q Query) (page []Row, nextOffset
 		matched = append(matched, r)
 	}
 	sort.SliceStable(matched, func(i, j int) bool {
+		if q.Status == string(domain.OneCNone) {
+			// Кандидаты на установку с нуля: сначала машины онлайн.
+			ai, aj := matched[i].Machine.Online != nil && *matched[i].Machine.Online, matched[j].Machine.Online != nil && *matched[j].Machine.Online
+			if ai != aj {
+				return ai
+			}
+		}
 		oi, oj := matched[i].Class.Status == domain.OneCOutdated, matched[j].Class.Status == domain.OneCOutdated
 		if oi != oj {
 			return oi

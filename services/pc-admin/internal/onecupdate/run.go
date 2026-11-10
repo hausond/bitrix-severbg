@@ -175,6 +175,9 @@ func (r *jobRun) unknown(ctx context.Context, code string) { r.finish(ctx, domai
 func (r *jobRun) succeed(ctx context.Context) {
 	r.job.Phase = domain.PhaseDone
 	r.finish(ctx, domain.JobSucceeded, "")
+	if hook := r.s.o.AfterInstall; hook != nil && r.job.Mode == domain.ModeInstall && r.job.Verified != nil && *r.job.Verified {
+		hook(context.WithoutCancel(ctx), r.who, r.job.MachineID)
+	}
 }
 
 // finish пишет итог задачи и запись аудита (без имён машин, путей, учётных данных и вывода скриптов).
@@ -182,10 +185,10 @@ func (r *jobRun) finish(ctx context.Context, state domain.JobState, code string)
 	now := r.s.o.Now().UTC()
 	r.job.State, r.job.ErrorCode, r.job.FinishedAt = state, code, &now
 	result := domain.ResultOK
-	detail := "обновление 1С завершено: " + string(r.job.Mode) + " " + r.job.Version + " задача " + r.job.ID
+	detail := "обновление 1С завершено: вид " + string(r.job.Kind) + ", " + string(r.job.Mode) + " " + r.job.Version + " задача " + r.job.ID
 	if state != domain.JobSucceeded {
 		result = domain.ResultError
-		detail = "обновление 1С: " + string(state) + " " + code + ", фаза " + string(r.job.Phase) + ", " + r.job.Version + " задача " + r.job.ID
+		detail = "обновление 1С: вид " + string(r.job.Kind) + ", " + string(state) + " " + code + ", фаза " + string(r.job.Phase) + ", " + r.job.Version + " задача " + r.job.ID
 	}
 	if r.job.ExitCode != nil {
 		detail += " код " + strconv.Itoa(*r.job.ExitCode)
@@ -199,7 +202,7 @@ func (r *jobRun) finish(ctx context.Context, state domain.JobState, code string)
 	if code != "" {
 		res += "_" + code
 	}
-	r.s.o.Metrics.Inc(metricJobs, string(r.job.Mode), res)
+	r.s.o.Metrics.Inc(metricJobs, string(r.job.Kind), string(r.job.Mode), res)
 	r.s.setActiveGauge(context.WithoutCancel(ctx))
 	r.s.o.Logger.InfoContext(ctx, "задача обновления 1С завершена", "job_id", r.job.ID, "state", state, "code", code,
 		"phase", r.job.Phase, "mode", r.job.Mode, "version", r.job.Version)

@@ -183,3 +183,20 @@ func TestJobStatusAndCleanupParams(t *testing.T) {
 		}
 	}
 }
+
+// Поиск 1С на ПК (kind=install) только читает: проверяет наличие каталога 1cv8 и записи реестра, содержимое профилей не
+// читает и ничего не пишет.
+func TestOnecPreflight_PresenceSearchIsReadOnly(t *testing.T) {
+	s := OnecPreflight.Script
+	for _, want := range []string{"'install'", "1cv8", "ProgramFiles(x86)", `AppData\Local\Programs\1cv8`,
+		`HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`, `HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall`, "onec_present"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("в скрипте нет %q", want)
+		}
+	}
+	for _, banned := range []string{"Remove-Item", "Set-Item", "New-Item", "Set-Content", "Out-File", "Add-Content", "Get-Content", "Copy-Item", "Move-Item"} {
+		if strings.Contains(s, banned) {
+			t.Errorf("скрипт чтения содержит %s", banned)
+		}
+	}
+}

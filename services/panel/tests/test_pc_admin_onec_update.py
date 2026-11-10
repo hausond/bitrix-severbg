@@ -33,6 +33,7 @@ UPD = f"/v1/machines/{MID}/onec/update"
 JOB: dict[str, Any] = {
     "id": "a" * 32,
     "machine_id": MID,
+    "kind": "update",
     "version": "8.3.27.2342",
     "mode": "install",
     "state": "queued",
@@ -64,7 +65,7 @@ def test_update_accepted_headers_body_and_audit(env: Env) -> None:  # noqa: F811
     rows = store.db.execute(
         "SELECT user_login, role, action, resource_id, details FROM audit_log WHERE action = 'pcadmin_onec_update'"
     ).fetchall()
-    assert [tuple(r) for r in rows] == [("ivan.petrov", "pc_admin", "pcadmin_onec_update", MID, "install")]
+    assert [tuple(r) for r in rows] == [("ivan.petrov", "pc_admin", "pcadmin_onec_update", MID, "update install")]
     # Каждое нажатие — отдельная операция с другим ключом.
     client.post(f"{BASE}/machines/{MID}/onec/update", json={})
     assert upstream.requests[-1].headers["idempotency-key"] != req.headers["idempotency-key"]
@@ -77,7 +78,7 @@ def test_update_stage_only_and_already_current(env: Env) -> None:  # noqa: F811
     resp = client.post(f"{BASE}/machines/{MID}/onec/update", json={"stage_only": True})
     assert resp.status_code == 202 and json.loads(upstream.requests[-1].content) == {"stage_only": True}
     details = store.db.execute("SELECT details FROM audit_log WHERE action = 'pcadmin_onec_update'").fetchone()[0]
-    assert details == "stage_only"
+    assert details == "update stage_only"
     # Эталонная платформа уже стоит: pc-admin отвечает 200 без задачи — панель тоже 200.
     current = {"status": "already_current", "version": "8.3.27.2342"}
     upstream.responses[("POST", UPD)] = httpx.Response(200, json=current)
@@ -240,3 +241,126 @@ def test_ui_update_values_are_escaped() -> None:
     ):
         assert expr in block, expr
     assert "${" not in block, "в блоке обновления нет шаблонных подстановок без esc()"
+
+
+# --- установка с нуля (шаг 10.16c) -------------------------------------------------------------------
+def test_install_kind_goes_to_audit_and_client_cannot_set_it(env: Env) -> None:  # noqa: F811
+    client, store, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    upstream.responses[("POST", UPD)] = httpx.Response(202, json={**JOB, "kind": "install", "mode": "stage_only"})
+    resp = client.post(f"{BASE}/machines/{MID}/onec/update", json={"stage_only": True})
+    assert resp.status_code == 202 and resp.json()["kind"] == "install"
+    assert json.loads(upstream.requests[-1].content) == {"stage_only": True}
+    details = store.db.execute("SELECT details FROM audit_log WHERE action = 'pcadmin_onec_update'").fetchone()[0]
+    assert details == "install stage_only"
+    # Вид и версию из браузера принять нельзя: запрос не доходит до сервиса.
+    n = len(upstream.requests)
+    for body in ({"kind": "install"}, {"kind": "update", "stage_only": False}):
+        r = client.post(f"{BASE}/machines/{MID}/onec/update", json=body)
+        assert r.status_code == 400 and r.json()["code"] == "validation_failed"
+    assert len(upstream.requests) == n
+
+
+@pytest.mark.parametrize("code", ["server_os", "os_unknown", "onec_already_present"])
+def test_install_refusals_are_409_and_audited_without_values(env: Env, code: str) -> None:  # noqa: F811
+    client, store, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    upstream.responses[("POST", UPD)] = problem(409, code, "причина")
+    resp = client.post(f"{BASE}/machines/{MID}/onec/update", json={})
+    assert resp.status_code == 409 and resp.json()["code"] == code
+    details = store.db.execute("SELECT details FROM audit_log WHERE action = 'pcadmin_onec_update'").fetchone()[0]
+    assert details == f"install отказ {code}"
+
+
+def test_preflight_kind_query_is_validated_and_proxied(env: Env) -> None:  # noqa: F811
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    path = f"/v1/machines/{MID}/onec/preflight"
+    pre = {
+        "machine_id": MID,
+        "kind": "install",
+        "version": "8.3.27.2342",
+        "ready": True,
+        "already_current": False,
+        "checks": [],
+    }
+    upstream.responses[("GET", path)] = httpx.Response(200, json=pre)
+    assert client.get(f"{BASE}/machines/{MID}/onec/preflight?kind=install").json() == pre
+    assert upstream.requests[-1].url.params["kind"] == "install"
+    client.get(f"{BASE}/machines/{MID}/onec/preflight")
+    assert "kind" not in upstream.requests[-1].url.params
+    n = len(upstream.requests)
+    assert client.get(f"{BASE}/machines/{MID}/onec/preflight?kind=evil").status_code == 400
+    assert len(upstream.requests) == n
+
+
+def test_machines_none_list_is_proxied_with_new_fields(env: Env) -> None:  # noqa: F811
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    row = {
+        "id": MID,
+        "name": "pc-office-1",
+        "ip": "11.100.22.231",
+        "group": None,
+        "online": True,
+        "installed": [],
+        "status": "none",
+        "status_reason": None,
+        "software_collected_at": "2026-11-09T09:00:00Z",
+        "os_family": "client",
+        "os_caption": "Windows 11 Pro",
+        "install_blocked_reason": "write_mode_off",
+    }
+    page = {"items": [row], "next_cursor": None}
+    upstream.responses[("GET", "/v1/onec/machines")] = httpx.Response(200, json=page)
+    resp = client.get(f"{BASE}/onec/machines?status=none&q=office&group=%D0%9E%D1%84%D0%B8%D1%81&limit=50")
+    assert resp.status_code == 200 and resp.json() == page
+    q = upstream.requests[-1].url.params
+    assert q["status"] == "none" and q["q"] == "office" and q["limit"] == "50" and q["group"] == "Офис"
+    assert "assignee" not in resp.text
+
+
+def test_ui_has_install_section() -> None:
+    ui = _ui()
+    for needle in (
+        'id="ocTabHave"',
+        'id="ocTabNone"',
+        "function ocSection(s)",
+        "async function ocLoadNone()",
+        "function ocInstallCell(m)",
+        "async function ocInstallOpen(id)",
+        "/onec/preflight?kind=install",
+        "Установить 1С",
+        "Только подготовить (без установки)",
+        "Пользователь предупреждён, установка идёт без его участия",
+        "Нет данных по ПО (",
+        "Обновить списки ПО на всех",
+        "только онлайн",
+        "серверная ОС",
+        "Чего не будет:",
+        "личные списки информационных баз не настраиваются",
+        "async function ocLoadRecent()",
+        "Последние операции",
+        '<th style="width:110px">Тип</th>',
+    ):
+        assert needle in ui or needle.replace('\\"', '"') in ui, needle
+    # Кнопка «Установить» неактивна, пока не отмечено предупреждение пользователя.
+    assert 'id="ocInstallGo" disabled' in ui and "function ocInstallAckChange()" in ui
+
+
+def test_ui_install_values_are_escaped_and_body_is_stage_only() -> None:
+    ui = _ui()
+    start = ui.index("async function ocLoadNone()")
+    block = ui[start : ui.index("/* ---- порты: поиск по всем машинам", start)]
+    for expr in (
+        "esc(m.name)",
+        "esc(m.ip)",
+        "esc(m.os_caption||'—')",
+        "esc(m.group||'—')",
+        "esc(names[j.machine_id]||'—')",
+        "esc(out)",
+    ):
+        assert expr in block, expr
+    assert "${" not in block and "innerHTML=" in block
+    # Вид и версия из браузера не уходят: в запросе установки только stage_only (ocUpdateStart).
+    assert "JSON.stringify({stage_only:!!stageOnly})" in ui

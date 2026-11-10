@@ -157,3 +157,46 @@ func TestOneC_DotEnvCyrillicWithSpace(t *testing.T) {
 		t.Fatalf("%+v %v", o, err)
 	}
 }
+
+func TestOneCUpdate_AllowServerOS(t *testing.T) {
+	c, err := loadOneC(onecEnv(nil))
+	if err != nil || c.Update.AllowServerOS {
+		t.Fatalf("по умолчанию выключено: %v %v", c.Update.AllowServerOS, err)
+	}
+	for v, want := range map[string]bool{"true": true, "1": true, "false": false} {
+		c, err := loadOneC(onecEnv(map[string]string{EnvOneCAllowServerOS: v}))
+		if err != nil || c.Update.AllowServerOS != want {
+			t.Errorf("%s: %v %v", v, c.Update.AllowServerOS, err)
+		}
+	}
+	if _, err := loadOneC(onecEnv(map[string]string{EnvOneCAllowServerOS: "maybe"})); err == nil || !strings.Contains(err.Error(), EnvOneCAllowServerOS) ||
+		strings.Contains(err.Error(), "maybe") {
+		t.Errorf("неверное значение — ошибка с именем параметра без значения: %v", err)
+	}
+}
+
+func TestOneCUpdate_BasesSettings(t *testing.T) {
+	c, err := loadOneC(onecEnv(nil))
+	if err != nil || c.Update.BasesConcurrency != DefaultOneCBasesConcurrency || c.Update.CommonListPath == "" {
+		t.Fatalf("по умолчанию: %+v %v", c.Update, err)
+	}
+	c, err = loadOneC(onecEnv(map[string]string{EnvOneCBasesApplyConcurrency: "7", EnvOneCCommonListPath: `D:\1c\bases.v8i`}))
+	if err != nil || c.Update.BasesConcurrency != 7 || c.Update.CommonListPath != `D:\1c\bases.v8i` {
+		t.Fatalf("свои значения: %+v %v", c.Update, err)
+	}
+	for _, bad := range []map[string]string{
+		{EnvOneCBasesApplyConcurrency: "0"}, {EnvOneCBasesApplyConcurrency: "21"}, {EnvOneCBasesApplyConcurrency: "abc"},
+		{EnvOneCCommonListPath: "relative-list.v8i"}, {EnvOneCCommonListPath: `C:\a;b\x.v8i`}, {EnvOneCCommonListPath: `C:\a\..\x.v8i`},
+	} {
+		_, err := loadOneC(onecEnv(bad))
+		if err == nil {
+			t.Errorf("значение принято: %v", bad)
+			continue
+		}
+		for _, v := range bad {
+			if len(v) > 3 && strings.Contains(err.Error(), v) {
+				t.Errorf("значение в тексте ошибки: %v", err)
+			}
+		}
+	}
+}

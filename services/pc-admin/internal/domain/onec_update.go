@@ -52,6 +52,20 @@ const (
 	PhaseDone      JobPhase = "done"
 )
 
+// JobKind — вид задачи (шаг 10.16c). Определяется сервисом по состоянию машины в момент запроса: клиент его не задаёт.
+type JobKind string
+
+// Виды задач.
+const (
+	// KindUpdate — на машине есть платформа 1С, эталонной версии нет.
+	KindUpdate JobKind = "update"
+	// KindInstall — платформы 1С на машине нет совсем (установка с нуля).
+	KindInstall JobKind = "install"
+)
+
+// ValidJobKind — значение вида задачи.
+func ValidJobKind(s string) bool { return JobKind(s) == KindUpdate || JobKind(s) == KindInstall }
+
 // JobMode — что делает задача.
 type JobMode string
 
@@ -72,7 +86,6 @@ const (
 	UpdErrSMBUnreachable         = OneCErrUnreachable
 	UpdErrMachineOffline         = "machine_offline"
 	UpdErrApplicationRunning     = "application_running"
-	UpdErrRebootPending          = "reboot_pending"
 	UpdErrDiskSpace              = "disk_space"
 	UpdErrInstallerBusy          = "installer_busy"
 	UpdErrServerPresent          = "onec_server_present"
@@ -81,6 +94,12 @@ const (
 	UpdErrUnknownUnresolved      = "outcome_unknown_unresolved"
 	UpdErrNotConfigured          = "onec_not_configured"
 	UpdErrWriteDenied            = "write_denied"
+	// Установка с нуля (шаг 10.16c).
+	UpdErrServerOS       = "server_os"
+	UpdErrOSUnknown      = "os_unknown"
+	UpdErrAlreadyPresent = "onec_already_present"
+	// UpdErrKindMismatch — заданный вид задачи не совпадает с определённым по состоянию машины (только предпроверка).
+	UpdErrKindMismatch = "kind_mismatch"
 
 	UpdErrHashMismatch      = "hash_mismatch"
 	UpdErrStageFailed       = "stage_failed"
@@ -121,6 +140,7 @@ type Job struct {
 	// ID — 32 шестнадцатеричных знака; он же имя каталога задачи на машине (remote_job_id).
 	ID         string
 	MachineID  string
+	Kind       JobKind
 	Version    string
 	Mode       JobMode
 	State      JobState
@@ -176,6 +196,8 @@ func (j Job) CheckNew() error {
 		return fmt.Errorf("%w: machine_id", ErrBadJob)
 	case j.Mode != ModeStageOnly && j.Mode != ModeInstall:
 		return fmt.Errorf("%w: mode", ErrBadJob)
+	case !ValidJobKind(string(j.Kind)):
+		return fmt.Errorf("%w: kind", ErrBadJob)
 	}
 	if _, ok := ParseOneCVersion(j.Version); !ok {
 		return fmt.Errorf("%w: version", ErrBadJob)

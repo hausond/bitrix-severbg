@@ -201,6 +201,8 @@ type fakeRemote struct {
 	installParams []map[string]any
 	inStage, peak int
 	stageHold     time.Duration
+	// kinds — виды, с которыми вызывали OnecPreflight.
+	kinds []domain.JobKind
 }
 
 func goodFacts() domain.PreflightFacts {
@@ -248,8 +250,11 @@ func (f *fakeRemote) count(call string) int {
 	return n
 }
 
-func (f *fakeRemote) OnecPreflight(context.Context, domain.Machine) (domain.PreflightFacts, error) {
+func (f *fakeRemote) OnecPreflight(_ context.Context, _ domain.Machine, kind domain.JobKind) (domain.PreflightFacts, error) {
 	f.record("preflight")
+	f.mu.Lock()
+	f.kinds = append(f.kinds, kind)
+	f.mu.Unlock()
 	return f.preflight()
 }
 
@@ -379,6 +384,25 @@ func (e *env) addMachine(id string, online *bool, readOnly bool) domain.Machine 
 		e.t.Fatal(err)
 	}
 	return got
+}
+
+// setOS записывает снимок состояния машины с названием ОС (online — машина в сети).
+func (e *env) setOS(machineID, osName string) {
+	e.t.Helper()
+	sys := &domain.SystemStatus{}
+	sys.OS.Name = osName
+	if err := e.st.SaveStatus(context.Background(), domain.MachineStatus{MachineID: machineID, CollectedAt: t0, Online: true, System: sys}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// setNoOneC записывает свежий успешный список ПО без платформы 1С (статус none).
+func (e *env) setNoOneC(machineID string) {
+	e.t.Helper()
+	items := []domain.SoftwareItem{{Name: "7-Zip", Version: "23.1", Publisher: "x", Arch: 64}}
+	if err := e.st.ReplaceSoftware(context.Background(), machineID, e.now().UTC(), domain.SoftwareInventory{Items: items}); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // setReference записывает эталон: каталог версии на обменке.

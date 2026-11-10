@@ -97,7 +97,7 @@ func TestOnecPreflight_FailingChecksAndErrors(t *testing.T) {
 	f, id := updFixture(t)
 	f.ssh.mu.Lock()
 	f.ssh.onecFacts = `{"os_build":19045,"os64":true,"smb_mapping":true,"free_bytes":1048576,"client_running":true,"server_running":false,` +
-		`"reboot_pending":true,"msi_busy":false}`
+		`"msi_busy":true}`
 	f.ssh.mu.Unlock()
 	b := f.do(t, call{method: "GET", path: "/v1/machines/" + id + "/onec/preflight"}).json(t)
 	if b["ready"] != false {
@@ -110,7 +110,7 @@ func TestOnecPreflight_FailingChecksAndErrors(t *testing.T) {
 			failed[m["code"].(string)] = true
 		}
 	}
-	for _, want := range []string{"application_running", "reboot_pending", "disk_space"} {
+	for _, want := range []string{"application_running", "installer_busy", "disk_space"} {
 		if !failed[want] {
 			t.Errorf("не отмечена проверка %s: %v", want, failed)
 		}
@@ -269,17 +269,17 @@ func TestOnecUpdate_RefusalCodes(t *testing.T) {
 	}{
 		"клиент 1С": {func(f *fixture, _ string) {
 			f.ssh.mu.Lock()
-			f.ssh.onecFacts = `{"os_build":1,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":true,"server_running":false,"reboot_pending":false,"msi_busy":false}`
+			f.ssh.onecFacts = `{"os_build":1,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":true,"server_running":false,"msi_busy":false}`
 			f.ssh.mu.Unlock()
 		}, "application_running"},
 		"сервер 1С": {func(f *fixture, _ string) {
 			f.ssh.mu.Lock()
-			f.ssh.onecFacts = `{"os_build":1,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":false,"server_running":true,"reboot_pending":false,"msi_busy":false}`
+			f.ssh.onecFacts = `{"os_build":1,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":false,"server_running":true,"msi_busy":false}`
 			f.ssh.mu.Unlock()
 		}, "onec_server_present"},
 		"нет места": {func(f *fixture, _ string) {
 			f.ssh.mu.Lock()
-			f.ssh.onecFacts = `{"os_build":1,"os64":true,"smb_mapping":true,"free_bytes":100,"client_running":false,"server_running":false,"reboot_pending":false,"msi_busy":false}`
+			f.ssh.onecFacts = `{"os_build":1,"os64":true,"smb_mapping":true,"free_bytes":100,"client_running":false,"server_running":false,"msi_busy":false}`
 			f.ssh.mu.Unlock()
 		}, "disk_space"},
 	}

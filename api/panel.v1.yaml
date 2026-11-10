@@ -1555,7 +1555,11 @@ paths:
       description: >
         Проксирует GET /v1/onec/machines. Статус: current (эталонная версия установлена), outdated (устарела),
         ahead (новее эталона), no_data (нет данных: список ПО не получен или эталон неизвестен), none (1С нет;
-        по умолчанию не показываются — `include_none=true`). Ответственного (assignee) в ответе нет.
+        по умолчанию не показываются — список кандидатов на установку с нуля: `status=none`, сначала машины онлайн;
+        `include_none=true` оставлен для совместимости). У каждой машины есть `os_family` (client, server, unknown),
+        `os_caption` (короткое название ОС) и, для `none`, `install_blocked_reason` (server_os, os_unknown, offline,
+        read_only, write_mode_off, reference_unknown, manifest_not_ready, smb_paused; null — установка доступна).
+        Ответственного (assignee) в ответе нет.
       parameters:
         - name: status
           in: query
@@ -1663,16 +1667,529 @@ paths:
         '502':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/machines/{machine_id}/onec/bases:
+    get:
+      tags: [PcAdmin]
+      summary: Базы 1С, найденные на машине (сохранённый снимок)
+      description: >
+        Проксирует GET /v1/machines/{id}/onec/bases. Только база pc-admin, на машину не ходит. В ответе снимок
+        последнего сбора и его состояние (время, счётчики, код ошибки); строки подключения — без логинов и паролей,
+        имён профилей Windows нет.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Собрать списки баз 1С с машины (чтение по SSH)
+      description: >
+        Проксирует POST /v1/machines/{id}/onec/bases/refresh. На машине читаются только файлы списков баз 1С
+        (общий список из 1cestart.cfg и пользовательский ibases.v8i); ничего не пишется и не запускается. Прежний
+        снимок при неудаче сохраняется. Запись в аудит панели — `pcadmin_onec_bases_refresh` (машина, без значений).
+        Роли: admin и pc_admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Собрать списки баз 1С со всех машин с платформой (в фоне)
+      description: >
+        Проксирует POST /v1/onec/bases/refresh. Опрашиваются машины, у которых по списку ПО найдена 1С; запуск
+        принят — 202, повторный запуск во время работы — 409. Прогресс виден в `collection` ответа
+        GET /pcadmin/onec/bases/found. Запись в аудит панели — `pcadmin_onec_bases_refresh_all`.
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/found:
+    get:
+      tags: [PcAdmin]
+      summary: Найденные на ПК базы 1С, сгруппированные по серверу и имени базы
+      description: >
+        Проксирует GET /v1/onec/bases/found. Группа — одна и та же база на разных машинах; названия на машинах могут
+        различаться (поле `names`). Порядок: по числу машин, затем по ключу. `client_server` — подходит ли база для
+        каталога (файловые и веб-базы — нет). Ключ группы передаётся query-параметром, не частью пути.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [server, file, web, other]
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Подстрока названия, сервера или имени базы
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 500
+            maximum: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/onec/bases/found/machines:
+    get:
+      tags: [PcAdmin]
+      summary: Машины, на которых найдена база
+      description: >
+        Проксирует GET /v1/onec/bases/found/machines. `key` — ключ группы из списка найденных баз (query-параметр:
+        значение содержит «|», «/» и кириллицу). Неизвестный ключ — 404 found_base_not_found.
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 600
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases:
+    get:
+      tags: [PcAdmin]
+      summary: Каталог баз 1С
+      description: >
+        Проксирует GET /v1/onec/bases. Каталог — не более 50 баз; у каждой есть `machines_found` — на скольких
+        машинах она найдена. Каталог хранится только в pc-admin и на машины ничего не пишет.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [PcAdmin]
+      summary: Добавить базу в каталог вручную
+      description: >
+        Проксирует POST /v1/onec/bases. Сервер, имя базы и название проверяются строго: они попадут в строку
+        подключения. Тот же сервер и имя — 409 base_key_taken, то же название — 409 base_name_taken, 51-я база —
+        409 base_catalog_full. Idempotency-Key формирует панель. Запись в аудит панели — `pcadmin_onec_base_create`
+        (имена заданных полей, без значений).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcOnecBaseCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/from-found:
+    post:
+      tags: [PcAdmin]
+      summary: Добавить найденную базу в каталог
+      description: >
+        Проксирует POST /v1/onec/bases/from-found. Берётся клиент-серверная группа по ключу; название по умолчанию —
+        самое частое на машинах. Не клиент-серверная группа — 400, неизвестный ключ — 404 found_base_not_found,
+        конфликты — как у POST /pcadmin/onec/bases. Запись в аудит панели — `pcadmin_onec_base_from_found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcOnecBaseFromFound'
+      responses:
+        '201':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/{base_id}:
+    patch:
+      tags: [PcAdmin]
+      summary: Изменить запись каталога баз
+      description: >
+        Проксирует PATCH /v1/onec/bases/{id}. Пустая строка в `folder` сбрасывает папку. При смене сервера или имени
+        базы пересчитывается идентификатор. Запись в аудит панели — `pcadmin_onec_base_update` (имена полей).
+      parameters:
+        - name: base_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcOnecBasePatch'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+    delete:
+      tags: [PcAdmin]
+      summary: Удалить запись каталога баз
+      description: >
+        Проксирует DELETE /v1/onec/bases/{id}. Удаляется только запись каталога, на машинах ничего не меняется.
+        Базу, назначенную машинам, удалить нельзя — 409 `base_assigned`. Ответ — `{ok: true}`. Запись в аудит панели — `pcadmin_onec_base_delete`.
+      parameters:
+        - name: base_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Запись удалена
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/machines:
+    get:
+      tags: [PcAdmin]
+      summary: Машины с 1С и назначенные им базы (шаг 10.17b)
+      description: >
+        Проксирует GET /v1/onec/bases/machines. Только база pc-admin. Фильтры `group`, `q`, `state`.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/onec/bases/assigned:
+    parameters:
+      - $ref: '#/components/parameters/PcAdminMachineId'
+    get:
+      tags: [PcAdmin]
+      summary: Назначенные машине базы и состояние прописывания
+      description: Проксирует GET /v1/machines/{id}/onec/bases/assigned. На машину не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+    put:
+      tags: [PcAdmin]
+      summary: Задать набор баз машины целиком (на ПК не пишет)
+      description: >
+        Проксирует PUT /v1/machines/{id}/onec/bases/assigned. Тело — `{base_ids: [uuid, ...]}` (не больше 50,
+        без повторов). Запись в аудит панели — `pcadmin_onec_bases_assign` («баз N»).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base_ids]
+              properties:
+                base_ids:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/assignments/bulk:
+    post:
+      tags: [PcAdmin]
+      summary: Массово добавить и снять назначения баз (на ПК не пишет)
+      description: >
+        Проксирует POST /v1/onec/bases/assignments/bulk. Тело — `machine_ids` (до 50), `add`, `remove` (id баз).
+        Запись в аудит панели — `pcadmin_onec_bases_assign` («машин N, добавить X, снять Y»).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [machine_ids]
+              properties:
+                machine_ids:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    format: uuid
+                add:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                remove:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/onec/bases/preview:
+    get:
+      tags: [PcAdmin]
+      summary: Что будет записано на ПК (по SSH не ходит)
+      description: Проксирует GET /v1/machines/{id}/onec/bases/preview. Содержимое списка, sha256 и план правки 1cestart.cfg.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/verify:
+    get:
+      tags: [PcAdmin]
+      summary: Сверить ПК с назначением (чтение по SSH)
+      description: Проксирует GET /v1/machines/{id}/onec/bases/verify. В ответе `match` и `deploy_state`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/apply:
+    post:
+      tags: [PcAdmin]
+      summary: Прописать общий список баз на ПК (ЗАПИСЬ на машине)
+      description: >
+        Проксирует POST /v1/machines/{id}/onec/bases/apply (тело пустое). Условия отказа — 409 с кодом
+        (`machine_offline`, `platform_not_current`, `server_os`, `common_list_conflict`, `no_assignments`,
+        `no_platform`), режим записи — 403 `forbidden_by_guard`, неизвестный исход — 504. Аудит панели —
+        `pcadmin_onec_bases_apply`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/remove:
+    post:
+      tags: [PcAdmin]
+      summary: Откатить общий список баз на ПК (ЗАПИСЬ на машине)
+      description: >
+        Проксирует POST /v1/machines/{id}/onec/bases/remove (тело пустое). Убирает только наш путь, строку и файл.
+        Аудит панели — `pcadmin_onec_bases_remove`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/apply:
+    post:
+      tags: [PcAdmin]
+      summary: Прописать базы на нескольких машинах в фоне (ЗАПИСЬ на машинах)
+      description: >
+        Проксирует POST /v1/onec/bases/apply. Тело — `{machine_ids: [...]}` (до 50). Принято — 202, уже идёт — 409.
+        Аудит панели — `pcadmin_onec_bases_apply` («массово, …»).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [machine_ids]
+              properties:
+                machine_ids:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/machines/{machine_id}/onec/preflight:
     get:
       tags: [PcAdmin]
-      summary: Проверка готовности машины к обновлению 1С (чтение по SSH)
+      summary: Проверка готовности машины к обновлению или установке 1С (чтение по SSH)
       description: >
-        Проксирует GET /v1/machines/{id}/onec/preflight. На машине ничего не меняется; режимом записи и read_only
+        Проксирует GET /v1/machines/{id}/onec/preflight. Необязательный `kind` (install или update) — сверка с видом
+        задачи, который сервис определяет по состоянию машины сам (нет 1С — install, иначе update); в ответе — `kind`.
+        Для install добавляются проверки server_os, os_unknown и onec_already_present (на самом ПК 1С не найдена).
+        На машине ничего не меняется; режимом записи и read_only
         не ограничено; в аудит панели не пишется. Каждая проверка названа кодом, по которому её отказ становится 409
         при запуске обновления. Недоступная машина — 502 (ssh_unreachable и др.).
       parameters:
         - $ref: '#/components/parameters/PcAdminMachineId'
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [install, update]
       responses:
         '200':
           $ref: '#/components/responses/PcAdminObject'
@@ -1709,16 +2226,19 @@ paths:
           $ref: '#/components/responses/PcAdminProblem'
     post:
       tags: [PcAdmin]
-      summary: Обновить платформу 1С на машине (запись на машине)
+      summary: Обновить платформу 1С на машине или установить её с нуля (запись на машине)
       description: >
-        Проксирует POST /v1/machines/{id}/onec/update. Ставится всегда текущий эталон: версия, пути, ссылки и
+        Проксирует POST /v1/machines/{id}/onec/update. Вид задачи (`kind`: update или install — платформы 1С на
+        машине нет) определяет сервис по состоянию машины, клиент его не задаёт; для install дополнительные отказы 409:
+        server_os, os_unknown, onec_already_present. Установка с нуля не настраивает список информационных баз, не
+        вводит лицензии и ключи, не копирует ярлыки. Ставится всегда текущий эталон: версия, пути, ссылки и
         учётные данные в теле не принимаются (лишнее поле — 400). Запрос к pc-admin идёт с новым Idempotency-Key на
         каждое нажатие. Требует режима записи pc-admin `all` и машины без read_only, иначе 403 forbidden_by_guard.
         Условия не выполнены (эталон не определён, манифест не готов, клиент 1С запущен, мало места, ждёт
         перезагрузка и др.) — 409, причина в поле `code`; на машине при этом ничего не менялось. Задача принята — 202
         (дальше идёт в фоне; состояние — GET), эталонная платформа уже стоит — 200 со `status: already_current`.
-        Автоматической перезагрузки нет. В аудит панели попадают действие, машина и режим (install или stage_only);
-        версия, пути и учётные данные — нет. Роли: admin и pc_admin.
+        Автоматической перезагрузки нет. В аудит панели попадают действие, машина, вид (update или install) и режим
+        (install или stage_only), при отказе — код причины; версия, пути и учётные данные — нет. Роли: admin и pc_admin.
       parameters:
         - $ref: '#/components/parameters/PcAdminMachineId'
       requestBody:
@@ -2206,6 +2726,74 @@ components:
           type: boolean
           default: false
           description: Только скопировать дистрибутив на машину и проверить контрольные суммы, без установки.
+      additionalProperties: false
+
+    PcOnecBaseCreate:
+      type: object
+      required: [name, srvr, ref]
+      description: Запись каталога баз 1С вручную. Строгую проверку значений делает pc-admin.
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        srvr:
+          type: string
+          maxLength: 300
+          description: Сервер 1С (имя[:порт])
+        ref:
+          type: string
+          maxLength: 200
+          description: Имя базы на сервере
+        folder:
+          type: string
+          maxLength: 200
+        order_in_list:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        enabled:
+          type: boolean
+      additionalProperties: false
+
+    PcOnecBasePatch:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        srvr:
+          type: string
+          maxLength: 300
+        ref:
+          type: string
+          maxLength: 200
+        folder:
+          type: string
+          maxLength: 200
+          description: Пустая строка сбрасывает папку
+        order_in_list:
+          type: integer
+          minimum: 0
+          maximum: 100000
+        enabled:
+          type: boolean
+      additionalProperties: false
+
+    PcOnecBaseFromFound:
+      type: object
+      required: [key]
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 600
+          description: Ключ группы из списка найденных баз
+        name:
+          type: string
+          maxLength: 200
+        folder:
+          type: string
+          maxLength: 200
       additionalProperties: false
 
     PcServiceStartRequest:

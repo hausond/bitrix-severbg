@@ -23,6 +23,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/onec"
 	"bitrix-auto/services/pc-admin/internal/onec/onectest"
+	"bitrix-auto/services/pc-admin/internal/onecbases"
 	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
@@ -47,17 +48,19 @@ const statusJSON = `{"hostname":"TESTPC","os":{"name":"Microsoft Windows 11 Pro"
 	`"boot_time":"2026-11-01T08:00:00Z","uptime_seconds":345600,"network":[{"ipv4":["11.100.0.10"],"mac":"` + testMAC + `"}]}`
 
 type fixtureOpts struct {
-	writeMode    domain.WriteMode // пусто — off
-	noPassword   bool             // у сервиса нет пароля SSH
-	noKey        bool             // служебный ключ не настроен
-	concurrency  int              // по умолчанию 4
-	cmdTimeout   time.Duration    // по умолчанию 3 с
-	serverPasswd string           // пароль, который принимает поддельный сервер; пусто — sshPassword
-	autoInstall  bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
-	noSecretKey  bool             // ключ шифрования паролей машин не задан
-	polling      *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
-	withOneC     bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
-	withUpdate   bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
+	writeMode     domain.WriteMode // пусто — off
+	noPassword    bool             // у сервиса нет пароля SSH
+	noKey         bool             // служебный ключ не настроен
+	concurrency   int              // по умолчанию 4
+	cmdTimeout    time.Duration    // по умолчанию 3 с
+	serverPasswd  string           // пароль, который принимает поддельный сервер; пусто — sshPassword
+	autoInstall   bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
+	noSecretKey   bool             // ключ шифрования паролей машин не задан
+	polling       *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
+	withOneC      bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
+	allowServerOS bool             // PC_ADMIN_1C_ALLOW_SERVER_OS=true
+	withBases     bool             // прописывание баз 1С подключено (нужен withOneC)
+	withUpdate    bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -74,6 +77,12 @@ type sshFixture struct {
 	sw     []byte
 	swGate chan struct{}
 	swRuns atomic.Int64
+	// Базы 1С (шаг 10.17a): basesOut — вывод onec_bases_collect (пусто — basesDefault), basesFail — скрипт завершается
+	// ошибкой, basesGate — не nil: ждёт закрытия, basesRuns — сколько раз скрипт запускали.
+	basesOut  string
+	basesFail bool
+	basesGate chan struct{}
+	basesRuns atomic.Int64
 	// Порты и брандмауэр (шаг 10.14): ports — «слушающие точки» машин (nil — portsDefault), закрытие порта убирает
 	// точку; portsOut — готовый вывод скрипта вместо ports; fwOut — вывод firewall_rules (пусто — fwDefault);
 	// fwFail — скрипт firewall_rules завершается ошибкой; closeReply/startReply — ответ скриптов записи;
@@ -98,13 +107,18 @@ type sshFixture struct {
 	// Обновление 1С (шаг 10.16b): onecFacts — ответ onec_preflight (пусто — onecFactsDefault), onecRuns — сколько раз запускали.
 	onecFacts string
 	onecRuns  atomic.Int64
+	// onecKind — kind из параметров последнего onec_preflight; osName — название ОС в ответе system_status (пусто — Windows 11 Pro).
+	onecKind string
+	osName   string
+	// Прописывание баз 1С (шаг 10.17b): состояние «ПК» и ответы скриптов apply/remove/verify.
+	bpc basesPC
 	// sched — планировщик автоопроса теста (nil — не запущен): отсюда берётся last_tick_at.
 	sched atomic.Pointer[poller.Scheduler]
 }
 
 // onecFactsDefault — исправная машина для onec_preflight: 64-разрядная ОС, 100 ГБ свободно, всё остальное в порядке.
 const onecFactsDefault = `{"os_build":19045,"os64":true,"smb_mapping":true,"free_bytes":107374182400,"client_running":false,` +
-	`"server_running":false,"reboot_pending":false,"msi_busy":false}`
+	`"server_running":false,"msi_busy":false}`
 
 // noiseLine — строка постороннего вывода перед JSON и перевод строки (скрипты на машинах шумят до ответа).
 const (
@@ -203,6 +217,20 @@ const softwareDefault = `{"items":[{"name":"Example Office","version":"16.0.1","
 	`{"name":"Пример Архиватор","version":"2.5","publisher":"ООО Пример","arch":32},` +
 	`{"name":"100% Free_Tool","version":"1","publisher":"","arch":64}]}`
 
+// basesDefault — вывод onec_bases_collect по умолчанию: выдуманные базы (две клиент-серверные, файловая).
+const basesDefault = `{"bases":[` +
+	`{"source":"common","name":"Бухгалтерия","srvr":"srv-1c:1541","ref":"buh_main","file":"","ws":"","folder":"/Бух","guid":"4b9e2c7a-1111-2222-3333-444455556666","order_in_list":2,"app":"","version":""},` +
+	`{"source":"user","name":"Бух","srvr":"SRV-1C:1541","ref":"BUH_MAIN","file":"","ws":"","folder":"","guid":"","order_in_list":2,"app":"","version":""},` +
+	`{"source":"user","name":"ЗУП","srvr":"srv-1c:1541","ref":"zup","file":"","ws":"","folder":"","guid":"","order_in_list":5,"app":"","version":""},` +
+	`{"source":"user","name":"Локальная","srvr":"","ref":"","file":"D:\\Bases\\Demo","ws":"","folder":"","guid":"","order_in_list":0,"app":"","version":""}` +
+	`],"user_profiles_with_list":2,"common_lists_found":1,"unsupported_common_paths":0,"dropped_sensitive_keys":2}`
+
+func (s *sshFixture) setBases(out string, fail bool, gate chan struct{}) {
+	s.mu.Lock()
+	s.basesOut, s.basesFail, s.basesGate = out, fail, gate
+	s.mu.Unlock()
+}
+
 func (s *sshFixture) setSoftware(out string, gate chan struct{}) {
 	s.mu.Lock()
 	s.sw, s.swGate = nil, gate
@@ -266,6 +294,21 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 			sw = []byte(softwareDefault)
 		}
 		return sshxtest.Reply{Stdout: append([]byte("noise before\n"), append(sw, '\n')...)}
+	case strings.Contains(script, "# catalog:onec_bases_collect"):
+		s.basesRuns.Add(1)
+		s.mu.Lock()
+		bout, bfail, bgate := s.basesOut, s.basesFail, s.basesGate
+		s.mu.Unlock()
+		if bgate != nil {
+			<-bgate
+		}
+		if bfail {
+			return sshxtest.Reply{Exit: 5, Stderr: []byte("Access is denied" + string(nl))}
+		}
+		if bout == "" {
+			bout = basesDefault
+		}
+		return sshxtest.Reply{Stdout: []byte(noiseLine + bout + string(nl))}
 	case strings.Contains(script, "# catalog:ports_listening"):
 		s.portsRuns.Add(1)
 		s.portsMu.Lock()
@@ -317,10 +360,14 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 			reply = `{"status":"started"}`
 		}
 		return sshxtest.Reply{Stdout: []byte(noiseLine + reply + string(nl))}
+	case strings.Contains(script, "# catalog:onec_bases_apply"), strings.Contains(script, "# catalog:onec_bases_remove"),
+		strings.Contains(script, "# catalog:onec_bases_verify"):
+		return s.bpc.handle(script, params)
 	case strings.Contains(script, "# catalog:onec_preflight"):
 		s.onecRuns.Add(1)
 		s.mu.Lock()
 		facts := s.onecFacts
+		s.onecKind = params["kind"]
 		s.mu.Unlock()
 		if facts == "" {
 			facts = onecFactsDefault
@@ -330,7 +377,13 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 		if gate != nil {
 			<-gate
 		}
-		return sshxtest.Reply{Stdout: []byte("noise before\n" + statusJSON + "\n")}
+		s.mu.Lock()
+		out := statusJSON
+		if s.osName != "" {
+			out = strings.Replace(out, "Microsoft Windows 11 Pro", s.osName, 1)
+		}
+		s.mu.Unlock()
+		return sshxtest.Reply{Stdout: []byte("noise before\n" + out + "\n")}
 	case strings.Contains(script, "# catalog:install_service_key"):
 		if install == "drop" {
 			return sshxtest.Reply{Drop: true}
@@ -431,15 +484,28 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	if o.withOneC && o.withUpdate {
 		us, uerr := onecupdate.New(onecupdate.Options{Store: st, Remote: sf.remote, Share: oc.(*onec.Service), Guard: guard,
 			Update: config.OneCUpdate{Concurrency: 2, StageTimeout: time.Minute, InstallTimeout: time.Minute,
-				StagingDir: `C:\ProgramData\bitrix-auto\onec`, ManifestMaxFiles: 50, ManifestMaxBytes: 1 << 20, StaleDays: 7},
+				StagingDir: `C:\ProgramData\bitrix-auto\onec`, ManifestMaxFiles: 50, ManifestMaxBytes: 1 << 20, StaleDays: 7,
+				AllowServerOS: o.allowServerOS},
 			Metrics: reg, Logger: log})
 		if uerr != nil {
 			t.Fatal(uerr)
 		}
 		upd = us
 	}
+	var bs Bases
+	var bsvc *onecbases.Service
+	if o.withBases {
+		var berr error
+		bsvc, berr = onecbases.New(onecbases.Options{Store: st, Remote: sf.remote, Guard: guard, AllowServerOS: o.allowServerOS,
+			Concurrency: 2, Logger: log})
+		if berr != nil {
+			t.Fatal(berr)
+		}
+		t.Cleanup(bsvc.Close)
+		bs = bsvc
+	}
 	h, err := NewHandler(Options{
-		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
+		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Bases: bs, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
 		LastTick: func() (time.Time, bool) {
 			if sch := sf.sched.Load(); sch != nil {
@@ -453,7 +519,7 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath, share: share, reg: reg}
+	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath, share: share, reg: reg, bases: bsvc}
 }
 
 func orDuration(v, def time.Duration) time.Duration {

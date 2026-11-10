@@ -27,9 +27,14 @@ type RunError struct {
 func (e *RunError) Error() string { return "команда не выполнена: " + e.Code }
 
 // OnecPreflight читает факты о машине перед обновлением платформы 1С (команда onec_preflight, чтение). Режимом записи
-// и read_only не ограничена, в аудит не пишется (это просмотр).
-func (s *Service) OnecPreflight(ctx context.Context, m domain.Machine) (domain.PreflightFacts, error) {
-	res, err := s.runOnecRead(ctx, m, catalog.OnecPreflight, nil)
+// и read_only не ограничена, в аудит не пишется (это просмотр). Для установки с нуля (kind=install) скрипт дополнительно
+// ищет платформу 1С на самом ПК (только наличие каталогов 1cv8 и записей реестра).
+func (s *Service) OnecPreflight(ctx context.Context, m domain.Machine, kind domain.JobKind) (domain.PreflightFacts, error) {
+	var params any
+	if kind == domain.KindInstall {
+		params = map[string]any{"kind": string(domain.KindInstall)}
+	}
+	res, err := s.runOnecRead(ctx, m, catalog.OnecPreflight, params)
 	if err != nil {
 		return domain.PreflightFacts{}, err
 	}
