@@ -2847,22 +2847,69 @@ function ocbAsgApplyDrift(){
   const ids=OCB_ASG.filter(m=>(m.deploy_state==='pending'||m.deploy_state==='drift'||m.deploy_state==='failed')&&!m.blocked_reason).map(m=>m.id);
   ocbAsgApplyDialog(ids,'Применить базы на всех с расхождением');
 }
+/* Какие базы уже есть в 1С на ПК: сравнение каталога со списками баз машины (общий и личные), а не с нашим файлом. */
+function ocbKey(srvr,ref){return String(srvr||'').trim().toLowerCase().replace(/:1541$/,'')+'|'+String(ref||'').trim().toLowerCase()}
+function ocbPresence(items){
+  const m={};
+  (items||[]).forEach(b=>{
+    if(!b.srvr||!b.ref)return;
+    const k=ocbKey(b.srvr,b.ref);
+    const e=m[k]||(m[k]={common:false,user:0});
+    if(b.source==='common')e.common=true;else e.user+=(b.profiles||1);
+  });
+  return m;
+}
+function ocbPresenceText(e,known){
+  if(!e)return known===false?'<span class="badge b-mut">нет данных с ПК</span>':'<span class="badge b-mut">на ПК не найдена</span>';
+  const p=[];
+  if(e.common)p.push('в общем списке');
+  if(e.user)p.push('в личных списках ('+e.user+')');
+  return '<span class="badge b-ok">уже есть: '+p.join(', ')+'</span>';
+}
+function ocbSnapNote(snap){
+  const st=snap&&snap.state;
+  if(!st||!st.collected_at)return 'Списки баз с этого ПК ещё не собирались — отметки появятся после «Проверить на ПК».';
+  return 'По данным сбора от '+String(st.collected_at).replace('T',' ').slice(0,16)+' (баз на ПК: '+st.count+').';
+}
 async function ocbAsgVerify(id){
   const m=OCB_ASG_MAP[id];
   if(!m)return;
-  pcShowModal(ocbAsgHead('Проверка на ПК — '+m.name)+'<div class="empty">Читаем файлы на ПК по SSH…</div>');
-  const r=await ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/verify');
+  const url='/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases';
+  pcShowModal(ocbAsgHead('Проверка на ПК — '+m.name)+'<div class="empty">Читаем списки баз 1С на ПК по SSH (только чтение)…</div>');
+  const rf=await ocbJ(url+'/refresh',{method:'POST'});
+  const [snap,cat,r]=await Promise.all([ocbJ(url),ocbJ('/api/v1/pcadmin/onec/bases'),ocbJ(url+'/verify')]);
   const box=document.getElementById('pcModalBox');
   if(!box||document.getElementById('pcModal').style.display==='none')return;
-  let body;
-  if(!r||(r.status&&r.status>=400&&r.code))body='<div style="color:var(--err)">'+esc(ocbAsgErr(r))+'</div>';
-  else if(!r.reachable)body='<div style="color:var(--err)">Машина не ответила ('+esc(r.error_code||'нет связи')+').</div>';
+  let body='';
+  const rfBad=!rf||(rf.status&&rf.status>=400&&rf.code)||rf.error_code;
+  if(rfBad)body+='<div style="color:var(--err);margin-bottom:6px">Сбор баз с ПК не удался'+(rf&&rf.error_code?' ('+esc(rf.error_code)+')':'')+(rf&&rf.code?': '+esc(ocbAsgErr(rf)):'')+'. Показан прежний снимок.</div>';
+  const pres=ocbPresence(snap&&snap.items);
+  const known0=!!(snap&&snap.state&&snap.state.collected_at);
+  const have=new Set(((m.assigned)||[]).map(b=>b.id));
+  const items=(cat&&cat.items)||[];
+  if(items.length){
+    const rows=items.map(b=>{
+      const e=pres[ocbKey(b.srvr,b.ref)];
+      const asg=have.has(b.id);
+      let hint='';
+      if(asg&&e&&e.user&&!e.common)hint=' <span class="mut">после «Применить» у этих пользователей может отображаться дважды</span>';
+      if(asg&&!e&&known0)hint=' <span class="mut">будет добавлена</span>';
+      return '<tr><td>'+esc(b.name)+'</td><td>'+(asg?'<span class="badge b-rev">назначена</span>':'<span class="mut">—</span>')+'</td><td>'+ocbPresenceText(e,known0)+hint+'</td></tr>';
+    }).join('');
+    body+='<h3 class="sec">Базы в 1С на этом ПК</h3><div class="mut">'+esc(ocbSnapNote(snap))+'</div>'
+      +'<div class="tablebox" style="max-height:260px;overflow:auto"><table><thead><tr><th>База из каталога</th><th style="width:110px">Назначена</th><th>Есть ли в 1С на ПК</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    const known=new Set(items.map(b=>ocbKey(b.srvr,b.ref)));
+    const other=Object.keys(pres).filter(k=>!known.has(k)).length;
+    if(other>0)body+='<div class="mut" style="margin-top:4px">Других баз на ПК, которых нет в каталоге: '+other+'.</div>';
+  }
+  if(!r||(r.status&&r.status>=400&&r.code))body+='<div style="color:var(--err);margin-top:10px">'+esc(ocbAsgErr(r))+'</div>';
+  else if(!r.reachable)body+='<div style="color:var(--err);margin-top:10px">Машина не ответила ('+esc(r.error_code||'нет связи')+').</div>';
   else{
     const s=OCB_ST[r.deploy_state]||['b-mut',r.deploy_state];
     const com=(r.confs||[]).find(c=>c.arch==='common')||{};
     const withOurs=(com.common_info_bases||[]).length>0;
-    const match=r.match===true?'<span class="badge b-ok">совпадает с назначенным набором</span>':(r.match===false?'<span class="badge b-err">не совпадает с назначенным набором</span>':'<span class="badge b-mut">сравнить нельзя (набор не применялся или менялся после применения)</span>');
-    body='<div>'+match+' <span class="badge '+s[0]+'">'+esc(s[1])+'</span></div>'
+    const match=r.match===true?'<span class="badge b-ok">совпадает с назначенным набором</span>':(r.match===false?'<span class="badge b-err">не совпадает с назначенным набором</span>':'<span class="badge b-mut">сравнить нельзя (набор не применялся)</span>');
+    body+='<h3 class="sec" style="margin-top:12px">Наш общий список</h3><div>'+match+' <span class="badge '+s[0]+'">'+esc(s[1])+'</span></div>'
       +'<ul style="margin:8px 0 0 18px"><li>Файл общего списка на ПК: '+(r.list&&r.list.exists?'есть':'нет')+(r.list&&r.list.exists&&r.list.users_can_read===false?' (обычным пользователям недоступен для чтения)':'')+'</li>'
       +'<li>Общий файл 1cestart.cfg (1CEStart): '+(com.cfg_exists?'есть':'нет')+', параметр CommonInfoBases: '+(withOurs?'задан':'не задан')+'</li></ul>';
   }
@@ -2883,15 +2930,16 @@ async function ocbAsgEdit(id){
   const m=OCB_ASG_MAP[id];
   if(!m)return;
   pcShowModal(ocbAsgHead('Базы — '+m.name)+'<div class="empty">Загрузка…</div>');
-  const [cat,asg]=await Promise.all([pcCall('/api/v1/pcadmin/onec/bases',null,true),pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned',null,true)]);
+  const [cat,asg,snap]=await Promise.all([pcCall('/api/v1/pcadmin/onec/bases',null,true),pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned',null,true),ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases')]);
   const box=document.getElementById('pcModalBox');
   if(!box||document.getElementById('pcModal').style.display==='none')return;
   if(!cat||!asg){box.innerHTML=ocbAsgHead('Базы — '+m.name)+'<div class="empty">Не удалось получить данные.</div>';return}
   const have=new Set((asg.bases||[]).map(b=>b.id));
+  const pres=ocbPresence(snap&&snap.items);
   const items=(cat.items||[]).map(b=>'<label style="display:flex;align-items:center;gap:8px;margin:4px 0"><input type="checkbox" class="ocbAsgCb" value="'+esc(b.id)+'" '+(have.has(b.id)?'checked':'')+'>'
-    +esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена в каталоге</span>')+' <span class="mut">'+esc(b.srvr)+' / '+esc(b.ref)+'</span></label>').join('')||'<div class="empty">Каталог пуст: сначала добавьте базы в каталог.</div>';
+    +esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена в каталоге</span>')+' <span class="mut">'+esc(b.srvr)+' / '+esc(b.ref)+'</span> '+ocbPresenceText(pres[ocbKey(b.srvr,b.ref)],!!(snap&&snap.state&&snap.state.collected_at))+'</label>').join('')||'<div class="empty">Каталог пуст: сначала добавьте базы в каталог.</div>';
   box.innerHTML=ocbAsgHead('Базы — '+m.name)
-    +'<div class="modal-meta">Отметьте базы, которые должны быть в общем списке этой машины. Сохранение ничего на ПК не пишет: запись — кнопкой «Применить».</div>'
+    +'<div class="modal-meta">Отметьте базы, которые должны быть в общем списке этой машины. Сохранение ничего на ПК не пишет: запись — кнопкой «Применить». '+esc(ocbSnapNote(snap))+'</div>'
     +'<div style="max-height:240px;overflow:auto">'+items+'</div><div id="ocbAsgErr" style="margin-top:8px;color:var(--err)"></div>'
     +'<div class="toolbar" style="margin-top:8px"><span class="sp"></span><button class="sm" onclick="ocbAsgSaveEdit('+jsArg(id)+',this)">Сохранить набор</button></div>'
     +'<h3 class="sec" style="margin-top:14px">Предпросмотр: что будет записано на ПК</h3><div id="ocbAsgPrev"><div class="empty">Загрузка…</div></div>';

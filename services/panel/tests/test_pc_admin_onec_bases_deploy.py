@@ -241,3 +241,11 @@ def test_ui_assignment_values_are_escaped() -> None:
     assert "esc(" in block
     for raw in ("${m.", "${b.", "+m.name+", "+b.name+", "+m.ip+", "innerHTML=m.", "innerHTML=b."):
         assert raw not in block, raw
+
+
+def test_ui_verify_checks_bases_present_in_1c() -> None:
+    """«Проверить на ПК» сначала собирает списки баз 1С с ПК и сверяет каталог с ними, а не с нашим файлом."""
+    ui = _ui()
+    block = ui[ui.index("async function ocbAsgVerify(") : ui.index("async function ocbAsgRemove(")]
+    assert "/refresh'" in block and "ocbPresence(" in block and "Есть ли в 1С на ПК" in block
+    assert "ocbPresence(snap" in ui[ui.index("async function ocbAsgEdit(") : ui.index("async function ocbAsgPreview(")]
