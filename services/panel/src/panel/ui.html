@@ -2798,7 +2798,7 @@ function ocbAsgApplyDialog(ids,title){
   const list=ok.map(m=>'<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+(m.assigned||[]).filter(b=>b.enabled).map(b=>esc(b.name)).join(', ')+'</td></tr>').join('');
   const sk=skip.length?'<div class="mut" style="margin-top:8px">Пропущены: '+skip.map(m=>esc(m.name)+' — '+esc(OCB_BLOCK[m.blocked_reason]||m.blocked_reason)).join('; ')+'</div>':'';
   pcShowModal(ocbAsgHead(title)
-    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (C:\ProgramData\1C\1CEStart); прежняя строка в conf платформы убирается. Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
+    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (C:\\ProgramData\\1C\\1CEStart); прежняя строка в conf платформы убирается. Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
     +'<div class="tablebox" style="max-height:260px;overflow:auto"><table><thead><tr><th>Машина</th><th style="width:110px">IP</th><th>Базы</th></tr></thead><tbody>'+list+'</tbody></table></div>'+sk
     +'<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="ocbAsgAck" onchange="document.getElementById(\'ocbAsgGo\').disabled=!this.checked">Пользователи предупреждены: 1С на этих ПК нужно перезапустить</label>'
     +'<div id="ocbAsgRes" style="margin-top:10px"></div><div id="ocbAsgProg"></div>'
