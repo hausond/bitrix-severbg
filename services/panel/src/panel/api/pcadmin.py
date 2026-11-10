@@ -560,6 +560,141 @@ def start_machine_service(
     )
 
 
+# --- базы 1С на машинах и каталог баз (шаг 10.17a: на машинах только чтение) ----------------------------
+ONEC_BASE_KINDS = {"server", "file", "web", "other"}
+
+
+class OnecBaseCreateBody(BaseModel):
+    """Запись каталога вручную; строгую проверку значений делает pc-admin (значения попадут в строку подключения)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=200)
+    srvr: str = Field(max_length=300)
+    ref: str = Field(max_length=200)
+    folder: str | None = Field(default=None, max_length=200)
+    order_in_list: int | None = Field(default=None, ge=0, le=100000)
+    enabled: StrictBool | None = None
+
+
+class OnecBasePatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=200)
+    srvr: str | None = Field(default=None, max_length=300)
+    ref: str | None = Field(default=None, max_length=200)
+    folder: str | None = Field(default=None, max_length=200)
+    order_in_list: int | None = Field(default=None, ge=0, le=100000)
+    enabled: StrictBool | None = None
+
+
+class OnecBaseFromFoundBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str = Field(min_length=1, max_length=600)
+    name: str | None = Field(default=None, max_length=200)
+    folder: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/machines/{machine_id}/onec/bases")
+def machine_onec_bases(machine_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/machines/{_machine_id(machine_id)}/onec/bases")
+
+
+@router.post("/machines/{machine_id}/onec/bases/refresh")
+def refresh_machine_onec_bases(machine_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    mid = _machine_id(machine_id)
+    # Сбор — чтение по SSH; в аудит панели — только действие и машина, без названий баз и серверов.
+    _audit(store, session, req, "pcadmin_onec_bases_refresh", mid)
+    return _call(pc, session, "POST", f"/v1/machines/{mid}/onec/bases/refresh", timeout=SLOW_TIMEOUT)
+
+
+@router.post("/onec/bases/refresh", status_code=202)
+def refresh_all_onec_bases(req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    _audit(store, session, req, "pcadmin_onec_bases_refresh_all")
+    return _call(pc, session, "POST", "/v1/onec/bases/refresh")
+
+
+@router.get("/onec/bases/found")
+def found_onec_bases(
+    session: Session,
+    pc: Pc,
+    kind: str | None = None,
+    q: str | None = None,
+    limit: int = 500,
+    cursor: str | None = None,
+) -> Any:
+    if kind is not None and kind not in ONEC_BASE_KINDS:
+        raise APIProblem(400, "validation_failed", "Неизвестный тип базы 1С")
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if kind:
+        params["kind"] = kind
+    if q is not None:
+        params["q"] = q
+    if cursor:
+        params["cursor"] = cursor
+    return _call(pc, session, "GET", "/v1/onec/bases/found", params=params)
+
+
+@router.get("/onec/bases/found/machines")
+def found_onec_base_machines(session: Session, pc: Pc, key: str) -> Any:
+    # Ключ группы — query-параметр: значения с «/», «|», пробелами и кириллицей экранирует httpx.
+    return _call(pc, session, "GET", "/v1/onec/bases/found/machines", params={"key": key})
+
+
+@router.get("/onec/bases")
+def onec_base_catalog(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/onec/bases")
+
+
+@router.post("/onec/bases", status_code=201)
+def create_onec_base(body: OnecBaseCreateBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    # Аудит панели — действие и имена заданных полей, без значений.
+    fields = ",".join(sorted(body.model_dump(exclude_none=True)))
+    _audit(store, session, req, "pcadmin_onec_base_create", details=f"fields={fields}")
+    return _call(
+        pc,
+        session,
+        "POST",
+        "/v1/onec/bases",
+        json=body.model_dump(exclude_none=True),
+        idempotency_action="onec-base-create",
+    )
+
+
+@router.post("/onec/bases/from-found", status_code=201)
+def create_onec_base_from_found(
+    body: OnecBaseFromFoundBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    _audit(store, session, req, "pcadmin_onec_base_from_found")
+    return _call(
+        pc,
+        session,
+        "POST",
+        "/v1/onec/bases/from-found",
+        json=body.model_dump(exclude_none=True),
+        idempotency_action="onec-base-from-found",
+    )
+
+
+@router.patch("/onec/bases/{base_id}")
+def update_onec_base(
+    base_id: str, body: OnecBasePatchBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    bid = _machine_id(base_id)
+    data = body.model_dump(exclude_none=True)
+    _audit(store, session, req, "pcadmin_onec_base_update", bid, f"fields={','.join(sorted(data))}")
+    return _call(pc, session, "PATCH", f"/v1/onec/bases/{bid}", json=data, idempotency_action="onec-base-update")
+
+
+@router.delete("/onec/bases/{base_id}")
+def delete_onec_base(base_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> dict[str, bool]:
+    bid = _machine_id(base_id)
+    _audit(store, session, req, "pcadmin_onec_base_delete", bid)
+    _call(pc, session, "DELETE", f"/v1/onec/bases/{bid}", idempotency_action="onec-base-delete")
+    return {"ok": True}
+
+
 # --- журнал --------------------------------------------------------------------------------------
 @router.get("/audit")
 def audit(
