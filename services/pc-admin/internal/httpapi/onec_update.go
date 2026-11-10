@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -262,14 +263,34 @@ func refusalSpec(code string) spec {
 	return spec{status: http.StatusConflict, code: problem.Code(code), title: "Обновление не начато", detail: d}
 }
 
-// onecBodyRe — путь запроса на обновление: тело проверяется строго.
-var onecBodyRe = regexp.MustCompile(`^/v1/machines/[^/]+/onec/update$`)
+// strictBodyRule — путь и допустимые поля тела: версию, пути, значения баз и учётные данные вызывающий не задаёт.
+type strictBodyRule struct {
+	re     *regexp.Regexp
+	fields []string
+}
 
-// strictOnecBody отклоняет тело запроса на обновление с любыми полями, кроме stage_only: версию, пути, ссылки и учётные
-// данные вызывающий не задаёт. Сгенерированный сервер лишние поля не отклоняет, поэтому проверка здесь.
+var strictBodyRules = []strictBodyRule{
+	{regexp.MustCompile(`^/v1/machines/[^/]+/onec/update$`), []string{"stage_only"}},
+	{regexp.MustCompile(`^/v1/machines/[^/]+/onec/bases/(apply|remove)$`), nil},
+	{regexp.MustCompile(`^/v1/machines/[^/]+/onec/bases/assigned$`), []string{"base_ids"}},
+	{regexp.MustCompile(`^/v1/onec/bases/assignments/bulk$`), []string{"machine_ids", "add", "remove"}},
+	{regexp.MustCompile(`^/v1/onec/bases/apply$`), []string{"machine_ids"}},
+}
+
+// strictOnecBody отклоняет тело запроса с полями вне списка правила (обновление 1С, назначение и применение баз).
+// Сгенерированный сервер лишние поля не отклоняет, поэтому проверка здесь.
 func (s *Server) strictOnecBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || !onecBodyRe.MatchString(r.URL.Path) {
+		var rule *strictBodyRule
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			for i := range strictBodyRules {
+				if strictBodyRules[i].re.MatchString(r.URL.Path) {
+					rule = &strictBodyRules[i]
+					break
+				}
+			}
+		}
+		if rule == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -281,8 +302,8 @@ func (s *Server) strictOnecBody(next http.Handler) http.Handler {
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err == nil {
 			for name := range fields {
-				if name != "stage_only" {
-					problem.ValidationFailed(w, r, "тело запроса: допустимо только поле stage_only (версия, пути и учётные данные не принимаются)")
+				if !slices.Contains(rule.fields, name) {
+					problem.ValidationFailed(w, r, "тело запроса: недопустимое поле (версия, пути, значения баз и учётные данные не принимаются)")
 					return
 				}
 			}

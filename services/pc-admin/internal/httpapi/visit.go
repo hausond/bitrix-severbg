@@ -180,3 +180,46 @@ func (j jsonResponse) VisitUpdateOnecBaseResponse(w http.ResponseWriter) error {
 
 // VisitDeleteOnecBaseResponse пишет ответ.
 func (j jsonResponse) VisitDeleteOnecBaseResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitVerifyMachineOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListOnecBasesMachinesResponse пишет ответ.
+func (j jsonResponse) VisitListOnecBasesMachinesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetMachineOnecBasesAssignedResponse пишет ответ.
+func (j jsonResponse) VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitPutMachineOnecBasesAssignedResponse пишет ответ.
+func (j jsonResponse) VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitBulkAssignOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitPreviewMachineOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitApplyMachineOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRemoveMachineOnecBasesResponse пишет ответ.
+func (j jsonResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitApplyOnecBasesBulkResponse пишет ответ.
+func (j jsonResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error { return j.visit(w) }

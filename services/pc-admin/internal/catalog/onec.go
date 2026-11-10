@@ -176,3 +176,46 @@ func hasSuffixFold(s, suffix string) bool {
 func splitSlash(p string) []string {
 	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
 }
+
+//go:embed onec_bases_verify.ps1
+var onecBasesVerifyScript string
+
+// OnecBasesVerify — факты об общем списке баз 1С на машине (шаг 10.17b, чтение): папки conf платформы, ключи
+// 1cestart.cfg, значение CommonInfoBases, наш файл списка. Параметр list_path уходит скрипту JSON-ом через stdin.
+var OnecBasesVerify = Command{
+	Name: "onec_bases_verify", Kind: Read,
+	Description: "общий список баз 1С на машине: папки conf платформы, имена ключей 1cestart.cfg, значение CommonInfoBases, наш файл списка (размер, sha256, кодировка); профили пользователей не читаются",
+	Params: []ParamSpec{{
+		Name: "list_path", Description: "путь нашего файла общего списка на машине",
+		Validate: func(v string) (string, error) {
+			if !domain.ValidCommonListPath(v) {
+				return "", fmt.Errorf("недопустимый путь файла списка")
+			}
+			return v, nil
+		},
+	}},
+	Script: onecBasesVerifyScript, Timeout: 45 * time.Second, MaxOutput: domain.MaxOneCBasesVerifyOutput,
+}
+
+//go:embed onec_bases_apply.ps1
+var onecBasesApplyScript string
+
+//go:embed onec_bases_remove.ps1
+var onecBasesRemoveScript string
+
+// Команды прописывания общего списка баз 1С (шаг 10.17b, запись). Параметры составные (путь списка, набор баз,
+// ожидаемый хэш) и проверяются функциями сервиса; скрипту уходят JSON-ом через stdin. Command.Invoke не используется.
+var (
+	// OnecBasesApply — записать общий список баз и строку CommonInfoBases в 1cestart.cfg (запись).
+	OnecBasesApply = Command{
+		Name: "onec_bases_apply", Kind: Write,
+		Description: "записать общий список баз 1С (ibases.v8i) и строку CommonInfoBases в 1cestart.cfg; резервные копии в backup рядом со списком",
+		Script:      onecBasesApplyScript, Timeout: MaxCommandTimeout, MaxOutput: 16 << 10,
+	}
+	// OnecBasesRemove — откат: убрать наш общий список и наш путь из CommonInfoBases (запись).
+	OnecBasesRemove = Command{
+		Name: "onec_bases_remove", Kind: Write,
+		Description: "убрать наш общий список баз 1С и наш путь из CommonInfoBases (чужие пути и личные списки не трогаются)",
+		Script:      onecBasesRemoveScript, Timeout: MaxCommandTimeout, MaxOutput: 16 << 10,
+	}
+)

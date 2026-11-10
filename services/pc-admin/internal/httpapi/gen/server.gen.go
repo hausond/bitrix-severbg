@@ -118,6 +118,22 @@ const (
 	OnecBaseKindWeb    OnecBaseKind = "web"
 )
 
+// Defines values for OnecBasesDeployState.
+const (
+	OnecBasesDeployStateApplied OnecBasesDeployState = "applied"
+	OnecBasesDeployStateBlocked OnecBasesDeployState = "blocked"
+	OnecBasesDeployStateDrift   OnecBasesDeployState = "drift"
+	OnecBasesDeployStateFailed  OnecBasesDeployState = "failed"
+	OnecBasesDeployStateNever   OnecBasesDeployState = "never"
+	OnecBasesDeployStatePending OnecBasesDeployState = "pending"
+)
+
+// Defines values for OnecBasesVerifyConfArch.
+const (
+	X64 OnecBasesVerifyConfArch = "x64"
+	X86 OnecBasesVerifyConfArch = "x86"
+)
+
 // Defines values for OnecFoundBaseSources.
 const (
 	OnecFoundBaseSourcesCommon OnecFoundBaseSources = "common"
@@ -235,9 +251,9 @@ const (
 
 // Defines values for PortCloseResultOutcome.
 const (
-	PortCloseResultOutcomeClosed    PortCloseResultOutcome = "closed"
-	PortCloseResultOutcomeStillOpen PortCloseResultOutcome = "still_open"
-	PortCloseResultOutcomeUnknown   PortCloseResultOutcome = "unknown"
+	Closed    PortCloseResultOutcome = "closed"
+	StillOpen PortCloseResultOutcome = "still_open"
+	Unknown   PortCloseResultOutcome = "unknown"
 )
 
 // Defines values for PortCloseResultProtocol.
@@ -782,6 +798,157 @@ type OnecBasePatch struct {
 	Srvr        *string `json:"srvr,omitempty"`
 }
 
+// OnecBasesApplyResult defines model for OnecBasesApplyResult.
+type OnecBasesApplyResult struct {
+	Bases      int `json:"bases"`
+	CfgChanged int `json:"cfg_changed"`
+
+	// DeployState Состояние прописывания общего списка на ПК: `never` — не применялось (или откачено), `pending` — применено,
+	// но набор или каталог с тех пор изменились, `applied` — применено и совпадает с желаемым набором, `drift` — по
+	// проверке на ПК файл или параметр не совпали с применённым, `failed` — последнее применение не удалось
+	// (`error_code`), `blocked` — применение не начато из-за условия (`error_code`).
+	DeployState OnecBasesDeployState `json:"deploy_state"`
+	ListChanged bool                 `json:"list_changed"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// RestartRequired Для применения нужен перезапуск 1С на ПК.
+	RestartRequired bool `json:"restart_required"`
+
+	// Unchanged На ПК уже было записано то же самое.
+	Unchanged bool `json:"unchanged"`
+
+	// Verified Самопроверка прошла (sha256 файла списка, параметр в `1cestart.cfg`).
+	Verified bool               `json:"verified"`
+	Warnings []OnecBasesWarning `json:"warnings"`
+}
+
+// OnecBasesAssigned defines model for OnecBasesAssigned.
+type OnecBasesAssigned struct {
+	AppliedAt     *string        `json:"applied_at"`
+	Bases         []OnecBasesRef `json:"bases"`
+	BlockedReason *string        `json:"blocked_reason"`
+
+	// DeployState Состояние прописывания общего списка на ПК: `never` — не применялось (или откачено), `pending` — применено,
+	// но набор или каталог с тех пор изменились, `applied` — применено и совпадает с желаемым набором, `drift` — по
+	// проверке на ПК файл или параметр не совпали с применённым, `failed` — последнее применение не удалось
+	// (`error_code`), `blocked` — применение не начато из-за условия (`error_code`).
+	DeployState   OnecBasesDeployState `json:"deploy_state"`
+	ErrorCode     *string              `json:"error_code"`
+	LastAttemptAt *string              `json:"last_attempt_at"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+	SetHash   string    `json:"set_hash"`
+	Verified  bool      `json:"verified"`
+}
+
+// OnecBasesAssignedPut defines model for OnecBasesAssignedPut.
+type OnecBasesAssignedPut struct {
+	BaseIds []openapi_types.UUID `json:"base_ids"`
+}
+
+// OnecBasesBulkApply defines model for OnecBasesBulkApply.
+type OnecBasesBulkApply struct {
+	MachineIds []MachineID `json:"machine_ids"`
+}
+
+// OnecBasesBulkAssign defines model for OnecBasesBulkAssign.
+type OnecBasesBulkAssign struct {
+	Add        *[]openapi_types.UUID `json:"add,omitempty"`
+	MachineIds []MachineID           `json:"machine_ids"`
+	Remove     *[]openapi_types.UUID `json:"remove,omitempty"`
+}
+
+// OnecBasesBulkAssignResult defines model for OnecBasesBulkAssignResult.
+type OnecBasesBulkAssignResult struct {
+	// Added Сколько назначений добавлено (по всем машинам).
+	Added    int `json:"added"`
+	Machines int `json:"machines"`
+	Removed  int `json:"removed"`
+}
+
+// OnecBasesDeployState Состояние прописывания общего списка на ПК: `never` — не применялось (или откачено), `pending` — применено,
+// но набор или каталог с тех пор изменились, `applied` — применено и совпадает с желаемым набором, `drift` — по
+// проверке на ПК файл или параметр не совпали с применённым, `failed` — последнее применение не удалось
+// (`error_code`), `blocked` — применение не начато из-за условия (`error_code`).
+type OnecBasesDeployState string
+
+// OnecBasesMachine defines model for OnecBasesMachine.
+type OnecBasesMachine struct {
+	AppliedAt *string        `json:"applied_at"`
+	Assigned  []OnecBasesRef `json:"assigned"`
+
+	// BlockedReason Почему применение сейчас недоступно: `write_mode_off`, `read_only`, `offline`, `server_os`, `platform_not_current`, `no_assignments`; `null` — доступно.
+	BlockedReason *string `json:"blocked_reason"`
+
+	// DeployState Состояние прописывания общего списка на ПК: `never` — не применялось (или откачено), `pending` — применено,
+	// но набор или каталог с тех пор изменились, `applied` — применено и совпадает с желаемым набором, `drift` — по
+	// проверке на ПК файл или параметр не совпали с применённым, `failed` — последнее применение не удалось
+	// (`error_code`), `blocked` — применение не начато из-за условия (`error_code`).
+	DeployState OnecBasesDeployState `json:"deploy_state"`
+	ErrorCode   *string              `json:"error_code"`
+	Group       *string              `json:"group"`
+
+	// Id Идентификатор машины (UUIDv7).
+	Id            MachineID `json:"id"`
+	Ip            string    `json:"ip"`
+	LastAttemptAt *string   `json:"last_attempt_at"`
+	Name          string    `json:"name"`
+	Online        *bool     `json:"online"`
+
+	// OsFamily Семейство ОС по названию из снимка состояния.
+	OsFamily OnecOSFamily `json:"os_family"`
+
+	// PlatformStatus Статус машины относительно эталона 1С (вычисляется при чтении): `current` — установлена эталонная версия;
+	// `outdated` — 1С есть, эталонной нет, самая новая установленная меньше эталона; `ahead` — самая новая
+	// установленная больше эталона; `no_data` — нет данных (см. `status_reason`); `none` — платформы 1С нет.
+	PlatformStatus OnecStatus `json:"platform_status"`
+
+	// SetHash Хэш желаемого набора (пусто — набора нет).
+	SetHash string `json:"set_hash"`
+
+	// Verified Последнее применение прошло самопроверку.
+	Verified bool `json:"verified"`
+}
+
+// OnecBasesMachineList defines model for OnecBasesMachineList.
+type OnecBasesMachineList struct {
+	// BulkRunning Идёт массовое применение баз.
+	BulkRunning bool               `json:"bulk_running"`
+	Items       []OnecBasesMachine `json:"items"`
+	NextCursor  *string            `json:"next_cursor"`
+}
+
+// OnecBasesPreview defines model for OnecBasesPreview.
+type OnecBasesPreview struct {
+	// Bases Сколько баз попадёт в файл (включённые).
+	Bases int `json:"bases"`
+
+	// CfgPlan План правки `1cestart.cfg` (строки на языке интерфейса не локализуются).
+	CfgPlan []string `json:"cfg_plan"`
+
+	// Content Текст файла общего списка (UTF-8 с BOM, переводы строк CRLF; BOM здесь не показан).
+	Content       string `json:"content"`
+	ContentSha256 string `json:"content_sha256"`
+
+	// ListPath Путь файла общего списка на ПК.
+	ListPath string `json:"list_path"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID          `json:"machine_id"`
+	Warnings  []OnecBasesWarning `json:"warnings"`
+}
+
+// OnecBasesRef defines model for OnecBasesRef.
+type OnecBasesRef struct {
+	// Enabled Включена в каталоге; отключённая база в файл на ПК не попадает.
+	Enabled bool               `json:"enabled"`
+	Id      openapi_types.UUID `json:"id"`
+	Name    string             `json:"name"`
+}
+
 // OnecBasesState Состояние сохранённого снимка баз 1С машины.
 type OnecBasesState struct {
 	// AttemptedAt Когда сбор запускали в последний раз (удачно или нет); `null` — не запускали.
@@ -815,6 +982,82 @@ type OnecBasesState struct {
 
 	// UserProfilesWithList В скольких профилях пользователей найден личный список (имена профилей не сохраняются).
 	UserProfilesWithList int `json:"user_profiles_with_list"`
+}
+
+// OnecBasesVerify Факты об общем списке баз 1С на машине (чтение по SSH).
+type OnecBasesVerify struct {
+	CheckedAt time.Time             `json:"checked_at"`
+	Confs     []OnecBasesVerifyConf `json:"confs"`
+
+	// DeployState Состояние прописывания общего списка на ПК: `never` — не применялось (или откачено), `pending` — применено,
+	// но набор или каталог с тех пор изменились, `applied` — применено и совпадает с желаемым набором, `drift` — по
+	// проверке на ПК файл или параметр не совпали с применённым, `failed` — последнее применение не удалось
+	// (`error_code`), `blocked` — применение не начато из-за условия (`error_code`).
+	DeployState OnecBasesDeployState `json:"deploy_state"`
+
+	// ErrorCode Код причины, если машина не ответила (`unreachable`, `auth_failed`, `timeout`, `script_failed`, `bad_output`…).
+	ErrorCode *string             `json:"error_code"`
+	List      OnecBasesVerifyList `json:"list"`
+
+	// MachineId Идентификатор машины (UUIDv7).
+	MachineId MachineID `json:"machine_id"`
+
+	// Match Файл списка и параметр `CommonInfoBases` на ПК совпадают с применённым набором; `null` — сравнить нельзя
+	// (применения не было, набор менялся после применения или машина не ответила). Несовпадение переводит состояние
+	// машины в `drift`; проверка после `504 outcome_unknown` решает состояние по фактам на ПК.
+	Match *bool `json:"match"`
+
+	// Reachable Ответ машины получен и разобран.
+	Reachable bool `json:"reachable"`
+}
+
+// OnecBasesVerifyConf defines model for OnecBasesVerifyConf.
+type OnecBasesVerifyConf struct {
+	Arch OnecBasesVerifyConfArch `json:"arch"`
+
+	// CfgEncoding `utf8_bom`, `utf16le_bom`, `utf16be_bom`, `no_bom` или пусто (файла нет).
+	CfgEncoding string `json:"cfg_encoding"`
+
+	// CfgEol `crlf`, `lf`, `mixed`, `none` или пусто.
+	CfgEol    string `json:"cfg_eol"`
+	CfgExists bool   `json:"cfg_exists"`
+
+	// CfgKeys Имена ключей файла (значения не выводятся).
+	CfgKeys     []string `json:"cfg_keys"`
+	CfgReadable bool     `json:"cfg_readable"`
+	CfgSha256   string   `json:"cfg_sha256"`
+	CfgSize     int      `json:"cfg_size"`
+
+	// CommonInfoBases Значения строк `CommonInfoBases` как есть (в журнал и аудит не попадают).
+	CommonInfoBases      []string `json:"common_info_bases"`
+	CommonInfoBasesLines int      `json:"common_info_bases_lines"`
+	ConfExists           bool     `json:"conf_exists"`
+	PlatformVersions     []string `json:"platform_versions"`
+	RootExists           bool     `json:"root_exists"`
+}
+
+// OnecBasesVerifyConfArch defines model for OnecBasesVerifyConf.Arch.
+type OnecBasesVerifyConfArch string
+
+// OnecBasesVerifyList defines model for OnecBasesVerifyList.
+type OnecBasesVerifyList struct {
+	Encoding     string `json:"encoding"`
+	Exists       bool   `json:"exists"`
+	Readable     bool   `json:"readable"`
+	Sha256       string `json:"sha256"`
+	Size         int    `json:"size"`
+	UsersCanRead bool   `json:"users_can_read"`
+}
+
+// OnecBasesWarning defines model for OnecBasesWarning.
+type OnecBasesWarning struct {
+	BaseId *string `json:"base_id"`
+
+	// Code `already_in_user_list`, `disabled_skipped` или `restart_required`.
+	Code string `json:"code"`
+
+	// Profiles Для `already_in_user_list` — в скольких профилях база уже есть в личном списке.
+	Profiles int `json:"profiles"`
 }
 
 // OnecCheck defines model for OnecCheck.
@@ -1875,8 +2118,75 @@ type ListMachineOnecBasesParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// ApplyMachineOnecBasesParams defines parameters for ApplyMachineOnecBases.
+type ApplyMachineOnecBasesParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// GetMachineOnecBasesAssignedParams defines parameters for GetMachineOnecBasesAssigned.
+type GetMachineOnecBasesAssignedParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// PutMachineOnecBasesAssignedParams defines parameters for PutMachineOnecBasesAssigned.
+type PutMachineOnecBasesAssignedParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// PreviewMachineOnecBasesParams defines parameters for PreviewMachineOnecBases.
+type PreviewMachineOnecBasesParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // RefreshMachineOnecBasesParams defines parameters for RefreshMachineOnecBases.
 type RefreshMachineOnecBasesParams struct {
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// RemoveMachineOnecBasesParams defines parameters for RemoveMachineOnecBases.
+type RemoveMachineOnecBasesParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// VerifyMachineOnecBasesParams defines parameters for VerifyMachineOnecBases.
+type VerifyMachineOnecBasesParams struct {
 	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
 	// вход и роль `pc_admin`; сервис записывает имя в аудит.
 	XActor Actor `json:"X-Actor"`
@@ -2093,6 +2403,36 @@ type CreateOnecBaseParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// ApplyOnecBasesBulkParams defines parameters for ApplyOnecBasesBulk.
+type ApplyOnecBasesBulkParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// BulkAssignOnecBasesParams defines parameters for BulkAssignOnecBases.
+type BulkAssignOnecBasesParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // ListFoundOnecBasesParams defines parameters for ListFoundOnecBases.
 type ListFoundOnecBasesParams struct {
 	Kind *OnecBaseKind `form:"kind,omitempty" json:"kind,omitempty"`
@@ -2128,6 +2468,27 @@ type CreateOnecBaseFromFoundParams struct {
 	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
 	// вход и роль `pc_admin`; сервис записывает имя в аудит.
 	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// ListOnecBasesMachinesParams defines parameters for ListOnecBasesMachines.
+type ListOnecBasesMachinesParams struct {
+	// Group Только машины этой группы (точное совпадение).
+	Group *string `form:"group,omitempty" json:"group,omitempty"`
+
+	// Q Подстрока имени или IP машины (без учёта регистра).
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// State Только машины с этим состоянием прописывания.
+	State *OnecBasesDeployState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
@@ -2355,6 +2716,9 @@ type UpdateMachineJSONRequestBody = MachinePatch
 // CreateFirewallRuleJSONRequestBody defines body for CreateFirewallRule for application/json ContentType.
 type CreateFirewallRuleJSONRequestBody = FirewallRuleSpec
 
+// PutMachineOnecBasesAssignedJSONRequestBody defines body for PutMachineOnecBasesAssigned for application/json ContentType.
+type PutMachineOnecBasesAssignedJSONRequestBody = OnecBasesAssignedPut
+
 // UpdateMachineOnecJSONRequestBody defines body for UpdateMachineOnec for application/json ContentType.
 type UpdateMachineOnecJSONRequestBody = OnecUpdateRequest
 
@@ -2369,6 +2733,12 @@ type InstallSoftwareJSONRequestBody = SoftwareInstallSpec
 
 // CreateOnecBaseJSONRequestBody defines body for CreateOnecBase for application/json ContentType.
 type CreateOnecBaseJSONRequestBody = OnecBaseCreate
+
+// ApplyOnecBasesBulkJSONRequestBody defines body for ApplyOnecBasesBulk for application/json ContentType.
+type ApplyOnecBasesBulkJSONRequestBody = OnecBasesBulkApply
+
+// BulkAssignOnecBasesJSONRequestBody defines body for BulkAssignOnecBases for application/json ContentType.
+type BulkAssignOnecBasesJSONRequestBody = OnecBasesBulkAssign
 
 // CreateOnecBaseFromFoundJSONRequestBody defines body for CreateOnecBaseFromFound for application/json ContentType.
 type CreateOnecBaseFromFoundJSONRequestBody = OnecBaseFromFound
@@ -2435,9 +2805,27 @@ type ServerInterface interface {
 	// Базы 1С, найденные на машине, — последний сохранённый снимок (шаг 10.17a)
 	// (GET /v1/machines/{machine_id}/onec/bases)
 	ListMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params ListMachineOnecBasesParams)
+	// Прописать общий список баз на ПК (шаг 10.17b, ЗАПИСЬ на машине)
+	// (POST /v1/machines/{machine_id}/onec/bases/apply)
+	ApplyMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params ApplyMachineOnecBasesParams)
+	// Назначенные машине базы и состояние прописывания (шаг 10.17b)
+	// (GET /v1/machines/{machine_id}/onec/bases/assigned)
+	GetMachineOnecBasesAssigned(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecBasesAssignedParams)
+	// Задать набор баз машины целиком (шаг 10.17b, на ПК не пишет)
+	// (PUT /v1/machines/{machine_id}/onec/bases/assigned)
+	PutMachineOnecBasesAssigned(w http.ResponseWriter, r *http.Request, machineId MachineID, params PutMachineOnecBasesAssignedParams)
+	// Что будет записано на ПК (шаг 10.17b, по SSH не ходит)
+	// (GET /v1/machines/{machine_id}/onec/bases/preview)
+	PreviewMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params PreviewMachineOnecBasesParams)
 	// Собрать списки баз 1С с одной машины по SSH (шаг 10.17a, только чтение)
 	// (POST /v1/machines/{machine_id}/onec/bases/refresh)
 	RefreshMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineOnecBasesParams)
+	// Откатить общий список баз на ПК (шаг 10.17b, ЗАПИСЬ на машине)
+	// (POST /v1/machines/{machine_id}/onec/bases/remove)
+	RemoveMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params RemoveMachineOnecBasesParams)
+	// Проверить общий список баз 1С на машине по SSH (шаг 10.17b, только чтение)
+	// (GET /v1/machines/{machine_id}/onec/bases/verify)
+	VerifyMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params VerifyMachineOnecBasesParams)
 	// Проверка готовности машины к обновлению или установке 1С (шаги 10.16b, 10.16c)
 	// (GET /v1/machines/{machine_id}/onec/preflight)
 	GetMachineOnecPreflight(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecPreflightParams)
@@ -2489,6 +2877,12 @@ type ServerInterface interface {
 	// Добавить базу в каталог вручную
 	// (POST /v1/onec/bases)
 	CreateOnecBase(w http.ResponseWriter, r *http.Request, params CreateOnecBaseParams)
+	// Прописать базы на нескольких машинах в фоне (шаг 10.17b, ЗАПИСЬ на машинах)
+	// (POST /v1/onec/bases/apply)
+	ApplyOnecBasesBulk(w http.ResponseWriter, r *http.Request, params ApplyOnecBasesBulkParams)
+	// Массово добавить и снять назначения баз (шаг 10.17b, на ПК не пишет)
+	// (POST /v1/onec/bases/assignments/bulk)
+	BulkAssignOnecBases(w http.ResponseWriter, r *http.Request, params BulkAssignOnecBasesParams)
 	// Сводка «найденные базы» по всем машинам (шаг 10.17a)
 	// (GET /v1/onec/bases/found)
 	ListFoundOnecBases(w http.ResponseWriter, r *http.Request, params ListFoundOnecBasesParams)
@@ -2498,6 +2892,9 @@ type ServerInterface interface {
 	// Создать запись каталога из найденной базы
 	// (POST /v1/onec/bases/from-found)
 	CreateOnecBaseFromFound(w http.ResponseWriter, r *http.Request, params CreateOnecBaseFromFoundParams)
+	// Назначение баз по машинам с 1С (шаг 10.17b)
+	// (GET /v1/onec/bases/machines)
+	ListOnecBasesMachines(w http.ResponseWriter, r *http.Request, params ListOnecBasesMachinesParams)
 	// Собрать списки баз 1С со всех подходящих машин (в фоне, шаг 10.17a)
 	// (POST /v1/onec/bases/refresh)
 	RefreshAllOnecBases(w http.ResponseWriter, r *http.Request, params RefreshAllOnecBasesParams)
@@ -3735,6 +4132,318 @@ func (siw *ServerInterfaceWrapper) ListMachineOnecBases(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ApplyMachineOnecBases operation middleware
+func (siw *ServerInterfaceWrapper) ApplyMachineOnecBases(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApplyMachineOnecBasesParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyMachineOnecBases(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMachineOnecBasesAssigned operation middleware
+func (siw *ServerInterfaceWrapper) GetMachineOnecBasesAssigned(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMachineOnecBasesAssignedParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMachineOnecBasesAssigned(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutMachineOnecBasesAssigned operation middleware
+func (siw *ServerInterfaceWrapper) PutMachineOnecBasesAssigned(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutMachineOnecBasesAssignedParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutMachineOnecBasesAssigned(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewMachineOnecBases operation middleware
+func (siw *ServerInterfaceWrapper) PreviewMachineOnecBases(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewMachineOnecBasesParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewMachineOnecBases(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RefreshMachineOnecBases operation middleware
 func (siw *ServerInterfaceWrapper) RefreshMachineOnecBases(w http.ResponseWriter, r *http.Request) {
 
@@ -3804,6 +4513,185 @@ func (siw *ServerInterfaceWrapper) RefreshMachineOnecBases(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RefreshMachineOnecBases(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveMachineOnecBases operation middleware
+func (siw *ServerInterfaceWrapper) RemoveMachineOnecBases(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveMachineOnecBasesParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveMachineOnecBases(w, r, machineId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// VerifyMachineOnecBases operation middleware
+func (siw *ServerInterfaceWrapper) VerifyMachineOnecBases(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "machine_id" -------------
+	var machineId MachineID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine_id", r.PathValue("machine_id"), &machineId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params VerifyMachineOnecBasesParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.VerifyMachineOnecBases(w, r, machineId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5184,6 +6072,190 @@ func (siw *ServerInterfaceWrapper) CreateOnecBase(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ApplyOnecBasesBulk operation middleware
+func (siw *ServerInterfaceWrapper) ApplyOnecBasesBulk(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApplyOnecBasesBulkParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyOnecBasesBulk(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BulkAssignOnecBases operation middleware
+func (siw *ServerInterfaceWrapper) BulkAssignOnecBases(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BulkAssignOnecBasesParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BulkAssignOnecBases(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListFoundOnecBases operation middleware
 func (siw *ServerInterfaceWrapper) ListFoundOnecBases(w http.ResponseWriter, r *http.Request) {
 
@@ -5406,6 +6478,92 @@ func (siw *ServerInterfaceWrapper) CreateOnecBaseFromFound(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateOnecBaseFromFound(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOnecBasesMachines operation middleware
+func (siw *ServerInterfaceWrapper) ListOnecBasesMachines(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListOnecBasesMachinesParams
+
+	// ------------- Optional query parameter "group" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "group", r.URL.Query(), &params.Group)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "state", r.URL.Query(), &params.State)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOnecBasesMachines(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6779,7 +7937,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/firewall", wrapper.CreateFirewallRule)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/firewall/refresh", wrapper.RefreshMachineFirewall)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases", wrapper.ListMachineOnecBases)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/apply", wrapper.ApplyMachineOnecBases)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/assigned", wrapper.GetMachineOnecBasesAssigned)
+	m.HandleFunc("PUT "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/assigned", wrapper.PutMachineOnecBasesAssigned)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/preview", wrapper.PreviewMachineOnecBases)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/refresh", wrapper.RefreshMachineOnecBases)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/remove", wrapper.RemoveMachineOnecBases)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/bases/verify", wrapper.VerifyMachineOnecBases)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/preflight", wrapper.GetMachineOnecPreflight)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/machines/{machine_id}/onec/update", wrapper.GetMachineOnecUpdate)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/machines/{machine_id}/onec/update", wrapper.UpdateMachineOnec)
@@ -6797,9 +7961,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/v1/onec", wrapper.GetOnec)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/onec/bases", wrapper.ListOnecBaseCatalog)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/onec/bases", wrapper.CreateOnecBase)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/onec/bases/apply", wrapper.ApplyOnecBasesBulk)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/onec/bases/assignments/bulk", wrapper.BulkAssignOnecBases)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/onec/bases/found", wrapper.ListFoundOnecBases)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/onec/bases/found/machines", wrapper.ListFoundOnecBaseMachines)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/onec/bases/from-found", wrapper.CreateOnecBaseFromFound)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/onec/bases/machines", wrapper.ListOnecBasesMachines)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/onec/bases/refresh", wrapper.RefreshAllOnecBases)
 	m.HandleFunc("DELETE "+options.BaseURL+"/v1/onec/bases/{base_id}", wrapper.DeleteOnecBase)
 	m.HandleFunc("PATCH "+options.BaseURL+"/v1/onec/bases/{base_id}", wrapper.UpdateOnecBase)
@@ -7999,6 +9166,351 @@ func (response ListMachineOnecBases500ApplicationProblemPlusJSONResponse) VisitL
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ApplyMachineOnecBasesRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    ApplyMachineOnecBasesParams
+}
+
+type ApplyMachineOnecBasesResponseObject interface {
+	VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error
+}
+
+type ApplyMachineOnecBases200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ApplyMachineOnecBases200JSONResponse struct {
+	Body    OnecBasesApplyResult
+	Headers ApplyMachineOnecBases200ResponseHeaders
+}
+
+func (response ApplyMachineOnecBases200JSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases400ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases401ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases403ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases404ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases409ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases500ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases502ApplicationProblemPlusJSONResponse struct {
+	SSHFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases502ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyMachineOnecBases504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyMachineOnecBases504ApplicationProblemPlusJSONResponse) VisitApplyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecBasesAssignedRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    GetMachineOnecBasesAssignedParams
+}
+
+type GetMachineOnecBasesAssignedResponseObject interface {
+	VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error
+}
+
+type GetMachineOnecBasesAssigned200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetMachineOnecBasesAssigned200JSONResponse struct {
+	Body    OnecBasesAssigned
+	Headers GetMachineOnecBasesAssigned200ResponseHeaders
+}
+
+func (response GetMachineOnecBasesAssigned200JSONResponse) VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecBasesAssigned400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecBasesAssigned400ApplicationProblemPlusJSONResponse) VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecBasesAssigned401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecBasesAssigned401ApplicationProblemPlusJSONResponse) VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecBasesAssigned404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecBasesAssigned404ApplicationProblemPlusJSONResponse) VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetMachineOnecBasesAssigned500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineOnecBasesAssigned500ApplicationProblemPlusJSONResponse) VisitGetMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PutMachineOnecBasesAssignedRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    PutMachineOnecBasesAssignedParams
+	Body      *PutMachineOnecBasesAssignedJSONRequestBody
+}
+
+type PutMachineOnecBasesAssignedResponseObject interface {
+	VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error
+}
+
+type PutMachineOnecBasesAssigned200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type PutMachineOnecBasesAssigned200JSONResponse struct {
+	Body    OnecBasesAssigned
+	Headers PutMachineOnecBasesAssigned200ResponseHeaders
+}
+
+func (response PutMachineOnecBasesAssigned200JSONResponse) VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PutMachineOnecBasesAssigned400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response PutMachineOnecBasesAssigned400ApplicationProblemPlusJSONResponse) VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PutMachineOnecBasesAssigned401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PutMachineOnecBasesAssigned401ApplicationProblemPlusJSONResponse) VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PutMachineOnecBasesAssigned404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PutMachineOnecBasesAssigned404ApplicationProblemPlusJSONResponse) VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PutMachineOnecBasesAssigned500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response PutMachineOnecBasesAssigned500ApplicationProblemPlusJSONResponse) VisitPutMachineOnecBasesAssignedResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PreviewMachineOnecBasesRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    PreviewMachineOnecBasesParams
+}
+
+type PreviewMachineOnecBasesResponseObject interface {
+	VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error
+}
+
+type PreviewMachineOnecBases200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type PreviewMachineOnecBases200JSONResponse struct {
+	Body    OnecBasesPreview
+	Headers PreviewMachineOnecBases200ResponseHeaders
+}
+
+func (response PreviewMachineOnecBases200JSONResponse) VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PreviewMachineOnecBases400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewMachineOnecBases400ApplicationProblemPlusJSONResponse) VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PreviewMachineOnecBases401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewMachineOnecBases401ApplicationProblemPlusJSONResponse) VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PreviewMachineOnecBases404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewMachineOnecBases404ApplicationProblemPlusJSONResponse) VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type PreviewMachineOnecBases500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response PreviewMachineOnecBases500ApplicationProblemPlusJSONResponse) VisitPreviewMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type RefreshMachineOnecBasesRequestObject struct {
 	MachineId MachineID `json:"machine_id"`
 	Params    RefreshMachineOnecBasesParams
@@ -8078,6 +9590,214 @@ type RefreshMachineOnecBases500ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response RefreshMachineOnecBases500ApplicationProblemPlusJSONResponse) VisitRefreshMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBasesRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    RemoveMachineOnecBasesParams
+}
+
+type RemoveMachineOnecBasesResponseObject interface {
+	VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error
+}
+
+type RemoveMachineOnecBases200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RemoveMachineOnecBases200JSONResponse struct {
+	Body    OnecBasesApplyResult
+	Headers RemoveMachineOnecBases200ResponseHeaders
+}
+
+func (response RemoveMachineOnecBases200JSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases400ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases401ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases403ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases404ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases409ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases500ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases502ApplicationProblemPlusJSONResponse struct {
+	SSHFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases502ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RemoveMachineOnecBases504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMachineOnecBases504ApplicationProblemPlusJSONResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type VerifyMachineOnecBasesRequestObject struct {
+	MachineId MachineID `json:"machine_id"`
+	Params    VerifyMachineOnecBasesParams
+}
+
+type VerifyMachineOnecBasesResponseObject interface {
+	VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error
+}
+
+type VerifyMachineOnecBases200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type VerifyMachineOnecBases200JSONResponse struct {
+	Body    OnecBasesVerify
+	Headers VerifyMachineOnecBases200ResponseHeaders
+}
+
+func (response VerifyMachineOnecBases200JSONResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type VerifyMachineOnecBases400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyMachineOnecBases400ApplicationProblemPlusJSONResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type VerifyMachineOnecBases401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyMachineOnecBases401ApplicationProblemPlusJSONResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type VerifyMachineOnecBases404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyMachineOnecBases404ApplicationProblemPlusJSONResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type VerifyMachineOnecBases409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyMachineOnecBases409ApplicationProblemPlusJSONResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type VerifyMachineOnecBases500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyMachineOnecBases500ApplicationProblemPlusJSONResponse) VisitVerifyMachineOnecBasesResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(500)
@@ -9566,6 +11286,178 @@ func (response CreateOnecBase500ApplicationProblemPlusJSONResponse) VisitCreateO
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ApplyOnecBasesBulkRequestObject struct {
+	Params ApplyOnecBasesBulkParams
+	Body   *ApplyOnecBasesBulkJSONRequestBody
+}
+
+type ApplyOnecBasesBulkResponseObject interface {
+	VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error
+}
+
+type ApplyOnecBasesBulk202ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ApplyOnecBasesBulk202JSONResponse struct {
+	Body    RefreshStarted
+	Headers ApplyOnecBasesBulk202ResponseHeaders
+}
+
+func (response ApplyOnecBasesBulk202JSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyOnecBasesBulk400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyOnecBasesBulk400ApplicationProblemPlusJSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyOnecBasesBulk401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyOnecBasesBulk401ApplicationProblemPlusJSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyOnecBasesBulk403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyOnecBasesBulk403ApplicationProblemPlusJSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyOnecBasesBulk404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyOnecBasesBulk404ApplicationProblemPlusJSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyOnecBasesBulk409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyOnecBasesBulk409ApplicationProblemPlusJSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ApplyOnecBasesBulk500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ApplyOnecBasesBulk500ApplicationProblemPlusJSONResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type BulkAssignOnecBasesRequestObject struct {
+	Params BulkAssignOnecBasesParams
+	Body   *BulkAssignOnecBasesJSONRequestBody
+}
+
+type BulkAssignOnecBasesResponseObject interface {
+	VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error
+}
+
+type BulkAssignOnecBases200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type BulkAssignOnecBases200JSONResponse struct {
+	Body    OnecBasesBulkAssignResult
+	Headers BulkAssignOnecBases200ResponseHeaders
+}
+
+func (response BulkAssignOnecBases200JSONResponse) VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type BulkAssignOnecBases400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response BulkAssignOnecBases400ApplicationProblemPlusJSONResponse) VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type BulkAssignOnecBases401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response BulkAssignOnecBases401ApplicationProblemPlusJSONResponse) VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type BulkAssignOnecBases404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response BulkAssignOnecBases404ApplicationProblemPlusJSONResponse) VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type BulkAssignOnecBases500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response BulkAssignOnecBases500ApplicationProblemPlusJSONResponse) VisitBulkAssignOnecBasesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListFoundOnecBasesRequestObject struct {
 	Params ListFoundOnecBasesParams
 }
@@ -9767,6 +11659,67 @@ type CreateOnecBaseFromFound500ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CreateOnecBaseFromFound500ApplicationProblemPlusJSONResponse) VisitCreateOnecBaseFromFoundResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecBasesMachinesRequestObject struct {
+	Params ListOnecBasesMachinesParams
+}
+
+type ListOnecBasesMachinesResponseObject interface {
+	VisitListOnecBasesMachinesResponse(w http.ResponseWriter) error
+}
+
+type ListOnecBasesMachines200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ListOnecBasesMachines200JSONResponse struct {
+	Body    OnecBasesMachineList
+	Headers ListOnecBasesMachines200ResponseHeaders
+}
+
+func (response ListOnecBasesMachines200JSONResponse) VisitListOnecBasesMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecBasesMachines400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListOnecBasesMachines400ApplicationProblemPlusJSONResponse) VisitListOnecBasesMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecBasesMachines401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListOnecBasesMachines401ApplicationProblemPlusJSONResponse) VisitListOnecBasesMachinesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListOnecBasesMachines500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListOnecBasesMachines500ApplicationProblemPlusJSONResponse) VisitListOnecBasesMachinesResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(500)
@@ -10894,9 +12847,27 @@ type StrictServerInterface interface {
 	// Базы 1С, найденные на машине, — последний сохранённый снимок (шаг 10.17a)
 	// (GET /v1/machines/{machine_id}/onec/bases)
 	ListMachineOnecBases(ctx context.Context, request ListMachineOnecBasesRequestObject) (ListMachineOnecBasesResponseObject, error)
+	// Прописать общий список баз на ПК (шаг 10.17b, ЗАПИСЬ на машине)
+	// (POST /v1/machines/{machine_id}/onec/bases/apply)
+	ApplyMachineOnecBases(ctx context.Context, request ApplyMachineOnecBasesRequestObject) (ApplyMachineOnecBasesResponseObject, error)
+	// Назначенные машине базы и состояние прописывания (шаг 10.17b)
+	// (GET /v1/machines/{machine_id}/onec/bases/assigned)
+	GetMachineOnecBasesAssigned(ctx context.Context, request GetMachineOnecBasesAssignedRequestObject) (GetMachineOnecBasesAssignedResponseObject, error)
+	// Задать набор баз машины целиком (шаг 10.17b, на ПК не пишет)
+	// (PUT /v1/machines/{machine_id}/onec/bases/assigned)
+	PutMachineOnecBasesAssigned(ctx context.Context, request PutMachineOnecBasesAssignedRequestObject) (PutMachineOnecBasesAssignedResponseObject, error)
+	// Что будет записано на ПК (шаг 10.17b, по SSH не ходит)
+	// (GET /v1/machines/{machine_id}/onec/bases/preview)
+	PreviewMachineOnecBases(ctx context.Context, request PreviewMachineOnecBasesRequestObject) (PreviewMachineOnecBasesResponseObject, error)
 	// Собрать списки баз 1С с одной машины по SSH (шаг 10.17a, только чтение)
 	// (POST /v1/machines/{machine_id}/onec/bases/refresh)
 	RefreshMachineOnecBases(ctx context.Context, request RefreshMachineOnecBasesRequestObject) (RefreshMachineOnecBasesResponseObject, error)
+	// Откатить общий список баз на ПК (шаг 10.17b, ЗАПИСЬ на машине)
+	// (POST /v1/machines/{machine_id}/onec/bases/remove)
+	RemoveMachineOnecBases(ctx context.Context, request RemoveMachineOnecBasesRequestObject) (RemoveMachineOnecBasesResponseObject, error)
+	// Проверить общий список баз 1С на машине по SSH (шаг 10.17b, только чтение)
+	// (GET /v1/machines/{machine_id}/onec/bases/verify)
+	VerifyMachineOnecBases(ctx context.Context, request VerifyMachineOnecBasesRequestObject) (VerifyMachineOnecBasesResponseObject, error)
 	// Проверка готовности машины к обновлению или установке 1С (шаги 10.16b, 10.16c)
 	// (GET /v1/machines/{machine_id}/onec/preflight)
 	GetMachineOnecPreflight(ctx context.Context, request GetMachineOnecPreflightRequestObject) (GetMachineOnecPreflightResponseObject, error)
@@ -10948,6 +12919,12 @@ type StrictServerInterface interface {
 	// Добавить базу в каталог вручную
 	// (POST /v1/onec/bases)
 	CreateOnecBase(ctx context.Context, request CreateOnecBaseRequestObject) (CreateOnecBaseResponseObject, error)
+	// Прописать базы на нескольких машинах в фоне (шаг 10.17b, ЗАПИСЬ на машинах)
+	// (POST /v1/onec/bases/apply)
+	ApplyOnecBasesBulk(ctx context.Context, request ApplyOnecBasesBulkRequestObject) (ApplyOnecBasesBulkResponseObject, error)
+	// Массово добавить и снять назначения баз (шаг 10.17b, на ПК не пишет)
+	// (POST /v1/onec/bases/assignments/bulk)
+	BulkAssignOnecBases(ctx context.Context, request BulkAssignOnecBasesRequestObject) (BulkAssignOnecBasesResponseObject, error)
 	// Сводка «найденные базы» по всем машинам (шаг 10.17a)
 	// (GET /v1/onec/bases/found)
 	ListFoundOnecBases(ctx context.Context, request ListFoundOnecBasesRequestObject) (ListFoundOnecBasesResponseObject, error)
@@ -10957,6 +12934,9 @@ type StrictServerInterface interface {
 	// Создать запись каталога из найденной базы
 	// (POST /v1/onec/bases/from-found)
 	CreateOnecBaseFromFound(ctx context.Context, request CreateOnecBaseFromFoundRequestObject) (CreateOnecBaseFromFoundResponseObject, error)
+	// Назначение баз по машинам с 1С (шаг 10.17b)
+	// (GET /v1/onec/bases/machines)
+	ListOnecBasesMachines(ctx context.Context, request ListOnecBasesMachinesRequestObject) (ListOnecBasesMachinesResponseObject, error)
 	// Собрать списки баз 1С со всех подходящих машин (в фоне, шаг 10.17a)
 	// (POST /v1/onec/bases/refresh)
 	RefreshAllOnecBases(ctx context.Context, request RefreshAllOnecBasesRequestObject) (RefreshAllOnecBasesResponseObject, error)
@@ -11503,6 +13483,121 @@ func (sh *strictHandler) ListMachineOnecBases(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// ApplyMachineOnecBases operation middleware
+func (sh *strictHandler) ApplyMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params ApplyMachineOnecBasesParams) {
+	var request ApplyMachineOnecBasesRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApplyMachineOnecBases(ctx, request.(ApplyMachineOnecBasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApplyMachineOnecBases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApplyMachineOnecBasesResponseObject); ok {
+		if err := validResponse.VisitApplyMachineOnecBasesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMachineOnecBasesAssigned operation middleware
+func (sh *strictHandler) GetMachineOnecBasesAssigned(w http.ResponseWriter, r *http.Request, machineId MachineID, params GetMachineOnecBasesAssignedParams) {
+	var request GetMachineOnecBasesAssignedRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMachineOnecBasesAssigned(ctx, request.(GetMachineOnecBasesAssignedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMachineOnecBasesAssigned")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMachineOnecBasesAssignedResponseObject); ok {
+		if err := validResponse.VisitGetMachineOnecBasesAssignedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutMachineOnecBasesAssigned operation middleware
+func (sh *strictHandler) PutMachineOnecBasesAssigned(w http.ResponseWriter, r *http.Request, machineId MachineID, params PutMachineOnecBasesAssignedParams) {
+	var request PutMachineOnecBasesAssignedRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	var body PutMachineOnecBasesAssignedJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutMachineOnecBasesAssigned(ctx, request.(PutMachineOnecBasesAssignedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutMachineOnecBasesAssigned")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutMachineOnecBasesAssignedResponseObject); ok {
+		if err := validResponse.VisitPutMachineOnecBasesAssignedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewMachineOnecBases operation middleware
+func (sh *strictHandler) PreviewMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params PreviewMachineOnecBasesParams) {
+	var request PreviewMachineOnecBasesRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewMachineOnecBases(ctx, request.(PreviewMachineOnecBasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewMachineOnecBases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewMachineOnecBasesResponseObject); ok {
+		if err := validResponse.VisitPreviewMachineOnecBasesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RefreshMachineOnecBases operation middleware
 func (sh *strictHandler) RefreshMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params RefreshMachineOnecBasesParams) {
 	var request RefreshMachineOnecBasesRequestObject
@@ -11523,6 +13618,60 @@ func (sh *strictHandler) RefreshMachineOnecBases(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RefreshMachineOnecBasesResponseObject); ok {
 		if err := validResponse.VisitRefreshMachineOnecBasesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveMachineOnecBases operation middleware
+func (sh *strictHandler) RemoveMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params RemoveMachineOnecBasesParams) {
+	var request RemoveMachineOnecBasesRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveMachineOnecBases(ctx, request.(RemoveMachineOnecBasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveMachineOnecBases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveMachineOnecBasesResponseObject); ok {
+		if err := validResponse.VisitRemoveMachineOnecBasesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// VerifyMachineOnecBases operation middleware
+func (sh *strictHandler) VerifyMachineOnecBases(w http.ResponseWriter, r *http.Request, machineId MachineID, params VerifyMachineOnecBasesParams) {
+	var request VerifyMachineOnecBasesRequestObject
+
+	request.MachineId = machineId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.VerifyMachineOnecBases(ctx, request.(VerifyMachineOnecBasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "VerifyMachineOnecBases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(VerifyMachineOnecBasesResponseObject); ok {
+		if err := validResponse.VisitVerifyMachineOnecBasesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -12021,6 +14170,72 @@ func (sh *strictHandler) CreateOnecBase(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// ApplyOnecBasesBulk operation middleware
+func (sh *strictHandler) ApplyOnecBasesBulk(w http.ResponseWriter, r *http.Request, params ApplyOnecBasesBulkParams) {
+	var request ApplyOnecBasesBulkRequestObject
+
+	request.Params = params
+
+	var body ApplyOnecBasesBulkJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApplyOnecBasesBulk(ctx, request.(ApplyOnecBasesBulkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApplyOnecBasesBulk")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApplyOnecBasesBulkResponseObject); ok {
+		if err := validResponse.VisitApplyOnecBasesBulkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BulkAssignOnecBases operation middleware
+func (sh *strictHandler) BulkAssignOnecBases(w http.ResponseWriter, r *http.Request, params BulkAssignOnecBasesParams) {
+	var request BulkAssignOnecBasesRequestObject
+
+	request.Params = params
+
+	var body BulkAssignOnecBasesJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BulkAssignOnecBases(ctx, request.(BulkAssignOnecBasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BulkAssignOnecBases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BulkAssignOnecBasesResponseObject); ok {
+		if err := validResponse.VisitBulkAssignOnecBasesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListFoundOnecBases operation middleware
 func (sh *strictHandler) ListFoundOnecBases(w http.ResponseWriter, r *http.Request, params ListFoundOnecBasesParams) {
 	var request ListFoundOnecBasesRequestObject
@@ -12099,6 +14314,32 @@ func (sh *strictHandler) CreateOnecBaseFromFound(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateOnecBaseFromFoundResponseObject); ok {
 		if err := validResponse.VisitCreateOnecBaseFromFoundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOnecBasesMachines operation middleware
+func (sh *strictHandler) ListOnecBasesMachines(w http.ResponseWriter, r *http.Request, params ListOnecBasesMachinesParams) {
+	var request ListOnecBasesMachinesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListOnecBasesMachines(ctx, request.(ListOnecBasesMachinesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOnecBasesMachines")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOnecBasesMachinesResponseObject); ok {
+		if err := validResponse.VisitListOnecBasesMachinesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

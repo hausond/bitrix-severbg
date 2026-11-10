@@ -8,6 +8,7 @@ import (
 	"bitrix-auto/libs/go/reqid"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
+	"bitrix-auto/services/pc-admin/internal/onecbases"
 	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/sshx"
@@ -72,6 +73,8 @@ func classify(err error) spec {
 		ni *notImplementedError
 		ru *onecupdate.RefusedError
 		nu noUpdateError
+		br *domain.BasesRefusedError
+		bf *onecbases.FailedError
 	)
 	if sp, ok := classifyRemote(err); ok {
 		return sp
@@ -107,6 +110,17 @@ func classify(err error) spec {
 		return spec{status: http.StatusConflict, code: problem.CodeConflict, title: "Конфликт состояния", detail: err.Error()}
 	case errors.As(err, &ru):
 		return refusalSpec(ru.Code)
+	case errors.As(err, &br):
+		return basesRefusalSpec(br.Code)
+	case errors.As(err, &bf):
+		return spec{status: http.StatusBadGateway, code: problem.Code(bf.Code), title: "Прописывание баз не удалось",
+			detail: basesFailureDetail(bf.Code)}
+	case errors.Is(err, domain.ErrBasesBulkRunning):
+		return basesRefusalSpec(domain.BasesErrBulkRunning)
+	case errors.Is(err, store.ErrBaseAssigned):
+		return basesRefusalSpec(domain.BasesErrBaseAssigned)
+	case errors.Is(err, store.ErrBaseLimit):
+		return spec{status: http.StatusBadRequest, code: problem.CodeValidationFailed, title: "Неверный запрос", detail: err.Error()}
 	case errors.As(err, &nu):
 		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("onec_update"), title: "Задач обновления нет", detail: nu.Error()}
 	case errors.As(err, &ni):

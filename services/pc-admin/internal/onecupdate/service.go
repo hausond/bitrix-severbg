@@ -100,6 +100,9 @@ type Options struct {
 	TickEvery, PollEvery time.Duration
 	// NewID возвращает идентификатор задачи (32 hex); nil — случайный.
 	NewID func() string
+	// AfterInstall вызывается после успешной установки или обновления с проверенной версией (шаг 10.17b: прописывание
+	// баз 1С, назначенных машине). Результат установки он не меняет. nil — не вызывается.
+	AfterInstall func(ctx context.Context, who remote.Who, machineID string)
 }
 
 // Service — обновление платформы 1С. Безопасен для горутин.

@@ -17,6 +17,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/httpapi"
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/onec"
+	"bitrix-auto/services/pc-admin/internal/onecbases"
 	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
@@ -84,14 +85,21 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	// Обновление платформы 1С на машинах (шаг 10.16b): манифест эталонной версии и очередь задач. Без настроек обменки
 	// функция выключена. Остановка сервиса задачи не отменяет: установка идёт на машине отдельным процессом.
-	updater, stopUpdater, err := newOneCUpdater(ctx, cfg, st, rs, oc, reg, log)
+	// Прописывание баз 1С (шаг 10.17b): назначения машинам и общий список на ПК; после успешной установки 1С — автоприменение.
+	bases, err := onecbases.New(onecbases.Options{Store: st, Remote: rs, Guard: cfg.Guard, ListPath: cfg.OneC.Update.CommonListPath,
+		AllowServerOS: cfg.OneC.Update.AllowServerOS, Concurrency: cfg.OneC.Update.BasesConcurrency, Logger: log})
+	if err != nil {
+		return err
+	}
+	defer bases.Close()
+	updater, stopUpdater, err := newOneCUpdater(ctx, cfg, st, rs, oc, bases, reg, log)
 	if err != nil {
 		return err
 	}
 	defer stopUpdater()
 
 	handler, err := httpapi.NewHandler(httpapi.Options{
-		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
+		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
 		LastTick: lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
@@ -108,13 +116,13 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 // newOneCUpdater собирает сервис обновления платформы 1С и запускает его цикл. Обменка не настроена — nil и пустая
 // остановка (обработчики HTTP отвечают «не настроено»).
-func newOneCUpdater(ctx context.Context, cfg config.Config, st *store.Store, rs *remote.Service, oc *onec.Service,
+func newOneCUpdater(ctx context.Context, cfg config.Config, st *store.Store, rs *remote.Service, oc *onec.Service, bases *onecbases.Service,
 	reg *metrics.Registry, log *slog.Logger) (httpapi.OneCUpdater, func(), error) {
 	if !oc.Configured() {
 		return nil, func() {}, nil
 	}
 	up, err := onecupdate.New(onecupdate.Options{Store: st, Remote: rs, Share: oc, Guard: cfg.Guard, Update: cfg.OneC.Update,
-		Metrics: reg, Logger: log})
+		AfterInstall: bases.AfterInstall, Metrics: reg, Logger: log})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -172,7 +180,7 @@ func newRemote(cfg config.Config, st *store.Store, reg *metrics.Registry, log *s
 		return nil, httpapi.Info{}, err
 	}
 	rs, err := remote.New(remote.Options{Store: st, Transport: client, Guard: cfg.Guard, PublicKey: publicKey,
-		AutoInstall: cfg.AutoInstallKey, Metrics: reg, Logger: log})
+		AutoInstall: cfg.AutoInstallKey, CommonListPath: cfg.OneC.Update.CommonListPath, Metrics: reg, Logger: log})
 	if err != nil {
 		return nil, httpapi.Info{}, err
 	}

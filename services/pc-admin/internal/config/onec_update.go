@@ -22,6 +22,9 @@ const (
 	EnvOneCStaleDays         = Prefix + "_1C_STALE_DAYS"
 	// EnvOneCAllowServerOS разрешает установку 1С с нуля на машины с серверной ОС (по умолчанию false).
 	EnvOneCAllowServerOS = Prefix + "_1C_ALLOW_SERVER_OS"
+	// Прописывание баз 1С на машинах (шаг 10.17b): параллельность массового применения и путь файла общего списка.
+	EnvOneCBasesApplyConcurrency = Prefix + "_1C_BASES_APPLY_CONCURRENCY"
+	EnvOneCCommonListPath        = Prefix + "_1C_COMMON_LIST_PATH"
 )
 
 // Значения по умолчанию и границы.
@@ -36,6 +39,8 @@ const (
 	DefaultOneCManifestMaxBytes  = int64(2) << 30
 	MaxOneCManifestMaxBytes      = int64(64) << 30
 	DefaultOneCStaleDays         = 7
+	DefaultOneCBasesConcurrency  = 5
+	MaxOneCBasesConcurrency      = 20
 )
 
 // минимальные и максимальные сроки.
@@ -65,6 +70,10 @@ type OneCUpdate struct {
 	StaleDays int
 	// AllowServerOS — разрешить установку с нуля на серверные ОС (терминальные серверы и службы); по умолчанию нет.
 	AllowServerOS bool
+	// BasesConcurrency — сколько машин одновременно получают общий список баз при массовом применении.
+	BasesConcurrency int
+	// CommonListPath — путь файла общего списка баз 1С на машинах.
+	CommonListPath string
 }
 
 func loadOneCUpdate(getenv func(string) string) (OneCUpdate, error) {
@@ -95,6 +104,10 @@ func loadOneCUpdate(getenv func(string) string) (OneCUpdate, error) {
 			return OneCUpdate{}, fmt.Errorf("%s: ожидается true или false", EnvOneCAllowServerOS)
 		}
 	}
+	if u.BasesConcurrency, err = intEnv(getenv, EnvOneCBasesApplyConcurrency, DefaultOneCBasesConcurrency); err != nil {
+		return OneCUpdate{}, err
+	}
+	u.CommonListPath = orDefault(getenv(EnvOneCCommonListPath), domain.DefaultCommonListPath)
 	return u, u.validate()
 }
 
@@ -113,6 +126,10 @@ func (u OneCUpdate) validate() error {
 		return fmt.Errorf("%s: ожидается число от 1 до %d", EnvOneCManifestMaxFiles, MaxOneCManifestMaxFiles)
 	case u.ManifestMaxBytes < minOneCManifestBytes || u.ManifestMaxBytes > MaxOneCManifestMaxBytes:
 		return fmt.Errorf("%s: ожидается число байт от %d до %d", EnvOneCManifestMaxBytes, minOneCManifestBytes, MaxOneCManifestMaxBytes)
+	case u.BasesConcurrency < 1 || u.BasesConcurrency > MaxOneCBasesConcurrency:
+		return fmt.Errorf("%s: ожидается число от 1 до %d", EnvOneCBasesApplyConcurrency, MaxOneCBasesConcurrency)
+	case !domain.ValidCommonListPath(u.CommonListPath):
+		return fmt.Errorf(`%s: ожидается абсолютный путь Windows вида C:\Папка\ibases.v8i без «..», «;» и спецзнаков`, EnvOneCCommonListPath)
 	case u.StaleDays < 1 || u.StaleDays > maxOneCStaleDays:
 		return fmt.Errorf("%s: ожидается число суток от 1 до %d", EnvOneCStaleDays, maxOneCStaleDays)
 	}

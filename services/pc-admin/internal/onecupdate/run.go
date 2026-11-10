@@ -175,6 +175,9 @@ func (r *jobRun) unknown(ctx context.Context, code string) { r.finish(ctx, domai
 func (r *jobRun) succeed(ctx context.Context) {
 	r.job.Phase = domain.PhaseDone
 	r.finish(ctx, domain.JobSucceeded, "")
+	if hook := r.s.o.AfterInstall; hook != nil && r.job.Mode == domain.ModeInstall && r.job.Verified != nil && *r.job.Verified {
+		hook(context.WithoutCancel(ctx), r.who, r.job.MachineID)
+	}
 }
 
 // finish пишет итог задачи и запись аудита (без имён машин, путей, учётных данных и вывода скриптов).

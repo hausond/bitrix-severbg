@@ -10,6 +10,7 @@ import (
 	"bitrix-auto/libs/go/reqid"
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/httpapi/gen"
+	"bitrix-auto/services/pc-admin/internal/onecbases"
 )
 
 // Базы 1С (шаг 10.17a). Чтение идёт из базы сервиса и по SSH не ходит; по SSH ходят только сбор с одной машины и
@@ -363,4 +364,49 @@ func (s *Server) DeleteOnecBase(ctx context.Context, req gen.DeleteOnecBaseReque
 		}
 		return newJSON(http.StatusNoContent, nil)
 	})
+}
+
+// VerifyMachineOnecBases читает по SSH факты об общем списке баз 1С на машине (чтение).
+func (s *Server) VerifyMachineOnecBases(ctx context.Context, req gen.VerifyMachineOnecBasesRequestObject) (gen.VerifyMachineOnecBasesResponseObject, error) {
+	if err := domain.CheckActor(req.Params.XActor); err != nil {
+		return nil, err
+	}
+	if !domain.ValidMachineID(req.MachineId) {
+		return nil, &domain.FieldError{Field: "machine_id", Reason: "ожидается UUID"}
+	}
+	m, err := s.o.Store.GetMachine(ctx, req.MachineId)
+	if err != nil {
+		return nil, err
+	}
+	bs, err := s.bases()
+	if err != nil {
+		return nil, err
+	}
+	out, err := bs.Verify(context.WithoutCancel(ctx), who(ctx, req.Params.XActor), m)
+	if err != nil {
+		return nil, err
+	}
+	return newJSON(http.StatusOK, toOnecBasesVerify(m.ID, s.o.Now(), out))
+}
+
+func toOnecBasesVerify(machineID string, at time.Time, vo onecbases.VerifyOutcome) gen.OnecBasesVerify {
+	res := vo.Result
+	out := gen.OnecBasesVerify{
+		MachineId: machineID, CheckedAt: at.UTC(), Reachable: res.Code == "", ErrorCode: optString(res.Code),
+		Match: vo.Match, DeployState: gen.OnecBasesDeployState(vo.State),
+		Confs: make([]gen.OnecBasesVerifyConf, 0, len(res.Facts.Confs)),
+		List: gen.OnecBasesVerifyList{
+			Exists: res.Facts.List.Exists, Readable: res.Facts.List.Readable, Size: int(res.Facts.List.Size),
+			Sha256: res.Facts.List.SHA256, Encoding: res.Facts.List.Encoding, UsersCanRead: res.Facts.List.UsersCanRead,
+		},
+	}
+	for _, c := range res.Facts.Confs {
+		out.Confs = append(out.Confs, gen.OnecBasesVerifyConf{
+			Arch: gen.OnecBasesVerifyConfArch(c.Arch), RootExists: c.RootExists, ConfExists: c.ConfExists,
+			PlatformVersions: c.PlatformVersions, CfgExists: c.CfgExists, CfgReadable: c.CfgReadable, CfgSize: int(c.CfgSize),
+			CfgSha256: c.CfgSHA256, CfgEncoding: c.CfgEncoding, CfgEol: c.CfgEOL, CfgKeys: c.CfgKeys,
+			CommonInfoBases: c.CommonInfoBases, CommonInfoBasesLines: c.CommonInfoBasesLn,
+		})
+	}
+	return out
 }

@@ -52,6 +52,11 @@ type Store interface {
 	OneCBaseMachineCounts(ctx context.Context) (map[string]int, error)
 	ListOneCBaseCatalog(ctx context.Context) ([]domain.OneCBaseCatalogItem, error)
 	CreateOneCBaseCatalog(ctx context.Context, c domain.OneCBaseCatalogItem, a domain.AuditRecord) error
+	// Назначение баз машинам (шаг 10.17b).
+	SetMachineAssignments(ctx context.Context, machineID string, baseIDs []string, actor string, now time.Time,
+		audit func(added, removed int) domain.AuditRecord) (added, removed int, err error)
+	BulkAssign(ctx context.Context, machineIDs, add, remove []string, actor string, now time.Time,
+		audit func(machineID string, added, removed int) domain.AuditRecord) (store.BulkAssignment, error)
 	UpdateOneCBaseCatalog(ctx context.Context, id string, p domain.OneCBasePatch, now time.Time, a domain.AuditRecord) (domain.OneCBaseCatalogItem, error)
 	DeleteOneCBaseCatalog(ctx context.Context, id string, now time.Time, a domain.AuditRecord) error
 	// Порты и брандмауэр (этап б, часть 1): чтение сохранённых снимков.
@@ -77,6 +82,7 @@ type Remote interface {
 	RefreshAllSoftware(who remote.Who) (int, error)
 	// Базы 1С (шаг 10.17a): сбор списков с машин (чтение).
 	CollectOneCBases(ctx context.Context, who remote.Who, m domain.Machine) (domain.OneCBasesState, error)
+	VerifyOneCBases(ctx context.Context, who remote.Who, m domain.Machine) (remote.VerifyResult, error)
 	CollectAllOneCBases(who remote.Who) (int, error)
 	OneCBasesRunning() bool
 	InstallKey(ctx context.Context, who remote.Who, m domain.Machine) (domain.Machine, error)
@@ -124,8 +130,10 @@ type Options struct {
 	OneC OneC
 	// OneCUpdate — обновление платформы 1С на машинах (шаг 10.16b); nil — функция выключена.
 	OneCUpdate OneCUpdater
-	Info       Info
-	Auth       *bearer.Authenticator
+	// Bases — назначение баз машинам и прописывание общего списка на ПК (шаг 10.17b); nil — функция выключена.
+	Bases Bases
+	Info  Info
+	Auth  *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64

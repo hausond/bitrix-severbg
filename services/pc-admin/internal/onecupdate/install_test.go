@@ -3,11 +3,16 @@ package onecupdate_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"bitrix-auto/services/pc-admin/internal/config"
 	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/onecupdate"
+	"bitrix-auto/services/pc-admin/internal/remote"
 )
 
 // Установка платформы 1С с нуля (шаг 10.16c): та же задача, другой вид.
@@ -290,5 +295,64 @@ func TestInstall_ConcurrencyAndOneJobPerMachine(t *testing.T) {
 	}
 	if e.rem.peak != 1 {
 		t.Errorf("параллельность: %d", e.rem.peak)
+	}
+}
+
+// afterInstallEnv — окружение, где сервис обновления вызывает хук прописывания баз; calls — машины, для которых он вызван.
+func afterInstallEnv(t *testing.T) (*env, domain.Machine, func() []string) {
+	t.Helper()
+	e, m := newInstallEnv(t)
+	var mu sync.Mutex
+	var calls []string
+	svc, err := onecupdate.New(onecupdate.Options{Store: e.st, Remote: e.rem, Share: e.share, Guard: e.guard,
+		Update: config.OneCUpdate{Concurrency: 2, StageTimeout: 15 * time.Minute, InstallTimeout: 30 * time.Second,
+			StagingDir: `C:\ProgramData\bitrix-auto\onec`, ManifestMaxFiles: 50, ManifestMaxBytes: 1 << 20, StaleDays: 7},
+		Metrics: e.reg, Logger: slog.New(slog.NewJSONHandler(e.logs, nil)), Now: e.now, TickEvery: 5 * time.Millisecond, PollEvery: 5 * time.Millisecond,
+		AfterInstall: func(_ context.Context, _ remote.Who, machineID string) {
+			mu.Lock()
+			calls = append(calls, machineID)
+			mu.Unlock()
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = svc
+	return e, m, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), calls...)
+	}
+}
+
+func TestInstall_AfterInstallHookNotCalledForStageOnly(t *testing.T) {
+	// Только подготовка (stage_only): хук не вызывается.
+	e, m, calls := afterInstallEnv(t)
+	job := e.request(m, true).Job
+	stop := e.run()
+	if got := e.waitFinal(job.ID); got.State != domain.JobSucceeded {
+		t.Fatalf("stage_only: %+v", got)
+	}
+	stop()
+	if c := calls(); len(c) != 0 {
+		t.Errorf("хук после подготовки: %v", c)
+	}
+}
+
+func TestInstall_AfterInstallHookCalledAfterVerifiedInstall(t *testing.T) {
+	// Полная установка с проверенной версией: хук вызывается один раз для этой машины.
+	e, m, calls := afterInstallEnv(t)
+	e.installedAfterRefresh()
+	job := e.request(m, false).Job
+	defer e.run()()
+	got := e.waitFinal(job.ID)
+	if got.State != domain.JobSucceeded || got.Verified == nil || !*got.Verified {
+		t.Fatalf("установка: %+v", got)
+	}
+	// Хук вызывается сразу после перехода задачи в итоговое состояние — дожидаемся его.
+	for i := 0; i < 400 && len(calls()) == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if c := calls(); len(c) != 1 || c[0] != m.ID {
+		t.Errorf("хук после установки: %v", c)
 	}
 }

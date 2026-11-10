@@ -23,6 +23,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/onec"
 	"bitrix-auto/services/pc-admin/internal/onec/onectest"
+	"bitrix-auto/services/pc-admin/internal/onecbases"
 	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
@@ -58,6 +59,7 @@ type fixtureOpts struct {
 	polling       *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
 	withOneC      bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
 	allowServerOS bool             // PC_ADMIN_1C_ALLOW_SERVER_OS=true
+	withBases     bool             // прописывание баз 1С подключено (нужен withOneC)
 	withUpdate    bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
 }
 
@@ -108,6 +110,8 @@ type sshFixture struct {
 	// onecKind — kind из параметров последнего onec_preflight; osName — название ОС в ответе system_status (пусто — Windows 11 Pro).
 	onecKind string
 	osName   string
+	// Прописывание баз 1С (шаг 10.17b): состояние «ПК» и ответы скриптов apply/remove/verify.
+	bpc basesPC
 	// sched — планировщик автоопроса теста (nil — не запущен): отсюда берётся last_tick_at.
 	sched atomic.Pointer[poller.Scheduler]
 }
@@ -356,6 +360,9 @@ func (s *sshFixture) handle(srv *sshxtest.Server, script string, params map[stri
 			reply = `{"status":"started"}`
 		}
 		return sshxtest.Reply{Stdout: []byte(noiseLine + reply + string(nl))}
+	case strings.Contains(script, "# catalog:onec_bases_apply"), strings.Contains(script, "# catalog:onec_bases_remove"),
+		strings.Contains(script, "# catalog:onec_bases_verify"):
+		return s.bpc.handle(script, params)
 	case strings.Contains(script, "# catalog:onec_preflight"):
 		s.onecRuns.Add(1)
 		s.mu.Lock()
@@ -485,8 +492,20 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 		}
 		upd = us
 	}
+	var bs Bases
+	var bsvc *onecbases.Service
+	if o.withBases {
+		var berr error
+		bsvc, berr = onecbases.New(onecbases.Options{Store: st, Remote: sf.remote, Guard: guard, AllowServerOS: o.allowServerOS,
+			Concurrency: 2, Logger: log})
+		if berr != nil {
+			t.Fatal(berr)
+		}
+		t.Cleanup(bsvc.Close)
+		bs = bsvc
+	}
 	h, err := NewHandler(Options{
-		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
+		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Bases: bs, Info: info, Auth: auth, MaxBodyBytes: 4 << 10, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
 		LastTick: func() (time.Time, bool) {
 			if sch := sf.sched.Load(); sch != nil {
@@ -500,7 +519,7 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath, share: share, reg: reg}
+	return &fixture{srv: srv, logs: logs, st: st, ssh: sf, dbPath: dbPath, share: share, reg: reg, bases: bsvc}
 }
 
 func orDuration(v, def time.Duration) time.Duration {

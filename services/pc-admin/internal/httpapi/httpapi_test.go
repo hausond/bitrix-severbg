@@ -13,6 +13,7 @@ import (
 
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/onec/onectest"
+	"bitrix-auto/services/pc-admin/internal/onecbases"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
 
@@ -30,6 +31,8 @@ type fixture struct {
 	// share — поддельная обменка 1С (подключена при fixtureOpts.withOneC); reg — метрики сервиса.
 	share *onectest.Share
 	reg   *metrics.Registry
+	// bases — прописывание баз 1С (при fixtureOpts.withBases).
+	bases *onecbases.Service
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }

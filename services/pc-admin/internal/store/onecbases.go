@@ -388,6 +388,13 @@ func (s *Store) UpdateOneCBaseCatalog(ctx context.Context, id string, p domain.O
 // DeleteOneCBaseCatalog удаляет запись каталога и пишет аудит в одной транзакции.
 func (s *Store) DeleteOneCBaseCatalog(ctx context.Context, id string, now time.Time, a domain.AuditRecord) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var assigned int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM machine_onec_base_assignments WHERE base_id = ?", id).Scan(&assigned); err != nil {
+			return fmt.Errorf("каталог баз 1С: %w", err)
+		}
+		if assigned > 0 {
+			return ErrBaseAssigned
+		}
 		res, err := tx.ExecContext(ctx, "DELETE FROM onec_base_catalog WHERE id = ?", id)
 		if err != nil {
 			return fmt.Errorf("каталог баз 1С: %w", err)

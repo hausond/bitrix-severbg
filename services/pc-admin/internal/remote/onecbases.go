@@ -154,3 +154,95 @@ func (s *Service) collectAllOneCBases(who Who, machines []domain.Machine) {
 	s.o.Logger.InfoContext(s.bg, "сбор баз 1С со всех машин завершён", "machines", len(machines), "ok", ok.Load(),
 		"failed", failed.Load(), "duration_ms", s.o.Now().Sub(started).Milliseconds(), "request_id", who.RequestID)
 }
+
+// VerifyResult — итог проверки общего списка баз на машине: факты (если машина ответила) и код причины.
+type VerifyResult struct {
+	Facts domain.OneCBasesVerifyFacts
+	// Code — код причины, если ответ не получен или не разобран; пусто — получен.
+	Code string
+}
+
+// CommonListPath — путь нашего файла общего списка баз на машинах.
+func (s *Service) CommonListPath() string {
+	if s.o.CommonListPath != "" {
+		return s.o.CommonListPath
+	}
+	return domain.DefaultCommonListPath
+}
+
+// VerifyOneCBases читает по SSH факты об общем списке баз на машине (команда onec_bases_verify, чтение). Режимом
+// записи и read_only не ограничена. Недоступная машина — не ошибка: код причины в результате. Ошибка — когда
+// проверка невозможна (ErrNotConfigured) или отменена. В аудит идёт результат без значений.
+func (s *Service) VerifyOneCBases(ctx context.Context, who Who, m domain.Machine) (VerifyResult, error) {
+	auth, pw, ok := s.authFor(m)
+	if !ok {
+		return VerifyResult{}, ErrNotConfigured
+	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return VerifyResult{}, err
+	}
+	defer unlock()
+	return s.verifyOneCBasesLocked(ctx, who, m, auth, pw), nil
+}
+
+func (s *Service) verifyOneCBasesLocked(ctx context.Context, who Who, m domain.Machine, auth sshx.Auth, pw string) VerifyResult {
+	cmd := catalog.OnecBasesVerify
+	start := s.o.Now()
+	res, err := s.o.Transport.Run(cmd.Own(ctx), target(m, auth, pw, m.SSHHostKeySHA256), cmd.Script, map[string]any{"list_path": s.CommonListPath()})
+	s.pinHostKey(ctx, m, res)
+	var facts domain.OneCBasesVerifyFacts
+	code := ""
+	if err != nil {
+		code = codeOf(err)
+	} else if facts, err = domain.ParseOneCBasesVerify(res.Stdout); err != nil {
+		code = domain.StatusErrBadOutput
+	}
+	s.observe(cmd.Name, code, start)
+	s.audit(ctx, who, m.ID, domain.ActionOneCBasesVerify, code == "", code, "проверка общего списка баз 1С")
+	return VerifyResult{Facts: facts, Code: code}
+}
+
+// OnecBasesApply прописывает общий список баз 1С на машине (команда onec_bases_apply, запись). Защита записи и
+// «один сеанс на машину» — здесь; условия применения (платформа, ОС, онлайн) проверяет вызывающий пакет. Ошибки:
+// *domain.GuardError, ErrNotConfigured, *RunError (команда не отправлена или скрипт отказал), *OutcomeUnknownError
+// (обрыв после отправки или непонятный ответ). Ответ скрипта с отказом (status не ok) — не ошибка: он в результате.
+func (s *Service) OnecBasesApply(ctx context.Context, m domain.Machine, params map[string]any) (domain.BasesApplyResult, error) {
+	return s.runBasesWrite(ctx, m, catalog.OnecBasesApply, params)
+}
+
+// OnecBasesRemove убирает с машины наш общий список баз 1С (команда onec_bases_remove, запись).
+func (s *Service) OnecBasesRemove(ctx context.Context, m domain.Machine, params map[string]any) (domain.BasesApplyResult, error) {
+	return s.runBasesWrite(ctx, m, catalog.OnecBasesRemove, params)
+}
+
+func (s *Service) runBasesWrite(ctx context.Context, m domain.Machine, cmd catalog.Command, params map[string]any) (domain.BasesApplyResult, error) {
+	if err := s.o.Guard.AllowWrite(m); err != nil {
+		return domain.BasesApplyResult{}, err
+	}
+	auth, pw, ok := s.authFor(m)
+	if !ok {
+		return domain.BasesApplyResult{}, ErrNotConfigured
+	}
+	unlock, err := s.locks.lock(ctx, m.ID)
+	if err != nil {
+		return domain.BasesApplyResult{}, err
+	}
+	defer unlock()
+	start := s.o.Now()
+	res, err := s.o.Transport.Run(cmd.Own(ctx), target(m, auth, pw, m.SSHHostKeySHA256), cmd.Script, params)
+	s.pinHostKey(ctx, m, res)
+	if err != nil {
+		code := codeOf(err)
+		s.observe(cmd.Name, code, start)
+		return domain.BasesApplyResult{}, onecWriteFailure(ctx, err, code, scriptMessage(code, res))
+	}
+	out, perr := domain.ParseBasesApply(res.Stdout)
+	if perr != nil {
+		// Скрипт завершился с кодом 0, но ответа нет: действие могло состояться.
+		s.observe(cmd.Name, domain.StatusErrBadOutput, start)
+		return domain.BasesApplyResult{}, &OutcomeUnknownError{Err: perr}
+	}
+	s.observe(cmd.Name, "", start)
+	return out, nil
+}

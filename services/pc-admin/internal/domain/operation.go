@@ -25,6 +25,12 @@ const (
 	OpCreateOnecBaseFromFound Operation = "createOnecBaseFromFound"
 	OpUpdateOnecBase          Operation = "updateOnecBase"
 	OpDeleteOnecBase          Operation = "deleteOnecBase"
+	// Назначение баз машинам и прописывание общего списка (шаг 10.17b).
+	OpPutOnecBasesAssigned Operation = "putMachineOnecBasesAssigned"
+	OpBulkAssignOnecBases  Operation = "bulkAssignOnecBases"
+	OpApplyOnecBases       Operation = "applyMachineOnecBases"
+	OpRemoveOnecBases      Operation = "removeMachineOnecBases"
+	OpApplyOnecBasesBulk   Operation = "applyOnecBasesBulk"
 )
 
 // Действия в журнале аудита.
@@ -58,6 +64,10 @@ const (
 	// Базы 1С (шаг 10.17a): сбор со списков на машине (чтение; результат и код причины) и правки каталога баз (имена
 	// полей, без значений).
 	ActionOneCBasesCollect = "machine.onec_bases_collect"
+	ActionOneCBasesVerify  = "machine.onec_bases_verify"
+	ActionOneCBasesApply   = "machine.onec_bases_apply"
+	ActionOneCBasesRemove  = "machine.onec_bases_remove"
+	ActionOneCBasesAssign  = "machine.onec_bases_assign"
 	ActionOneCBaseCreate   = "onec_base.create"
 	ActionOneCBaseUpdate   = "onec_base.update"
 	ActionOneCBaseDelete   = "onec_base.delete"

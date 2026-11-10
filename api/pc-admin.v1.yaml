@@ -1773,6 +1773,381 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /v1/machines/{machine_id}/onec/bases/verify:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [onec]
+      operationId: verifyMachineOnecBases
+      summary: Проверить общий список баз 1С на машине по SSH (шаг 10.17b, только чтение)
+      description: |
+        Подключается к машине и выполняет команду каталога `onec_bases_verify` (чтение): для двух папок `conf` платформы
+        (`C:/Program Files/1cv8`, `C:/Program Files (x86)/1cv8`) сообщает, есть ли папка и файл `1cestart.cfg`, его
+        размер, sha256, кодировку, переводы строк, ИМЕНА ключей и значение `CommonInfoBases` как есть (значения других
+        ключей не выводятся); для нашего файла общего списка — есть ли он, размер, sha256, кодировку и читается ли он
+        группе Users; названия подпапок версий платформы. Профили пользователей не читаются. Ничего не пишет; режимом
+        записи и `read_only` не ограничено. Каждое обращение пишется в аудит (`machine.onec_bases_verify`, без значений).
+        Недоступная машина — не ошибка запроса: `200`, `reachable = false` и `error_code`. `409 conflict` — нет способа
+        войти.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Факты об общем списке на машине.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesVerify"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/machines:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [onec]
+      operationId: listOnecBasesMachines
+      summary: Назначение баз по машинам с 1С (шаг 10.17b)
+      description: |
+        Машины с платформой 1С: статус платформы, назначенные базы из каталога, состояние прописывания общего списка
+        (`never` — не применялось, `pending` — набор изменился после применения или назначен, но не применён после
+        правки каталога, `applied`, `drift` — по проверке на ПК файл или параметр не совпали, `failed`, `blocked`) и
+        причина `blocked_reason`, по которой применение сейчас недоступно (`write_mode_off`, `read_only`, `offline`,
+        `server_os`, `platform_not_current`, `no_assignments`; `null` — доступно). Желаемый хэш набора считается налету
+        по отсортированным значениям назначенных баз. `bulk_running` — идёт массовое применение. Ответственных за
+        машины в ответе нет. По SSH не ходит.
+      parameters:
+        - name: group
+          in: query
+          required: false
+          description: Только машины этой группы (точное совпадение).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: q
+          in: query
+          required: false
+          description: Подстрока имени или IP машины (без учёта регистра).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: state
+          in: query
+          required: false
+          description: Только машины с этим состоянием прописывания.
+          schema:
+            $ref: "#/components/schemas/OnecBasesDeployState"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница машин.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesMachineList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/assignments/bulk:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [onec]
+      operationId: bulkAssignOnecBases
+      summary: Массово добавить и снять назначения баз (шаг 10.17b, на ПК не пишет)
+      description: |
+        Для каждой из `machine_ids` (до 50) добавляет `add` и снимает `remove` (идентификаторы записей каталога). Всё
+        или ничего: неизвестная машина или база — `404`. В теле только идентификаторы; значения баз, пути и версии не
+        принимаются. Аудит — по записи на машину (число добавленных и снятых, без значений и имён).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecBasesBulkAssign"
+      responses:
+        "200":
+          description: Итог.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesBulkAssignResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/onec/bases/apply:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [onec]
+      operationId: applyOnecBasesBulk
+      summary: Прописать базы на нескольких машинах в фоне (шаг 10.17b, ЗАПИСЬ на машинах)
+      description: |
+        Принимает до 50 машин (`machine_ids`) и в фоне применяет на каждой общий список назначенных баз тем же
+        применением, что `POST /v1/machines/{machine_id}/onec/bases/apply`: параллельность —
+        `PC_ADMIN_1C_BASES_APPLY_CONCURRENCY`, на машину один сеанс. Условия проверяются на каждой машине отдельно;
+        не выполненное условие записывается в состояние машины (`blocked` с `error_code`), на ПК тогда ничего не
+        менялось. Ход и итог — `deploy_state` в `GET /v1/onec/bases/machines`. Запрос требует `PC_ADMIN_WRITE_MODE=all`
+        (`403 forbidden_by_guard`). Повторный запуск, пока идёт предыдущий, — `409 conflict`. В теле только
+        идентификаторы машин.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecBasesBulkApply"
+      responses:
+        "202":
+          description: Применение запущено.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshStarted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/onec/bases/assigned:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [onec]
+      operationId: getMachineOnecBasesAssigned
+      summary: Назначенные машине базы и состояние прописывания (шаг 10.17b)
+      description: |
+        Базы каталога, назначенные машине (id, название, включена ли), хэш желаемого набора и состояние прописывания.
+        По SSH не ходит.
+      responses:
+        "200":
+          description: Назначения машины.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesAssigned"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+    put:
+      tags: [onec]
+      operationId: putMachineOnecBasesAssigned
+      summary: Задать набор баз машины целиком (шаг 10.17b, на ПК не пишет)
+      description: |
+        Заменяет набор баз, назначенных машине (идемпотентно). Только идентификаторы записей каталога. Аудит —
+        число добавленных и снятых баз, без значений и имён.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OnecBasesAssignedPut"
+      responses:
+        "200":
+          description: Назначения после изменения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesAssigned"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/onec/bases/preview:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    get:
+      tags: [onec]
+      operationId: previewMachineOnecBases
+      summary: Что будет записано на ПК (шаг 10.17b, по SSH не ходит)
+      description: |
+        Текст файла общего списка, который сервис сгенерирует из каталога по назначенному набору, путь файла на ПК,
+        sha256 и план правки `1cestart.cfg`. Предупреждения: `already_in_user_list` — база уже есть в личном списке
+        пользователей машины (по снимку 10.17a; `profiles` — в скольких профилях; в окне запуска 1С она может
+        показываться дважды, личные списки сервис не трогает), `disabled_skipped` — база отключена в каталоге и в
+        файл не попадёт.
+      responses:
+        "200":
+          description: Предпросмотр.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesPreview"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/machines/{machine_id}/onec/bases/apply:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [onec]
+      operationId: applyMachineOnecBases
+      summary: Прописать общий список баз на ПК (шаг 10.17b, ЗАПИСЬ на машине)
+      description: |
+        Записывает на ПК два небольших файла: общий список баз `ibases.v8i` (сервис генерирует его из каталога по
+        назначенному набору; логинов и паролей баз в нём нет) и строку `CommonInfoBases` в `1cestart.cfg` платформы.
+        Порядок: защита записи → условия → аудит «начато» → команда → самопроверка (sha256 файла и параметр) → аудит
+        итога. Отказы `409` с кодом в `code` (на ПК ничего не менялось): `platform_not_current` (платформа не
+        актуальна: сначала обновите 1С), `machine_offline`, `server_os`, `no_assignments`, `common_list_conflict` (в
+        `1cestart.cfg` уже задан другой общий список — он не перезаписывается), `no_platform`,
+        `cfg_unsupported_encoding`, `outcome_unknown_unresolved` (после обрыва сначала проверьте машину),
+        `apply_in_progress`. `403 forbidden_by_guard` — режим записи выключен или машина `read_only`. `504
+        outcome_unknown` — обрыв после отправки: слепой повтор запрещён, сначала `GET …/onec/bases/verify`. Запущенная
+        1С применение не блокирует; в ответе `restart_required = true` (нужен перезапуск 1С на ПК). Файлы пишутся
+        атомарно; копии — в `C:\ProgramData\bitrix-auto\onec\backup`. В теле запроса ничего нет: значения баз, пути и
+        версии не принимаются.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Применено и проверено.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesApplyResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/machines/{machine_id}/onec/bases/remove:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/MachineID"
+    post:
+      tags: [onec]
+      operationId: removeMachineOnecBases
+      summary: Откатить общий список баз на ПК (шаг 10.17b, ЗАПИСЬ на машине)
+      description: |
+        Убирает с ПК только наш общий список: наш путь из `CommonInfoBases` (чужие пути остаются; файл
+        `1cestart.cfg`, созданный нами и ничего больше не содержащий, удаляется) и наш файл списка (его копия остаётся в
+        `backup`). Личные списки пользователей и профили не затрагиваются. Назначения в базе сервиса не меняются.
+        Состояние машины становится `never`. Ответы и порядок — как у `…/onec/bases/apply`; платформы нет — `409
+        no_platform`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Откат выполнен (или применения не было).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnecBasesApplyResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/SSHFailed"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
   /v1/onec/bases/refresh:
     parameters:
       - $ref: "#/components/parameters/RequestID"
@@ -3897,6 +4272,335 @@ components:
       enum: [server, file, web, other]
       description: Тип базы по строке подключения. `server` — клиент-серверная (`Srvr` и `Ref`), `file` — файловая (`File`), `web` — веб (`ws`).
 
+    OnecBasesDeployState:
+      type: string
+      enum: [never, pending, applied, drift, failed, blocked]
+      description: |
+        Состояние прописывания общего списка на ПК: `never` — не применялось (или откачено), `pending` — применено,
+        но набор или каталог с тех пор изменились, `applied` — применено и совпадает с желаемым набором, `drift` — по
+        проверке на ПК файл или параметр не совпали с применённым, `failed` — последнее применение не удалось
+        (`error_code`), `blocked` — применение не начато из-за условия (`error_code`).
+    OnecBasesRef:
+      type: object
+      required: [id, name, enabled]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        enabled:
+          type: boolean
+          description: Включена в каталоге; отключённая база в файл на ПК не попадает.
+    OnecBasesMachine:
+      type: object
+      required: [id, name, ip, group, online, platform_status, os_family, assigned, set_hash, deploy_state, applied_at, last_attempt_at, error_code, verified, blocked_reason]
+      properties:
+        id:
+          $ref: "#/components/schemas/MachineID"
+        name:
+          type: string
+        ip:
+          type: string
+        group:
+          type: [string, "null"]
+          x-go-type: "*string"
+        online:
+          type: [boolean, "null"]
+          x-go-type: "*bool"
+        platform_status:
+          $ref: "#/components/schemas/OnecStatus"
+        os_family:
+          $ref: "#/components/schemas/OnecOSFamily"
+        assigned:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBasesRef"
+        set_hash:
+          type: string
+          description: Хэш желаемого набора (пусто — набора нет).
+        deploy_state:
+          $ref: "#/components/schemas/OnecBasesDeployState"
+        applied_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        last_attempt_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        verified:
+          type: boolean
+          description: Последнее применение прошло самопроверку.
+        blocked_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: "Почему применение сейчас недоступно: `write_mode_off`, `read_only`, `offline`, `server_os`, `platform_not_current`, `no_assignments`; `null` — доступно."
+    OnecBasesMachineList:
+      type: object
+      required: [items, next_cursor, bulk_running]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBasesMachine"
+        next_cursor:
+          type: [string, "null"]
+          x-go-type: "*string"
+        bulk_running:
+          type: boolean
+          description: Идёт массовое применение баз.
+    OnecBasesBulkAssign:
+      type: object
+      required: [machine_ids]
+      properties:
+        machine_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/MachineID"
+        add:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            format: uuid
+        remove:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            format: uuid
+    OnecBasesBulkAssignResult:
+      type: object
+      required: [machines, added, removed]
+      properties:
+        machines:
+          type: integer
+          minimum: 0
+        added:
+          type: integer
+          minimum: 0
+          description: Сколько назначений добавлено (по всем машинам).
+        removed:
+          type: integer
+          minimum: 0
+    OnecBasesBulkApply:
+      type: object
+      required: [machine_ids]
+      properties:
+        machine_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/MachineID"
+    OnecBasesAssignedPut:
+      type: object
+      required: [base_ids]
+      properties:
+        base_ids:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            format: uuid
+    OnecBasesAssigned:
+      type: object
+      required: [machine_id, bases, set_hash, deploy_state, applied_at, last_attempt_at, error_code, verified, blocked_reason]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        bases:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBasesRef"
+        set_hash:
+          type: string
+        deploy_state:
+          $ref: "#/components/schemas/OnecBasesDeployState"
+        applied_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        last_attempt_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        verified:
+          type: boolean
+        blocked_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+    OnecBasesWarning:
+      type: object
+      required: [code, base_id, profiles]
+      properties:
+        code:
+          type: string
+          description: "`already_in_user_list`, `disabled_skipped` или `restart_required`."
+        base_id:
+          type: [string, "null"]
+          x-go-type: "*string"
+        profiles:
+          type: integer
+          minimum: 0
+          description: Для `already_in_user_list` — в скольких профилях база уже есть в личном списке.
+    OnecBasesPreview:
+      type: object
+      required: [machine_id, list_path, bases, content, content_sha256, cfg_plan, warnings]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        list_path:
+          type: string
+          description: Путь файла общего списка на ПК.
+        bases:
+          type: integer
+          minimum: 0
+          description: Сколько баз попадёт в файл (включённые).
+        content:
+          type: string
+          description: Текст файла общего списка (UTF-8 с BOM, переводы строк CRLF; BOM здесь не показан).
+        content_sha256:
+          type: string
+        cfg_plan:
+          type: array
+          description: План правки `1cestart.cfg` (строки на языке интерфейса не локализуются).
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBasesWarning"
+    OnecBasesApplyResult:
+      type: object
+      required: [machine_id, verified, bases, list_changed, cfg_changed, unchanged, restart_required, warnings, deploy_state]
+      properties:
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        verified:
+          type: boolean
+          description: Самопроверка прошла (sha256 файла списка, параметр в `1cestart.cfg`).
+        bases:
+          type: integer
+          minimum: 0
+        list_changed:
+          type: boolean
+        cfg_changed:
+          type: integer
+          minimum: 0
+        unchanged:
+          type: boolean
+          description: На ПК уже было записано то же самое.
+        restart_required:
+          type: boolean
+          description: Для применения нужен перезапуск 1С на ПК.
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBasesWarning"
+        deploy_state:
+          $ref: "#/components/schemas/OnecBasesDeployState"
+    OnecBasesVerify:
+      type: object
+      description: Факты об общем списке баз 1С на машине (чтение по SSH).
+      required: [machine_id, checked_at, reachable, error_code, confs, list, match, deploy_state]
+      properties:
+        match:
+          type: [boolean, "null"]
+          x-go-type: "*bool"
+          description: |
+            Файл списка и параметр `CommonInfoBases` на ПК совпадают с применённым набором; `null` — сравнить нельзя
+            (применения не было, набор менялся после применения или машина не ответила). Несовпадение переводит состояние
+            машины в `drift`; проверка после `504 outcome_unknown` решает состояние по фактам на ПК.
+        deploy_state:
+          $ref: "#/components/schemas/OnecBasesDeployState"
+        machine_id:
+          $ref: "#/components/schemas/MachineID"
+        checked_at:
+          type: string
+          format: date-time
+        reachable:
+          type: boolean
+          description: Ответ машины получен и разобран.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код причины, если машина не ответила (`unreachable`, `auth_failed`, `timeout`, `script_failed`, `bad_output`…).
+        confs:
+          type: array
+          items:
+            $ref: "#/components/schemas/OnecBasesVerifyConf"
+        list:
+          $ref: "#/components/schemas/OnecBasesVerifyList"
+    OnecBasesVerifyConf:
+      type: object
+      required: [arch, root_exists, conf_exists, platform_versions, cfg_exists, cfg_readable, cfg_size, cfg_sha256, cfg_encoding, cfg_eol, cfg_keys, common_info_bases, common_info_bases_lines]
+      properties:
+        arch:
+          type: string
+          enum: [x64, x86]
+        root_exists:
+          type: boolean
+        conf_exists:
+          type: boolean
+        platform_versions:
+          type: array
+          items:
+            type: string
+        cfg_exists:
+          type: boolean
+        cfg_readable:
+          type: boolean
+        cfg_size:
+          type: integer
+          minimum: 0
+        cfg_sha256:
+          type: string
+        cfg_encoding:
+          type: string
+          description: "`utf8_bom`, `utf16le_bom`, `utf16be_bom`, `no_bom` или пусто (файла нет)."
+        cfg_eol:
+          type: string
+          description: "`crlf`, `lf`, `mixed`, `none` или пусто."
+        cfg_keys:
+          type: array
+          description: Имена ключей файла (значения не выводятся).
+          items:
+            type: string
+        common_info_bases:
+          type: array
+          description: Значения строк `CommonInfoBases` как есть (в журнал и аудит не попадают).
+          items:
+            type: string
+        common_info_bases_lines:
+          type: integer
+          minimum: 0
+    OnecBasesVerifyList:
+      type: object
+      required: [exists, readable, size, sha256, encoding, users_can_read]
+      properties:
+        exists:
+          type: boolean
+        readable:
+          type: boolean
+        size:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+        encoding:
+          type: string
+        users_can_read:
+          type: boolean
     OnecBasesState:
       type: object
       description: Состояние сохранённого снимка баз 1С машины.

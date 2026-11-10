@@ -76,6 +76,8 @@ type Options struct {
 	Guard     domain.Guard
 	// PublicKey — публичный ключ сервиса («ssh-ed25519 … pc-admin»); пусто — не настроен.
 	PublicKey string
+	// CommonListPath — путь нашего файла общего списка баз 1С на машинах (шаг 10.17b); пусто — по умолчанию.
+	CommonListPath string
 	// AutoInstall — класть служебный ключ на добавленные машины сразу после добавления (AutoInstall).
 	AutoInstall bool
 	// Now — часы; nil — time.Now.
