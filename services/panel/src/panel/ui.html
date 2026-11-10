@@ -1310,7 +1310,7 @@ h2.sec .hintwrap{margin-left:auto}
             </table>
           </div>
         </div>
-        <div class="hint" data-no-collapse="1">Назначения хранятся в панели и ничего на ПК не пишут. «Применить» записывает на машину общий список баз (файл ibases.v8i) и строку CommonInfoBases в 1cestart.cfg платформы; личные списки пользователей не трогаются, 1С и ПК не перезапускаются. Логины и пароли баз в список не попадают. Применять можно только на машины с актуальной платформой 1С.</div>
+        <div class="hint" data-no-collapse="1">Назначения хранятся в панели и ничего на ПК не пишут. «Применить» записывает на машину общий список баз (файл ibases.v8i) и строку CommonInfoBases в общий 1cestart.cfg (C:\ProgramData\1C\1CEStart); личные списки пользователей не трогаются, 1С и ПК не перезапускаются. Логины и пароли баз в список не попадают. Применять можно только на машины с актуальной платформой 1С.</div>
       </div>
       <div id="ocNoneBox" style="display:none">
         <div id="ocnPlate"></div>
@@ -2658,7 +2658,7 @@ const OCB_BLOCK={write_mode_off:'режим записи выключен',read_
 const OCB_ERR={platform_not_current:'Платформа 1С на машине не актуальна: сначала обновите 1С.',no_assignments:'Машине не назначено ни одной включённой базы.',
   machine_offline:'Машина не в сети.',server_os:'Серверная ОС: применение через панель заблокировано.',
   common_list_conflict:'На ПК уже задан другой общий список баз (CommonInfoBases): он не перезаписывается, на ПК ничего не менялось.',
-  no_platform:'На ПК не найдена папка conf платформы 1С.',cfg_unsupported_encoding:'Файл 1cestart.cfg в кодировке UTF-16: правка не поддерживается.',
+  no_platform:'На ПК не найдена папка C:\\ProgramData\\1C\\1CEStart (её создаёт установка 1С).',cfg_unsupported_encoding:'Файл 1cestart.cfg в кодировке UTF-16: правка не поддерживается.',
   outcome_unknown:'Связь оборвалась после отправки команды: исход неизвестен. Нажмите «Проверить на ПК», прежде чем повторять.',
   outcome_unknown_unresolved:'Прошлая запись закончилась неизвестным исходом: сначала нажмите «Проверить на ПК».',
   forbidden_by_guard:'Запись выключена или машина помечена read-only.',content_mismatch:'Команда на машине отказала: содержимое списка не совпало.',
@@ -2798,7 +2798,7 @@ function ocbAsgApplyDialog(ids,title){
   const list=ok.map(m=>'<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+(m.assigned||[]).filter(b=>b.enabled).map(b=>esc(b.name)).join(', ')+'</td></tr>').join('');
   const sk=skip.length?'<div class="mut" style="margin-top:8px">Пропущены: '+skip.map(m=>esc(m.name)+' — '+esc(OCB_BLOCK[m.blocked_reason]||m.blocked_reason)).join('; ')+'</div>':'';
   pcShowModal(ocbAsgHead(title)
-    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (папка conf платформы). Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
+    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (C:\ProgramData\1C\1CEStart); прежняя строка в conf платформы убирается. Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
     +'<div class="tablebox" style="max-height:260px;overflow:auto"><table><thead><tr><th>Машина</th><th style="width:110px">IP</th><th>Базы</th></tr></thead><tbody>'+list+'</tbody></table></div>'+sk
     +'<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="ocbAsgAck" onchange="document.getElementById(\'ocbAsgGo\').disabled=!this.checked">Пользователи предупреждены: 1С на этих ПК нужно перезапустить</label>'
     +'<div id="ocbAsgRes" style="margin-top:10px"></div><div id="ocbAsgProg"></div>'
@@ -2859,12 +2859,12 @@ async function ocbAsgVerify(id){
   else if(!r.reachable)body='<div style="color:var(--err)">Машина не ответила ('+esc(r.error_code||'нет связи')+').</div>';
   else{
     const s=OCB_ST[r.deploy_state]||['b-mut',r.deploy_state];
-    const confs=(r.confs||[]).filter(c=>c.conf_exists);
-    const withOurs=confs.filter(c=>(c.common_info_bases||[]).length>0).length;
+    const com=(r.confs||[]).find(c=>c.arch==='common')||{};
+    const withOurs=(com.common_info_bases||[]).length>0;
     const match=r.match===true?'<span class="badge b-ok">совпадает с назначенным набором</span>':(r.match===false?'<span class="badge b-err">не совпадает с назначенным набором</span>':'<span class="badge b-mut">сравнить нельзя (набор не применялся или менялся после применения)</span>');
     body='<div>'+match+' <span class="badge '+s[0]+'">'+esc(s[1])+'</span></div>'
       +'<ul style="margin:8px 0 0 18px"><li>Файл общего списка на ПК: '+(r.list&&r.list.exists?'есть':'нет')+(r.list&&r.list.exists&&r.list.users_can_read===false?' (обычным пользователям недоступен для чтения)':'')+'</li>'
-      +'<li>Папок conf платформы: '+confs.length+', с параметром CommonInfoBases: '+withOurs+'</li></ul>';
+      +'<li>Общий файл 1cestart.cfg (1CEStart): '+(com.cfg_exists?'есть':'нет')+', параметр CommonInfoBases: '+(withOurs?'задан':'не задан')+'</li></ul>';
   }
   box.innerHTML=ocbAsgHead('Проверка на ПК — '+m.name)+body;
   ocbAsgLoad(true);
