@@ -135,7 +135,7 @@ func (p *basesPC) handle(script string, params map[string]string) sshxtest.Reply
 			"cfg_exists": exists && len(vals) > 0, "cfg_readable": true, "cfg_size": 10, "cfg_sha256": "", "cfg_encoding": "utf8_bom",
 			"cfg_eol": "crlf", "cfg_keys": []string{"CommonInfoBases"}, "common_info_bases": vals, "common_info_bases_lines": len(vals)}
 	}
-	return out(map[string]any{"confs": []any{conf("x64", true), conf("x86", false)},
+	return out(map[string]any{"confs": []any{conf("x64", false), conf("x86", false), conf("common", true)},
 		"list": map[string]any{"exists": p.listSHA != "", "readable": true, "size": 100, "sha256": p.listSHA, "encoding": "utf8_bom", "users_can_read": true}})
 }
 

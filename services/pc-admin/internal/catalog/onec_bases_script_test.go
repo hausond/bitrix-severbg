@@ -16,11 +16,11 @@ import (
 	"bitrix-auto/services/pc-admin/internal/domain"
 )
 
-// Скрипт читает файлы только по путям из констант: две папки 1cestart.cfg, C:\Users и один относительный путь.
+// Скрипт читает файлы только по путям из констант: три файла 1cestart.cfg, C:\Users и один относительный путь.
 func TestOnecBasesCollect_ReadsOnlyListedFiles(t *testing.T) {
 	s := OnecBasesCollect.Script
 	if got := psStrings(t, s, "CfgFiles"); !sameSet(got, []string{
-		`C:\Program Files\1cv8\conf\1cestart.cfg`, `C:\Program Files (x86)\1cv8\conf\1cestart.cfg`}) {
+		`C:\ProgramData\1C\1CEStart\1cestart.cfg`, `C:\Program Files\1cv8\conf\1cestart.cfg`, `C:\Program Files (x86)\1cv8\conf\1cestart.cfg`}) {
 		t.Errorf("файлы конфигурации: %v", got)
 	}
 	if got := psString(t, s, "ProfilesRoot"); got != `C:\Users` {
@@ -35,7 +35,7 @@ func TestOnecBasesCollect_ReadsOnlyListedFiles(t *testing.T) {
 
 	// Любая строка-литерал с обратной косой чертой или буквой диска в скрипте — только из констант.
 	allowed := map[string]bool{
-		`C:\Program Files\1cv8\conf\1cestart.cfg`: true, `C:\Program Files (x86)\1cv8\conf\1cestart.cfg`: true,
+		`C:\ProgramData\1C\1CEStart\1cestart.cfg`: true, `C:\Program Files\1cv8\conf\1cestart.cfg`: true, `C:\Program Files (x86)\1cv8\conf\1cestart.cfg`: true,
 		`C:\Users`: true, `AppData\Roaming\1C\1CEStart\ibases.v8i`: true,
 	}
 	code := stripComments(s)

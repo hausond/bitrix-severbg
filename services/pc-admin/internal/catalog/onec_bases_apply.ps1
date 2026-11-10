@@ -2,9 +2,10 @@
 # ЗАПИСЬ: общий список баз 1С на машине. Только Windows PowerShell 5.1. Пишет ТОЛЬКО:
 #   1) файл общего списка по пути $P.list_path (временный файл рядом, затем замена) и его резервную копию
 #      ibases.v8i.prev в каталоге backup\ рядом с ним (одна копия предыдущего файла);
-#   2) строку CommonInfoBases в 1cestart.cfg папок conf платформы (две папки установки 1С): правится только эта строка,
+#   2) строку CommonInfoBases в 1cestart.cfg общей папки C:\ProgramData\1C\1CEStart (её читает окно запуска): правится только эта строка,
 #      остальное содержимое, кодировка, BOM и переводы строк сохраняются байт в байт; оригинал файла один раз
 #      копируется в backup\ (1cestart.<arch>.cfg.orig), файл, созданный нами, помечается 1cestart.<arch>.created.
+# Наша строка из прежнего места (conf платформы) убирается, чужое там не трогается.
 # Чужой CommonInfoBases не перезаписывается (common_list_conflict). Профили пользователей не читаются и не меняются.
 # Значения баз проходят повторную проверку здесь; параметры приходят JSON-ом, в текст скрипта не подставляются.
 # Файл списка скрипт строит сам из проверенных значений и сверяет sha256 с ожидаемым от сервиса (content_mismatch).
@@ -12,7 +13,9 @@
 param($P)
 $ErrorActionPreference = 'Stop'
 
-$ConfDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
+$ConfDirs = @(@{ arch = 'common'; dir = 'C:\ProgramData\1C\1CEStart' })
+# Прежнее (ошибочное) место: строку CommonInfoBases в conf платформы окно запуска не читает; наша строка оттуда убирается.
+$LegacyDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
 
 $listPath = [string]$P.list_path
 $expected = ([string]$P.expected_sha256).ToLowerInvariant()
@@ -59,7 +62,8 @@ function Test-ListPath([string]$Path) {
 }
 
 function Get-Bom([byte[]]$B) {
-    if ($B.Length -ge 2 -and (($B[0] -eq 0xFF -and $B[1] -eq 0xFE) -or ($B[0] -eq 0xFE -and $B[1] -eq 0xFF))) { return 'utf16' }
+    if ($B.Length -ge 2 -and $B[0] -eq 0xFF -and $B[1] -eq 0xFE) { return 'utf16le' }
+    if ($B.Length -ge 2 -and $B[0] -eq 0xFE -and $B[1] -eq 0xFF) { return 'utf16be' }
     if ($B.Length -ge 3 -and $B[0] -eq 0xEF -and $B[1] -eq 0xBB -and $B[2] -eq 0xBF) { return 'utf8_bom' }
     return 'none'
 }
@@ -80,12 +84,17 @@ function Write-Atomic([string]$Path, [byte[]]$Bytes) {
     } finally { if ([System.IO.File]::Exists($tmp)) { [System.IO.File]::Delete($tmp) } }
 }
 
-# Разбор 1cestart.cfg по байтам: индексы строк CommonInfoBases. Кодировка UTF-8 (с BOM или без); UTF-16 не поддерживается.
+# Разбор 1cestart.cfg по байтам: индексы строк CommonInfoBases. Кодировка UTF-8 (с BOM или без) и UTF-16 LE с BOM (так пишет сама 1С); UTF-16 BE не поддерживается.
 function Get-CfgInfo([byte[]]$Bytes) {
     $bom = Get-Bom $Bytes
     $start = 0
     if ($bom -eq 'utf8_bom') { $start = 3 }
-    $text = $utf8.GetString($Bytes, $start, $Bytes.Length - $start)
+    $enc = $utf8
+    if ($bom -eq 'utf16le' -or $bom -eq 'utf16be') {
+        $start = 2
+        $enc = New-Object System.Text.UnicodeEncoding(($bom -eq 'utf16be'), $false)
+    }
+    $text = $enc.GetString($Bytes, $start, $Bytes.Length - $start)
     $lines = New-Object System.Collections.ArrayList
     $pos = 0
     while ($pos -lt $text.Length) {
@@ -96,7 +105,7 @@ function Get-CfgInfo([byte[]]$Bytes) {
         [void]$lines.Add(@{ raw = $raw; body = $body; common = ($body.Trim([char]0xFEFF) -match '^\s*CommonInfoBases\s*=') })
         $pos = $next
     }
-    return @{ bom = $bom; start = $start; text = $text; lines = $lines }
+    return @{ bom = $bom; start = $start; text = $text; lines = $lines; enc = $enc }
 }
 
 function Split-Paths([string]$Value) {
@@ -119,6 +128,47 @@ function Test-UsersRead([string]$Path) {
         }
     } catch { return $false }
     return $false
+}
+
+# Убирает наш путь из CommonInfoBases в 1cestart.cfg прежнего места; чужие пути, остальное содержимое и кодировка сохраняются.
+# Файл, созданный нами (отметка в backup\) и ставший пустым, удаляется. Любая неудача здесь не мешает основному делу.
+function Remove-OurPath([string]$Cfg, [string]$Arch, [string]$Backup) {
+    try {
+        $bytes = Read-Plain $Cfg
+        if ($null -eq $bytes) { return $false }
+        $info = Get-CfgInfo $bytes
+        if ($info.bom -eq 'utf16be') { return $false }
+        $out = New-Object System.Text.StringBuilder
+        $changed = $false
+        $kept = 0
+        foreach ($l in $info.lines) {
+            if ($l.common) {
+                $paths = Split-Paths ($l.body.Substring($l.body.IndexOf('=') + 1))
+                $rest = @($paths | Where-Object { $_ -ine $listPath })
+                if ($rest.Count -ne $paths.Count) {
+                    $changed = $true
+                    if ($rest.Count -gt 0) {
+                        [void]$out.Append($l.body.Substring(0, $l.body.IndexOf('=') + 1) + ($rest -join ';') + $l.raw.Substring($l.body.Length))
+                        $kept++
+                    }
+                    continue
+                }
+            }
+            [void]$out.Append($l.raw)
+            if ($l.body.Trim() -ne '') { $kept++ }
+        }
+        if (-not $changed) { return $false }
+        $marker = Join-Path $Backup ('1cestart.' + $Arch + '.created')
+        if ($kept -eq 0 -and [System.IO.File]::Exists($marker)) {
+            [System.IO.File]::Delete($Cfg)
+            [System.IO.File]::Delete($marker)
+        } else {
+            $bom = [byte[]]@()
+            if ($info.bom -eq 'utf8_bom') { $bom = [byte[]]@(0xEF, 0xBB, 0xBF) } elseif ($info.bom -eq 'utf16le') { $bom = [byte[]]@(0xFF, 0xFE) }
+            Write-Atomic $Cfg ([byte[]]($bom + [byte[]]$info.enc.GetBytes($out.ToString())))
+        }
+        return $true
+    } catch { return $false }
 }
 
 function Invoke-Main {
@@ -157,7 +207,7 @@ function Invoke-Main {
             $plan.action = 'create'
         } else {
             $info = Get-CfgInfo $bytes
-            if ($info.bom -eq 'utf16') { return Out-Result 'cfg_unsupported_encoding' @{ confs = $confs.Count } }
+            if ($info.bom -eq 'utf16be') { return Out-Result 'cfg_unsupported_encoding' @{ confs = $confs.Count } }
             $commons = @($info.lines | Where-Object { $_.common })
             if ($commons.Count -eq 0) {
                 $plan.action = 'append'
@@ -197,21 +247,26 @@ function Invoke-Main {
         if ($plan.action -eq 'none') { continue }
         $line = 'CommonInfoBases=' + $listPath
         if ($plan.action -eq 'create') {
-            $new = [byte[]](@(0xEF, 0xBB, 0xBF) + [byte[]]$utf8.GetBytes($line + $crlf))
+            $new = [byte[]](@(0xFF, 0xFE) + [byte[]][System.Text.Encoding]::Unicode.GetBytes($line + $crlf))
             [System.IO.File]::WriteAllBytes((Join-Path $backup ('1cestart.' + $plan.arch + '.created')), [byte[]]@())
         } else {
             $orig = Join-Path $backup ('1cestart.' + $plan.arch + '.cfg.orig')
             if (-not [System.IO.File]::Exists($orig)) { [System.IO.File]::WriteAllBytes($orig, $plan.bytes) }
             $eol = Get-Eol $plan.info
+            $enc = $plan.info.enc
             $tail = [byte[]]@()
-            if ($plan.bytes.Length -gt 0 -and $plan.bytes[$plan.bytes.Length - 1] -ne 10) { $tail = [byte[]]$utf8.GetBytes($eol) }
-            $new = [byte[]]($plan.bytes + $tail + [byte[]]$utf8.GetBytes($line + $eol))
+            if ($plan.info.text.Length -gt 0 -and -not $plan.info.text.EndsWith("`n")) { $tail = [byte[]]$enc.GetBytes($eol) }
+            $new = [byte[]]($plan.bytes + $tail + [byte[]]$enc.GetBytes($line + $eol))
         }
         Write-Atomic $plan.cfg $new
         $cfgChanged++
     }
 
-    # Самопроверка: хэш файла списка и значение параметра в каждой папке conf.
+    foreach ($c in $LegacyDirs) {
+        if ([System.IO.Directory]::Exists($c.dir) -and (Remove-OurPath (Join-Path $c.dir '1cestart.cfg') $c.arch $backup)) { $cfgChanged++ }
+    }
+
+    # Самопроверка: хэш файла списка и значение параметра в общей папке 1cestart.cfg.
     $final = Read-Plain $listPath
     $cfgOk = 0
     foreach ($c in $confs) {

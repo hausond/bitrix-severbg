@@ -1,6 +1,6 @@
 # catalog:onec_bases_remove
 # ЗАПИСЬ (откат): убирает с машины ТОЛЬКО наш общий список баз 1С. Только Windows PowerShell 5.1.
-#   1) из строки CommonInfoBases в 1cestart.cfg папок conf убирается наш путь $P.list_path; чужие пути остаются. Строка без
+#   1) из строки CommonInfoBases в 1cestart.cfg общей папки C:\ProgramData\1C\1CEStart (и в прежнем месте - conf платформы) убирается наш путь $P.list_path; чужие пути остаются. Строка без
 #      остатка удаляется; файл, который создали мы (отметка 1cestart.<arch>.created в backup\) и в котором ничего больше
 #      нет, удаляется целиком. Остальное содержимое, кодировка, BOM и переводы строк сохраняются байт в байт;
 #   2) удаляется наш файл списка (его копия остаётся в backup\ibases.v8i.last).
@@ -8,7 +8,9 @@
 param($P)
 $ErrorActionPreference = 'Stop'
 
-$ConfDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
+$ConfDirs = @(@{ arch = 'common'; dir = 'C:\ProgramData\1C\1CEStart' })
+# Прежнее (ошибочное) место: строку CommonInfoBases в conf платформы окно запуска не читает; наша строка оттуда убирается.
+$LegacyDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
 
 $listPath = [string]$P.list_path
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -53,7 +55,7 @@ function Split-Paths([string]$Value) {
 function Invoke-Main {
     if (-not (Test-ListPath $listPath)) { return Out-Result 'invalid_params' $null }
     $confs = @()
-    foreach ($c in $ConfDirs) { if ([System.IO.Directory]::Exists($c.dir)) { $confs += $c } }
+    foreach ($c in (@($ConfDirs) + @($LegacyDirs))) { if ([System.IO.Directory]::Exists($c.dir)) { $confs += $c } }
     if ($confs.Count -eq 0) { return Out-Result 'no_platform' $null }
     $backup = Join-Path ([System.IO.Path]::GetDirectoryName($listPath)) 'backup'
 
@@ -63,11 +65,13 @@ function Invoke-Main {
         $cfg = Join-Path $c.dir '1cestart.cfg'
         $bytes = Read-Plain $cfg
         if ($null -eq $bytes) { continue }
-        if ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) { return Out-Result 'cfg_unsupported_encoding' @{ confs = $confs.Count } }
+        if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) { return Out-Result 'cfg_unsupported_encoding' @{ confs = $confs.Count } }
         $start = 0
         $bom = @()
         if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $start = 3; $bom = [byte[]]@(0xEF, 0xBB, 0xBF) }
-        $text = $utf8.GetString($bytes, $start, $bytes.Length - $start)
+        $enc = $utf8
+        if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { $start = 2; $bom = [byte[]]@(0xFF, 0xFE); $enc = [System.Text.Encoding]::Unicode }
+        $text = $enc.GetString($bytes, $start, $bytes.Length - $start)
         $out = New-Object System.Text.StringBuilder
         $changed = $false
         $pos = 0
@@ -95,7 +99,7 @@ function Invoke-Main {
             if ($body.Trim() -ne '') { $kept++ }
         }
         $created = [System.IO.File]::Exists((Join-Path $backup ('1cestart.' + $c.arch + '.created')))
-        $plans += @{ arch = $c.arch; cfg = $cfg; changed = $changed; bom = $bom; text = $out.ToString(); delete = ($changed -and $created -and $kept -eq 0) }
+        $plans += @{ arch = $c.arch; cfg = $cfg; changed = $changed; bom = $bom; enc = $enc; text = $out.ToString(); delete = ($changed -and $created -and $kept -eq 0) }
     }
 
     $cfgChanged = 0
@@ -106,7 +110,7 @@ function Invoke-Main {
             $marker = Join-Path $backup ('1cestart.' + $p.arch + '.created')
             if ([System.IO.File]::Exists($marker)) { [System.IO.File]::Delete($marker) }
         } else {
-            Write-Atomic $p.cfg ([byte[]]($p.bom + [byte[]]$utf8.GetBytes($p.text)))
+            Write-Atomic $p.cfg ([byte[]]($p.bom + [byte[]]$p.enc.GetBytes($p.text)))
         }
         $cfgChanged++
     }
@@ -125,7 +129,9 @@ function Invoke-Main {
     foreach ($c in $confs) {
         $b = Read-Plain (Join-Path $c.dir '1cestart.cfg')
         if ($null -eq $b) { continue }
-        foreach ($line in ($utf8.GetString($b) -split "\r?\n")) {
+        $dec = $utf8
+        if ($b.Length -ge 2 -and $b[0] -eq 0xFF -and $b[1] -eq 0xFE) { $dec = [System.Text.Encoding]::Unicode }
+        foreach ($line in ($dec.GetString($b) -split "\r?\n")) {
             if ($line.Trim([char]0xFEFF) -match '^\s*CommonInfoBases\s*=' -and @((Split-Paths ($line.Substring($line.IndexOf('=') + 1))) | Where-Object { $_ -ieq $listPath }).Count -gt 0) { $left++ }
         }
     }

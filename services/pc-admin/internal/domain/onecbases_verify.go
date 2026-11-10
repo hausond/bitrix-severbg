@@ -81,7 +81,7 @@ func okEOL(s string) bool {
 	return false
 }
 
-// ParseOneCBasesVerify разбирает вывод onec_bases_verify (JSON в последней строке) и проверяет значения: две папки
+// ParseOneCBasesVerify разбирает вывод onec_bases_verify (JSON в последней строке) и проверяет значения: три папки
 // conf (x64, x86), известные кодировки и переводы строк, хэши — 64 hex, имена ключей и версии — по маске, текст
 // чистится от управляющих символов и режется.
 func ParseOneCBasesVerify(out []byte) (OneCBasesVerifyFacts, error) {
@@ -93,8 +93,8 @@ func ParseOneCBasesVerify(out []byte) (OneCBasesVerifyFacts, error) {
 	if err := json.Unmarshal(line, &f); err != nil {
 		return OneCBasesVerifyFacts{}, fmt.Errorf("%w: не JSON", ErrBadOneCBasesVerify)
 	}
-	if len(f.Confs) != 2 || f.Confs[0].Arch != "x64" || f.Confs[1].Arch != "x86" {
-		return OneCBasesVerifyFacts{}, fmt.Errorf("%w: ожидаются папки x64 и x86", ErrBadOneCBasesVerify)
+	if len(f.Confs) != 3 || f.Confs[0].Arch != "x64" || f.Confs[1].Arch != "x86" || f.Confs[2].Arch != "common" {
+		return OneCBasesVerifyFacts{}, fmt.Errorf("%w: ожидаются папки x64, x86 и common", ErrBadOneCBasesVerify)
 	}
 	for i := range f.Confs {
 		c := &f.Confs[i]

@@ -269,7 +269,8 @@ func (s *Service) Verify(ctx context.Context, who remote.Who, m domain.Machine) 
 	}
 	confs, ok := 0, 0
 	for _, c := range res.Facts.Confs {
-		if !c.ConfExists {
+		// Окно запуска читает общий файл из C:\ProgramData\1C\1CEStart (arch=common); conf платформы — прежнее место.
+		if c.Arch != "common" || !c.ConfExists {
 			continue
 		}
 		confs++

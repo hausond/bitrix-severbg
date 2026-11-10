@@ -257,6 +257,21 @@ h2.sec .hintwrap{margin-left:auto}
 [data-theme="light"] .overlay{background:rgba(30,30,45,.28)}
 .modal{width:min(760px,96vw);background:var(--card);border:1px solid var(--line-strong);border-radius:12px;
   padding:20px 22px;box-shadow:var(--shadow)}
+.overlay.overlay-wide{padding:28px 28px}
+.overlay.overlay-wide .modal{width:100%;max-width:none;border-radius:16px;padding:24px 28px;
+  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.04);animation:pcFloat .22s ease-out}
+@keyframes pcFloat{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+details.spoiler{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02);overflow:hidden}
+details.spoiler>summary{display:flex;align-items:center;gap:12px;padding:12px 16px;cursor:pointer;list-style:none;user-select:none}
+details.spoiler>summary::-webkit-details-marker{display:none}
+details.spoiler>summary:hover{background:rgba(255,255,255,.035)}
+details.spoiler>summary::before{content:"";width:8px;height:8px;flex:none;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);
+  transform:rotate(-45deg);transition:transform .18s}
+details.spoiler[open]>summary::before{transform:rotate(45deg)}
+details.spoiler[open]>summary{border-bottom:1px solid var(--line)}
+details.spoiler>summary b{font-size:14px}
+details.spoiler>summary .sp{flex:1}
+details.spoiler>.spoiler-body{padding:12px 16px 16px}
 .modal-h{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
 .modal-h h2.sec{margin:0;font-size:15px}
 .modal-meta{font-size:12.5px;color:var(--mut);margin-bottom:6px}
@@ -1310,7 +1325,7 @@ h2.sec .hintwrap{margin-left:auto}
             </table>
           </div>
         </div>
-        <div class="hint" data-no-collapse="1">Назначения хранятся в панели и ничего на ПК не пишут. «Применить» записывает на машину общий список баз (файл ibases.v8i) и строку CommonInfoBases в 1cestart.cfg платформы; личные списки пользователей не трогаются, 1С и ПК не перезапускаются. Логины и пароли баз в список не попадают. Применять можно только на машины с актуальной платформой 1С.</div>
+        <div class="hint" data-no-collapse="1">Назначения хранятся в панели и ничего на ПК не пишут. «Применить» записывает на машину общий список баз (файл ibases.v8i) и строку CommonInfoBases в общий 1cestart.cfg (C:\ProgramData\1C\1CEStart); личные списки пользователей не трогаются, 1С и ПК не перезапускаются. Логины и пароли баз в список не попадают. Применять можно только на машины с актуальной платформой 1С.</div>
       </div>
       <div id="ocNoneBox" style="display:none">
         <div id="ocnPlate"></div>
@@ -2658,7 +2673,7 @@ const OCB_BLOCK={write_mode_off:'режим записи выключен',read_
 const OCB_ERR={platform_not_current:'Платформа 1С на машине не актуальна: сначала обновите 1С.',no_assignments:'Машине не назначено ни одной включённой базы.',
   machine_offline:'Машина не в сети.',server_os:'Серверная ОС: применение через панель заблокировано.',
   common_list_conflict:'На ПК уже задан другой общий список баз (CommonInfoBases): он не перезаписывается, на ПК ничего не менялось.',
-  no_platform:'На ПК не найдена папка conf платформы 1С.',cfg_unsupported_encoding:'Файл 1cestart.cfg в кодировке UTF-16: правка не поддерживается.',
+  no_platform:'На ПК не найдена папка C:\\ProgramData\\1C\\1CEStart (её создаёт установка 1С).',cfg_unsupported_encoding:'Файл 1cestart.cfg в кодировке UTF-16: правка не поддерживается.',
   outcome_unknown:'Связь оборвалась после отправки команды: исход неизвестен. Нажмите «Проверить на ПК», прежде чем повторять.',
   outcome_unknown_unresolved:'Прошлая запись закончилась неизвестным исходом: сначала нажмите «Проверить на ПК».',
   forbidden_by_guard:'Запись выключена или машина помечена read-only.',content_mismatch:'Команда на машине отказала: содержимое списка не совпало.',
@@ -2798,7 +2813,7 @@ function ocbAsgApplyDialog(ids,title){
   const list=ok.map(m=>'<tr><td>'+esc(m.name)+'</td><td class="num">'+esc(m.ip)+'</td><td>'+(m.assigned||[]).filter(b=>b.enabled).map(b=>esc(b.name)).join(', ')+'</td></tr>').join('');
   const sk=skip.length?'<div class="mut" style="margin-top:8px">Пропущены: '+skip.map(m=>esc(m.name)+' — '+esc(OCB_BLOCK[m.blocked_reason]||m.blocked_reason)).join('; ')+'</div>':'';
   pcShowModal(ocbAsgHead(title)
-    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (папка conf платформы). Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
+    +'<div class="modal-meta">Запись на машинах: на каждый ПК пишется файл общего списка баз и строка CommonInfoBases в 1cestart.cfg (C:\\ProgramData\\1C\\1CEStart); прежняя строка в conf платформы убирается. Прежняя версия файла сохраняется в папке backup. Личные списки пользователей не меняются. Чтобы базы появились, 1С на ПК нужно перезапустить; сам 1С и ПК сервис не перезапускает.</div>'
     +'<div class="tablebox" style="max-height:260px;overflow:auto"><table><thead><tr><th>Машина</th><th style="width:110px">IP</th><th>Базы</th></tr></thead><tbody>'+list+'</tbody></table></div>'+sk
     +'<label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="ocbAsgAck" onchange="document.getElementById(\'ocbAsgGo\').disabled=!this.checked">Пользователи предупреждены: 1С на этих ПК нужно перезапустить</label>'
     +'<div id="ocbAsgRes" style="margin-top:10px"></div><div id="ocbAsgProg"></div>'
@@ -2847,24 +2862,71 @@ function ocbAsgApplyDrift(){
   const ids=OCB_ASG.filter(m=>(m.deploy_state==='pending'||m.deploy_state==='drift'||m.deploy_state==='failed')&&!m.blocked_reason).map(m=>m.id);
   ocbAsgApplyDialog(ids,'Применить базы на всех с расхождением');
 }
+/* Какие базы уже есть в 1С на ПК: сравнение каталога со списками баз машины (общий и личные), а не с нашим файлом. */
+function ocbKey(srvr,ref){return String(srvr||'').trim().toLowerCase().replace(/:1541$/,'')+'|'+String(ref||'').trim().toLowerCase()}
+function ocbPresence(items){
+  const m={};
+  (items||[]).forEach(b=>{
+    if(!b.srvr||!b.ref)return;
+    const k=ocbKey(b.srvr,b.ref);
+    const e=m[k]||(m[k]={common:false,user:0});
+    if(b.source==='common')e.common=true;else e.user+=(b.profiles||1);
+  });
+  return m;
+}
+function ocbPresenceText(e,known){
+  if(!e)return known===false?'<span class="badge b-mut">нет данных с ПК</span>':'<span class="badge b-mut">на ПК не найдена</span>';
+  const p=[];
+  if(e.common)p.push('в общем списке');
+  if(e.user)p.push('в личных списках ('+e.user+')');
+  return '<span class="badge b-ok">уже есть: '+p.join(', ')+'</span>';
+}
+function ocbSnapNote(snap){
+  const st=snap&&snap.state;
+  if(!st||!st.collected_at)return 'Списки баз с этого ПК ещё не собирались — отметки появятся после «Проверить на ПК».';
+  return 'По данным сбора от '+String(st.collected_at).replace('T',' ').slice(0,16)+' (баз на ПК: '+st.count+').';
+}
 async function ocbAsgVerify(id){
   const m=OCB_ASG_MAP[id];
   if(!m)return;
-  pcShowModal(ocbAsgHead('Проверка на ПК — '+m.name)+'<div class="empty">Читаем файлы на ПК по SSH…</div>');
-  const r=await ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/verify');
+  const url='/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases';
+  pcShowModal(ocbAsgHead('Проверка на ПК — '+m.name)+'<div class="empty">Читаем списки баз 1С на ПК по SSH (только чтение)…</div>');
+  const rf=await ocbJ(url+'/refresh',{method:'POST'});
+  const [snap,cat,r]=await Promise.all([ocbJ(url),ocbJ('/api/v1/pcadmin/onec/bases'),ocbJ(url+'/verify')]);
   const box=document.getElementById('pcModalBox');
   if(!box||document.getElementById('pcModal').style.display==='none')return;
-  let body;
-  if(!r||(r.status&&r.status>=400&&r.code))body='<div style="color:var(--err)">'+esc(ocbAsgErr(r))+'</div>';
-  else if(!r.reachable)body='<div style="color:var(--err)">Машина не ответила ('+esc(r.error_code||'нет связи')+').</div>';
+  let body='';
+  const rfBad=!rf||(rf.status&&rf.status>=400&&rf.code)||rf.error_code;
+  if(rfBad)body+='<div style="color:var(--err);margin-bottom:6px">Сбор баз с ПК не удался'+(rf&&rf.error_code?' ('+esc(rf.error_code)+')':'')+(rf&&rf.code?': '+esc(ocbAsgErr(rf)):'')+'. Показан прежний снимок.</div>';
+  const pres=ocbPresence(snap&&snap.items);
+  const known0=!!(snap&&snap.state&&snap.state.collected_at);
+  const have=new Set(((m.assigned)||[]).map(b=>b.id));
+  const items=(cat&&cat.items)||[];
+  if(items.length){
+    const rows=items.map(b=>{
+      const e=pres[ocbKey(b.srvr,b.ref)];
+      const asg=have.has(b.id);
+      let hint='';
+      if(asg&&e&&e.user&&!e.common)hint=' <span class="mut">после «Применить» у этих пользователей может отображаться дважды</span>';
+      if(asg&&!e&&known0)hint=' <span class="mut">будет добавлена</span>';
+      return '<tr><td>'+esc(b.name)+'</td><td>'+(asg?'<span class="badge b-rev">назначена</span>':'<span class="mut">—</span>')+'</td><td>'+ocbPresenceText(e,known0)+hint+'</td></tr>';
+    }).join('');
+    body+='<h3 class="sec">Базы в 1С на этом ПК</h3><div class="mut">'+esc(ocbSnapNote(snap))+'</div>'
+      +'<div class="tablebox" style="max-height:260px;overflow:auto"><table><thead><tr><th>База из каталога</th><th style="width:110px">Назначена</th><th>Есть ли в 1С на ПК</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    const known=new Set(items.map(b=>ocbKey(b.srvr,b.ref)));
+    const other=Object.keys(pres).filter(k=>!known.has(k)).length;
+    if(other>0)body+='<div class="mut" style="margin-top:4px">Других баз на ПК, которых нет в каталоге: '+other+'.</div>';
+  }
+  if(!r||(r.status&&r.status>=400&&r.code))body+='<div style="color:var(--err);margin-top:10px">'+esc(ocbAsgErr(r))+'</div>';
+  else if(!r.reachable)body+='<div style="color:var(--err);margin-top:10px">Машина не ответила ('+esc(r.error_code||'нет связи')+').</div>';
   else{
     const s=OCB_ST[r.deploy_state]||['b-mut',r.deploy_state];
-    const confs=(r.confs||[]).filter(c=>c.conf_exists);
-    const withOurs=confs.filter(c=>(c.common_info_bases||[]).length>0).length;
-    const match=r.match===true?'<span class="badge b-ok">совпадает с назначенным набором</span>':(r.match===false?'<span class="badge b-err">не совпадает с назначенным набором</span>':'<span class="badge b-mut">сравнить нельзя (набор не применялся или менялся после применения)</span>');
-    body='<div>'+match+' <span class="badge '+s[0]+'">'+esc(s[1])+'</span></div>'
+    const com=(r.confs||[]).find(c=>c.arch==='common')||{};
+    const withOurs=(com.common_info_bases||[]).length>0;
+    const match=r.match===true?'<span class="badge b-ok">совпадает с назначенным набором</span>':(r.match===false?'<span class="badge b-err">не совпадает с назначенным набором</span>':'<span class="badge b-mut">сравнить нельзя (набор не применялся)</span>');
+    body+='<h3 class="sec" style="margin-top:12px">Наш общий список</h3><div>'+match+' <span class="badge '+s[0]+'">'+esc(s[1])+'</span></div>'
       +'<ul style="margin:8px 0 0 18px"><li>Файл общего списка на ПК: '+(r.list&&r.list.exists?'есть':'нет')+(r.list&&r.list.exists&&r.list.users_can_read===false?' (обычным пользователям недоступен для чтения)':'')+'</li>'
-      +'<li>Папок conf платформы: '+confs.length+', с параметром CommonInfoBases: '+withOurs+'</li></ul>';
+      +'<li>Общий файл 1cestart.cfg (1CEStart): '+(com.cfg_exists?'есть':'нет')+', параметр CommonInfoBases: '+(withOurs?'задан':'не задан')+'</li></ul>';
   }
   box.innerHTML=ocbAsgHead('Проверка на ПК — '+m.name)+body;
   ocbAsgLoad(true);
@@ -2883,15 +2945,16 @@ async function ocbAsgEdit(id){
   const m=OCB_ASG_MAP[id];
   if(!m)return;
   pcShowModal(ocbAsgHead('Базы — '+m.name)+'<div class="empty">Загрузка…</div>');
-  const [cat,asg]=await Promise.all([pcCall('/api/v1/pcadmin/onec/bases',null,true),pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned',null,true)]);
+  const [cat,asg,snap]=await Promise.all([pcCall('/api/v1/pcadmin/onec/bases',null,true),pcCall('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases/assigned',null,true),ocbJ('/api/v1/pcadmin/machines/'+encodeURIComponent(id)+'/onec/bases')]);
   const box=document.getElementById('pcModalBox');
   if(!box||document.getElementById('pcModal').style.display==='none')return;
   if(!cat||!asg){box.innerHTML=ocbAsgHead('Базы — '+m.name)+'<div class="empty">Не удалось получить данные.</div>';return}
   const have=new Set((asg.bases||[]).map(b=>b.id));
+  const pres=ocbPresence(snap&&snap.items);
   const items=(cat.items||[]).map(b=>'<label style="display:flex;align-items:center;gap:8px;margin:4px 0"><input type="checkbox" class="ocbAsgCb" value="'+esc(b.id)+'" '+(have.has(b.id)?'checked':'')+'>'
-    +esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена в каталоге</span>')+' <span class="mut">'+esc(b.srvr)+' / '+esc(b.ref)+'</span></label>').join('')||'<div class="empty">Каталог пуст: сначала добавьте базы в каталог.</div>';
+    +esc(b.name)+(b.enabled?'':' <span class="badge b-mut">выключена в каталоге</span>')+' <span class="mut">'+esc(b.srvr)+' / '+esc(b.ref)+'</span> '+ocbPresenceText(pres[ocbKey(b.srvr,b.ref)],!!(snap&&snap.state&&snap.state.collected_at))+'</label>').join('')||'<div class="empty">Каталог пуст: сначала добавьте базы в каталог.</div>';
   box.innerHTML=ocbAsgHead('Базы — '+m.name)
-    +'<div class="modal-meta">Отметьте базы, которые должны быть в общем списке этой машины. Сохранение ничего на ПК не пишет: запись — кнопкой «Применить».</div>'
+    +'<div class="modal-meta">Отметьте базы, которые должны быть в общем списке этой машины. Сохранение ничего на ПК не пишет: запись — кнопкой «Применить». '+esc(ocbSnapNote(snap))+'</div>'
     +'<div style="max-height:240px;overflow:auto">'+items+'</div><div id="ocbAsgErr" style="margin-top:8px;color:var(--err)"></div>'
     +'<div class="toolbar" style="margin-top:8px"><span class="sp"></span><button class="sm" onclick="ocbAsgSaveEdit('+jsArg(id)+',this)">Сохранить набор</button></div>'
     +'<h3 class="sec" style="margin-top:14px">Предпросмотр: что будет записано на ПК</h3><div id="ocbAsgPrev"><div class="empty">Загрузка…</div></div>';
@@ -3545,16 +3608,18 @@ async function pcFwRefresh(btn,id){
 }
 
 /* ---- карточка машины ---- */
-function pcShowModal(html){
+function pcShowModal(html,wide){
   document.getElementById('pcModalBox').innerHTML=html;
-  document.getElementById('pcModal').style.display='flex';
+  const ov=document.getElementById('pcModal');
+  ov.classList.toggle('overlay-wide',!!wide);
+  ov.style.display='flex';
 }
 function pcCloseModal(){document.getElementById('pcModal').style.display='none'}
 
 async function pcOpenMachine(id){
   const m=PC_MACHINES.find(x=>x.id===id);
   if(!m)return;
-  pcShowModal('<div class="empty">Загрузка…</div>');
+  pcShowModal('<div class="empty">Загрузка…</div>',true);
   const st=await pcCall('/api/v1/pcadmin/machines/'+id+'/status',null,false);
   if(!st){pcCloseModal();return}
   const s=st.system;
@@ -3595,15 +3660,15 @@ async function pcOpenMachine(id){
     <div class="modal-meta">Группа: ${esc(m.group||'—')} · ответственный: ${esc(m.assignee||'—')} · опрошена: ${pcTime(st.collected_at)} (${esc(pcAgo(st.collected_at))}) · отвечала: ${pcTime(m.last_online_at)}</div>
     ${m.poll_paused_reason?'<div class="hint" data-no-collapse="1" style="color:var(--warn)">'+esc(PC_PAUSE_HINT[m.poll_paused_reason]||'Автоопрос этой машины остановлен.')+'</div>':''}
     ${body}
-    <div id="pc-sw-block" style="margin-top:14px">
+    <details class="spoiler" id="pc-sw-block">
+      <summary><b>Программы</b><span class="sp"></span><span class="mut" id="pcSwInfo"></span></summary>
+      <div class="spoiler-body">
       <div class="toolbar">
-        <b>Программы</b>
         <input type="search" id="pcSwFilter" placeholder="фильтр по названию" style="max-width:260px" oninput="pcSwFilterRows()">
         <span class="sp"></span>
-        <span class="mut" id="pcSwInfo"></span>
         <button class="sm sec" onclick="pcSwRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить список</button>
       </div>
-      <div class="tablebox">
+      <div class="tablebox" style="max-height:60vh;overflow:auto">
         <table>
           <thead>
             <tr>
@@ -3616,15 +3681,16 @@ async function pcOpenMachine(id){
           <tbody id="pcSwRows"></tbody>
         </table>
       </div>
-    </div>
-    <div id="pc-ports-block" style="margin-top:14px">
+      </div>
+    </details>
+    <details class="spoiler" id="pc-ports-block">
+      <summary><b>Открытые порты</b><span class="sp"></span><span class="mut" id="pcPortInfo"></span></summary>
+      <div class="spoiler-body">
       <div class="toolbar">
-        <b>Открытые порты</b>
         <input type="search" id="pcPortFilter" placeholder="порт, процесс или служба" style="max-width:220px" oninput="pcPortsDebounce(${jsArg(m.id)})">
         <select id="pcPortFProto" title="Протокол" onchange="pcPortsLoad(${jsArg(m.id)},true)"><option value="">TCP и UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select>
         <select id="pcPortFScope" title="Область" onchange="pcPortsLoad(${jsArg(m.id)},true)"><option value="">любая область</option><option value="all">все интерфейсы</option><option value="loopback">только localhost</option><option value="specific">один интерфейс</option></select>
         <span class="sp"></span>
-        <span class="mut" id="pcPortInfo"></span>
         <button class="sm sec" onclick="pcPortsRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить порты</button>
       </div>
       <div class="hint" data-no-collapse="1" id="pcPortAction" style="margin:4px 0"></div>
@@ -3647,16 +3713,17 @@ async function pcOpenMachine(id){
       <div class="toolbar" style="margin:8px 0 0">
         <button class="sec sm" id="pcPortsMore" style="display:none" onclick="pcPortsLoad(${jsArg(m.id)},false)">Показать ещё</button>
       </div>
-    </div>
-    <div id="pc-fw-block" style="margin-top:14px">
+      </div>
+    </details>
+    <details class="spoiler" id="pc-fw-block">
+      <summary><b>Брандмауэр Windows</b><span class="mut">(только просмотр)</span><span class="sp"></span><span class="mut" id="pcFwInfo"></span></summary>
+      <div class="spoiler-body">
       <div class="toolbar">
-        <b>Брандмауэр Windows</b> <span class="mut">(только просмотр)</span>
         <input type="search" id="pcFwFilter" placeholder="название, группа или программа" style="max-width:220px" oninput="pcFwDebounce(${jsArg(m.id)})">
         <select id="pcFwDir" title="Направление" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">любое направление</option><option value="inbound">входящие</option><option value="outbound">исходящие</option></select>
         <select id="pcFwAct" title="Действие" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">любое действие</option><option value="allow">разрешить</option><option value="block">блокировать</option></select>
         <select id="pcFwEn" title="Состояние" onchange="pcFwLoad(${jsArg(m.id)},true)"><option value="">включённые и выключенные</option><option value="true">только включённые</option><option value="false">только выключенные</option></select>
         <span class="sp"></span>
-        <span class="mut" id="pcFwInfo"></span>
         <button class="sm sec" onclick="pcFwRefresh(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Обновить правила</button>
       </div>
       <div id="pcFwProfiles" style="margin:4px 0 6px;display:flex;gap:8px;flex-wrap:wrap"></div>
@@ -3680,7 +3747,8 @@ async function pcOpenMachine(id){
         <button class="sec sm" id="pcFwMore" style="display:none" onclick="pcFwLoad(${jsArg(m.id)},false)">Показать ещё</button>
       </div>
       <div class="hint" data-no-collapse="1">Правила брандмауэра только показываются: сервис их не создаёт и не меняет. Для чтения нужны права администратора на машине; без них опрос завершится ошибкой, а прежний список останется.</div>
-    </div>
+      </div>
+    </details>
     <div class="toolbar" style="margin-top:14px">
       <button class="sm" onclick="pcRefreshFromModal(this,${jsArg(m.id)})"><svg class="i"><use href="#i-pulse"/></svg>Опросить сейчас</button>
       ${keyBtn}
@@ -3688,7 +3756,7 @@ async function pcOpenMachine(id){
       <span class="sp"></span>
       <button class="sm sec" onclick="pcOpenForm(${jsArg(m.id)})">Изменить</button>
       <button class="sm danger" onclick="pcDelete(${jsArg(m.id)})">Удалить из реестра</button>
-    </div>`);
+    </div>`,true);
   PC_ROLLBACK=null;
   pcSwForMachine(id);
   pcPortsLoad(id,true);

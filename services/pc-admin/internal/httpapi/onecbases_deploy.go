@@ -340,8 +340,9 @@ func cfgPlan(listPath string) []string {
 		backup = listPath[:i]
 	}
 	return []string{
-		`Папки conf платформы: C:\Program Files\1cv8\conf и C:\Program Files (x86)\1cv8\conf (там, где платформа установлена).`,
-		"В 1cestart.cfg каждой такой папки добавляется строка CommonInfoBases=" + listPath + "; нет файла — он создаётся (UTF-8 с BOM). Остальное содержимое не меняется.",
+		`Общий файл настроек окна запуска: C:\ProgramData\1C\1CEStart\1cestart.cfg (папка создаётся установкой платформы).`,
+		"В 1cestart.cfg добавляется строка CommonInfoBases=" + listPath + "; нет файла — он создаётся (UTF-8 с BOM). Остальное содержимое не меняется.",
+		`Строка CommonInfoBases, записанная ранее в conf платформы (C:\Program Files\1cv8\conf), оттуда убирается: окно запуска её не читает.`,
 		"Если в 1cestart.cfg уже задан другой общий список, применение отклоняется (common_list_conflict) и на ПК ничего не меняется.",
 		"Файл списка пишется атомарно; предыдущие версии и оригинал 1cestart.cfg сохраняются в " + backup + `\backup.`,
 		"Личные списки баз пользователей не затрагиваются; после применения нужен перезапуск 1С на ПК.",
