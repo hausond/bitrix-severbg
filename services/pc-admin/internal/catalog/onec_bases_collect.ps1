@@ -1,7 +1,7 @@
 # catalog:onec_bases_collect
 # Чтение: списки баз 1С, прописанные на машине. Только Windows PowerShell 5.1; ничего не пишет и не меняет.
 # Читает ТОЛЬКО:
-#   1) общий список: строки CommonInfoBases в 1cestart.cfg (две папки установки 1С) и указанные там локальные
+#   1) общий список: строки CommonInfoBases в 1cestart.cfg (C:\ProgramData\1C\1CEStart и, для прежних записей, две папки conf установки 1С) и указанные там локальные
 #      файлы .v8i (сетевые и относительные пути пропускаются: в результат попадает только их число);
 #   2) личный список ibases.v8i строго по пути <профиль>\AppData\Roaming\1C\1CEStart\ibases.v8i для профилей в
 #      C:\Users, кроме системных. Больше в профилях ничего не читается, не перечисляется и не открывается.
@@ -11,7 +11,7 @@ param($P)
 $ErrorActionPreference = 'Stop'
 
 # Единственные места, откуда скрипт читает файлы.
-$CfgFiles = @('C:\Program Files\1cv8\conf\1cestart.cfg', 'C:\Program Files (x86)\1cv8\conf\1cestart.cfg')
+$CfgFiles = @('C:\ProgramData\1C\1CEStart\1cestart.cfg', 'C:\Program Files\1cv8\conf\1cestart.cfg', 'C:\Program Files (x86)\1cv8\conf\1cestart.cfg')
 $ProfilesRoot = 'C:\Users'
 $UserListRelPath = 'AppData\Roaming\1C\1CEStart\ibases.v8i'
 $SystemProfiles = @('Default', 'Default User', 'Public', 'All Users', 'defaultuser0', 'WDAGUtilityAccount')

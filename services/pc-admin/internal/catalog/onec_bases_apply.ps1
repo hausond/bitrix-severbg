@@ -2,9 +2,10 @@
 # ЗАПИСЬ: общий список баз 1С на машине. Только Windows PowerShell 5.1. Пишет ТОЛЬКО:
 #   1) файл общего списка по пути $P.list_path (временный файл рядом, затем замена) и его резервную копию
 #      ibases.v8i.prev в каталоге backup\ рядом с ним (одна копия предыдущего файла);
-#   2) строку CommonInfoBases в 1cestart.cfg папок conf платформы (две папки установки 1С): правится только эта строка,
+#   2) строку CommonInfoBases в 1cestart.cfg общей папки C:\ProgramData\1C\1CEStart (её читает окно запуска): правится только эта строка,
 #      остальное содержимое, кодировка, BOM и переводы строк сохраняются байт в байт; оригинал файла один раз
 #      копируется в backup\ (1cestart.<arch>.cfg.orig), файл, созданный нами, помечается 1cestart.<arch>.created.
+# Наша строка из прежнего места (conf платформы) убирается, чужое там не трогается.
 # Чужой CommonInfoBases не перезаписывается (common_list_conflict). Профили пользователей не читаются и не меняются.
 # Значения баз проходят повторную проверку здесь; параметры приходят JSON-ом, в текст скрипта не подставляются.
 # Файл списка скрипт строит сам из проверенных значений и сверяет sha256 с ожидаемым от сервиса (content_mismatch).
@@ -12,7 +13,9 @@
 param($P)
 $ErrorActionPreference = 'Stop'
 
-$ConfDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
+$ConfDirs = @(@{ arch = 'common'; dir = 'C:\ProgramData\1C\1CEStart' })
+# Прежнее (ошибочное) место: строку CommonInfoBases в conf платформы окно запуска не читает; наша строка оттуда убирается.
+$LegacyDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
 
 $listPath = [string]$P.list_path
 $expected = ([string]$P.expected_sha256).ToLowerInvariant()
@@ -121,6 +124,47 @@ function Test-UsersRead([string]$Path) {
     return $false
 }
 
+# Убирает наш путь из CommonInfoBases в 1cestart.cfg прежнего места; чужие пути, остальное содержимое и кодировка сохраняются.
+# Файл, созданный нами (отметка в backup\) и ставший пустым, удаляется. Любая неудача здесь не мешает основному делу.
+function Remove-OurPath([string]$Cfg, [string]$Arch, [string]$Backup) {
+    try {
+        $bytes = Read-Plain $Cfg
+        if ($null -eq $bytes) { return $false }
+        $info = Get-CfgInfo $bytes
+        if ($info.bom -eq 'utf16') { return $false }
+        $out = New-Object System.Text.StringBuilder
+        $changed = $false
+        $kept = 0
+        foreach ($l in $info.lines) {
+            if ($l.common) {
+                $paths = Split-Paths ($l.body.Substring($l.body.IndexOf('=') + 1))
+                $rest = @($paths | Where-Object { $_ -ine $listPath })
+                if ($rest.Count -ne $paths.Count) {
+                    $changed = $true
+                    if ($rest.Count -gt 0) {
+                        [void]$out.Append($l.body.Substring(0, $l.body.IndexOf('=') + 1) + ($rest -join ';') + $l.raw.Substring($l.body.Length))
+                        $kept++
+                    }
+                    continue
+                }
+            }
+            [void]$out.Append($l.raw)
+            if ($l.body.Trim() -ne '') { $kept++ }
+        }
+        if (-not $changed) { return $false }
+        $marker = Join-Path $Backup ('1cestart.' + $Arch + '.created')
+        if ($kept -eq 0 -and [System.IO.File]::Exists($marker)) {
+            [System.IO.File]::Delete($Cfg)
+            [System.IO.File]::Delete($marker)
+        } else {
+            $bom = [byte[]]@()
+            if ($info.bom -eq 'utf8_bom') { $bom = [byte[]]@(0xEF, 0xBB, 0xBF) }
+            Write-Atomic $Cfg ([byte[]]($bom + [byte[]]$utf8.GetBytes($out.ToString())))
+        }
+        return $true
+    } catch { return $false }
+}
+
 function Invoke-Main {
     if (-not (Test-ListPath $listPath)) { return Out-Result 'invalid_params' $null }
     if ($expected -cnotmatch '^[0-9a-f]{64}$') { return Out-Result 'invalid_params' $null }
@@ -211,7 +255,11 @@ function Invoke-Main {
         $cfgChanged++
     }
 
-    # Самопроверка: хэш файла списка и значение параметра в каждой папке conf.
+    foreach ($c in $LegacyDirs) {
+        if ([System.IO.Directory]::Exists($c.dir) -and (Remove-OurPath (Join-Path $c.dir '1cestart.cfg') $c.arch $backup)) { $cfgChanged++ }
+    }
+
+    # Самопроверка: хэш файла списка и значение параметра в общей папке 1cestart.cfg.
     $final = Read-Plain $listPath
     $cfgOk = 0
     foreach ($c in $confs) {

@@ -1,7 +1,7 @@
 # catalog:onec_bases_verify
 # Чтение: факты об общем списке баз 1С на машине. Только Windows PowerShell 5.1; ничего не пишет и не меняет.
 # Читает ТОЛЬКО:
-#   1) папки conf платформы (две папки установки 1С): есть ли папка и файл 1cestart.cfg, его размер, sha256,
+#   1) папки conf платформы (две папки установки 1С) и общая папка C:\ProgramData\1C\1CEStart: есть ли папка и файл 1cestart.cfg, его размер, sha256,
 #      кодировку по BOM, переводы строк, ИМЕНА ключей и значение ключа CommonInfoBases как есть (значения других
 #      ключей не выводятся);
 #   2) названия подпапок C:\Program Files\1cv8 и C:\Program Files (x86)\1cv8 (версии платформы, имена как есть);
@@ -11,8 +11,10 @@ param($P)
 $ErrorActionPreference = 'Stop'
 
 $Roots = @(
-    [ordered]@{ arch = 'x64'; root = 'C:\Program Files\1cv8' },
-    [ordered]@{ arch = 'x86'; root = 'C:\Program Files (x86)\1cv8' }
+    [ordered]@{ arch = 'x64'; root = 'C:\Program Files\1cv8'; conf = 'C:\Program Files\1cv8\conf'; versions = $true },
+    [ordered]@{ arch = 'x86'; root = 'C:\Program Files (x86)\1cv8'; conf = 'C:\Program Files (x86)\1cv8\conf'; versions = $true },
+    # Общая папка, которую читает окно запуска: сюда пишется строка CommonInfoBases.
+    [ordered]@{ arch = 'common'; root = 'C:\ProgramData\1C\1CEStart'; conf = 'C:\ProgramData\1C\1CEStart'; versions = $false }
 )
 $MaxBytes = 1048576
 $listPath = [string]$P.list_path
@@ -60,11 +62,11 @@ function Get-Eol([string]$Text) {
 
 $confs = New-Object System.Collections.ArrayList
 foreach ($r in $Roots) {
-    $conf = Join-Path $r.root 'conf'
+    $conf = $r.conf
     $cfg = Join-Path $conf '1cestart.cfg'
     $versions = @()
     try {
-        if ([System.IO.Directory]::Exists($r.root)) {
+        if ($r.versions -and [System.IO.Directory]::Exists($r.root)) {
             foreach ($d in [System.IO.Directory]::GetDirectories($r.root)) {
                 $leaf = [System.IO.Path]::GetFileName($d)
                 if ($leaf -match '^\d+(\.\d+){2,3}$') { $versions += $leaf }

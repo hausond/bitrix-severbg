@@ -130,8 +130,9 @@ const (
 
 // Defines values for OnecBasesVerifyConfArch.
 const (
-	X64 OnecBasesVerifyConfArch = "x64"
-	X86 OnecBasesVerifyConfArch = "x86"
+	OnecBasesVerifyConfArchCommon OnecBasesVerifyConfArch = "common"
+	OnecBasesVerifyConfArchX64    OnecBasesVerifyConfArch = "x64"
+	OnecBasesVerifyConfArchX86    OnecBasesVerifyConfArch = "x86"
 )
 
 // Defines values for OnecFoundBaseSources.
@@ -154,8 +155,8 @@ const (
 
 // Defines values for OnecMachineBaseSource.
 const (
-	Common OnecMachineBaseSource = "common"
-	User   OnecMachineBaseSource = "user"
+	OnecMachineBaseSourceCommon OnecMachineBaseSource = "common"
+	OnecMachineBaseSourceUser   OnecMachineBaseSource = "user"
 )
 
 // Defines values for OnecManifestState.

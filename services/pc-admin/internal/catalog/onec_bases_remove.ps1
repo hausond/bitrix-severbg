@@ -1,6 +1,6 @@
 # catalog:onec_bases_remove
 # ЗАПИСЬ (откат): убирает с машины ТОЛЬКО наш общий список баз 1С. Только Windows PowerShell 5.1.
-#   1) из строки CommonInfoBases в 1cestart.cfg папок conf убирается наш путь $P.list_path; чужие пути остаются. Строка без
+#   1) из строки CommonInfoBases в 1cestart.cfg общей папки C:\ProgramData\1C\1CEStart (и в прежнем месте - conf платформы) убирается наш путь $P.list_path; чужие пути остаются. Строка без
 #      остатка удаляется; файл, который создали мы (отметка 1cestart.<arch>.created в backup\) и в котором ничего больше
 #      нет, удаляется целиком. Остальное содержимое, кодировка, BOM и переводы строк сохраняются байт в байт;
 #   2) удаляется наш файл списка (его копия остаётся в backup\ibases.v8i.last).
@@ -8,7 +8,9 @@
 param($P)
 $ErrorActionPreference = 'Stop'
 
-$ConfDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
+$ConfDirs = @(@{ arch = 'common'; dir = 'C:\ProgramData\1C\1CEStart' })
+# Прежнее (ошибочное) место: строку CommonInfoBases в conf платформы окно запуска не читает; наша строка оттуда убирается.
+$LegacyDirs = @(@{ arch = 'x64'; dir = 'C:\Program Files\1cv8\conf' }, @{ arch = 'x86'; dir = 'C:\Program Files (x86)\1cv8\conf' })
 
 $listPath = [string]$P.list_path
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -53,7 +55,7 @@ function Split-Paths([string]$Value) {
 function Invoke-Main {
     if (-not (Test-ListPath $listPath)) { return Out-Result 'invalid_params' $null }
     $confs = @()
-    foreach ($c in $ConfDirs) { if ([System.IO.Directory]::Exists($c.dir)) { $confs += $c } }
+    foreach ($c in (@($ConfDirs) + @($LegacyDirs))) { if ([System.IO.Directory]::Exists($c.dir)) { $confs += $c } }
     if ($confs.Count -eq 0) { return Out-Result 'no_platform' $null }
     $backup = Join-Path ([System.IO.Path]::GetDirectoryName($listPath)) 'backup'
 

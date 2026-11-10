@@ -213,7 +213,7 @@ func ParseBasesApply(out []byte) (BasesApplyResult, error) {
 	if err := json.Unmarshal(line, &r); err != nil {
 		return BasesApplyResult{}, fmt.Errorf("%w: не JSON", ErrBadBasesApply)
 	}
-	if r.Status == "" || len(r.Status) > 40 || r.CfgChanged < 0 || r.CfgOK < 0 || r.Confs < 0 || r.Confs > 2 ||
+	if r.Status == "" || len(r.Status) > 40 || r.CfgChanged < 0 || r.CfgOK < 0 || r.Confs < 0 || r.Confs > 3 ||
 		(r.ListSHA256 != "" && !hashRE.MatchString(r.ListSHA256)) {
 		return BasesApplyResult{}, fmt.Errorf("%w: недопустимые значения", ErrBadBasesApply)
 	}

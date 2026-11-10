@@ -13,25 +13,27 @@ import (
 	"bitrix-auto/services/pc-admin/internal/domain"
 )
 
-// Скрипты прописывания баз запускаются на локальном PowerShell 5.1 с подставленными путями папок conf (в боевом
-// скрипте они — константы). Файлы создаются во временном каталоге теста.
+// Скрипты прописывания баз запускаются на локальном PowerShell 5.1 с подставленными путями папок (в боевом
+// скрипте они — константы): x64 — общая папка 1CEStart, leg64/leg86 — прежнее место (conf платформы). Файлы создаются во временном каталоге теста.
 
 type applyFixture struct {
-	root, x64, x86, list, backup string
+	root, x64, leg64, leg86, list, backup string
 }
 
-func newApplyFixture(t *testing.T, withX86 bool) applyFixture {
+func newApplyFixture(t *testing.T, withLegacy bool) applyFixture {
 	t.Helper()
 	root := t.TempDir()
-	f := applyFixture{root: root, x64: filepath.Join(root, "pf", "1cv8", "conf"), x86: filepath.Join(root, "pf86", "1cv8", "conf")}
+	f := applyFixture{root: root, x64: filepath.Join(root, "pd", "1C", "1CEStart"), leg64: filepath.Join(root, "pf", "1cv8", "conf"), leg86: filepath.Join(root, "pf86", "1cv8", "conf")}
 	f.list = filepath.Join(root, "pd", "onec", "ibases.v8i")
 	f.backup = filepath.Join(root, "pd", "onec", "backup")
 	if err := os.MkdirAll(f.x64, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if withX86 {
-		if err := os.MkdirAll(f.x86, 0o700); err != nil {
-			t.Fatal(err)
+	if withLegacy {
+		for _, d := range []string{f.leg64, f.leg86} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(f.list), 0o700); err != nil {
@@ -55,11 +57,13 @@ func testCatalog() []domain.OneCBaseCatalogItem {
 func runBasesScript(t *testing.T, script string, f applyFixture, params map[string]any) domain.BasesApplyResult {
 	t.Helper()
 	ps := powershell(t)
-	s := regexp.MustCompile(`(?m)^\$ConfDirs = .*$`).ReplaceAllLiteralString(script,
-		"$ConfDirs = @(@{ arch = 'x64'; dir = '"+f.x64+"' }, @{ arch = 'x86'; dir = '"+f.x86+"' })")
-	if s == script {
-		t.Fatal("не нашлась строка $ConfDirs")
+	s := regexp.MustCompile(`(?m)^\$ConfDirs = .*$`).ReplaceAllLiteralString(script, "$ConfDirs = @(@{ arch = 'common'; dir = '"+f.x64+"' })")
+	s2 := regexp.MustCompile(`(?m)^\$LegacyDirs = .*$`).ReplaceAllLiteralString(s,
+		"$LegacyDirs = @(@{ arch = 'x64'; dir = '"+f.leg64+"' }, @{ arch = 'x86'; dir = '"+f.leg86+"' })")
+	if s == script || s2 == s {
+		t.Fatal("не нашлись строки $ConfDirs и $LegacyDirs")
 	}
+	s = s2
 	sp := filepath.Join(f.root, "run.ps1")
 	if err := os.WriteFile(sp, append([]byte{0xEF, 0xBB, 0xBF}, s...), 0o600); err != nil {
 		t.Fatal(err)
@@ -134,7 +138,7 @@ func TestOnecBasesApply_FreshMachine_CreatesFilesAndIsIdempotent(t *testing.T) {
 	if wantCfg := append([]byte{0xEF, 0xBB, 0xBF}, []byte("CommonInfoBases="+f.list+"\r\n")...); !bytes.Equal(cfg, wantCfg) {
 		t.Errorf("cfg: %q", cfg)
 	}
-	if !exists(filepath.Join(f.backup, "1cestart.x64.created")) {
+	if !exists(filepath.Join(f.backup, "1cestart.common.created")) {
 		t.Error("нет отметки «cfg создан нами»")
 	}
 	// Повтор: ничего не меняется.
@@ -148,16 +152,14 @@ func TestOnecBasesApply_FreshMachine_CreatesFilesAndIsIdempotent(t *testing.T) {
 }
 
 func TestOnecBasesApply_ExistingCfg_OnlyOurLineAppended_BackupOnce(t *testing.T) {
-	f := newApplyFixture(t, true)
+	f := newApplyFixture(t, false)
 	orig := []byte("Key1=1\nKey2=Значение")
-	for _, dir := range []string{f.x64, f.x86} {
-		if err := os.WriteFile(filepath.Join(dir, "1cestart.cfg"), orig, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(f.x64, "1cestart.cfg"), orig, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	params := applyParams(t, f, testCatalog())
 	res := runBasesScript(t, OnecBasesApply.Script, f, params)
-	if res.Status != "ok" || res.CfgChanged != 2 || res.Confs != 2 || !res.Verified {
+	if res.Status != "ok" || res.CfgChanged != 1 || res.Confs != 1 || !res.Verified {
 		t.Fatalf("%+v", res)
 	}
 	got := readFile(t, filepath.Join(f.x64, "1cestart.cfg"))
@@ -165,7 +167,7 @@ func TestOnecBasesApply_ExistingCfg_OnlyOurLineAppended_BackupOnce(t *testing.T)
 	if !bytes.Equal(got, want) {
 		t.Errorf("cfg должен сохранить исходные байты и получить одну строку в конце:\n%q\n%q", got, want)
 	}
-	if !bytes.Equal(readFile(t, filepath.Join(f.backup, "1cestart.x64.cfg.orig")), orig) || exists(filepath.Join(f.backup, "1cestart.x64.created")) {
+	if !bytes.Equal(readFile(t, filepath.Join(f.backup, "1cestart.common.cfg.orig")), orig) || exists(filepath.Join(f.backup, "1cestart.common.created")) {
 		t.Error("резервная копия оригинала или отметка")
 	}
 	// Смена набора: файл заменён, старый — в backup, оригинал cfg не перезаписан.
@@ -178,7 +180,7 @@ func TestOnecBasesApply_ExistingCfg_OnlyOurLineAppended_BackupOnce(t *testing.T)
 	if !bytes.Contains(prev, []byte("TSZH")) {
 		t.Error("нет копии предыдущего списка")
 	}
-	if !bytes.Equal(readFile(t, filepath.Join(f.backup, "1cestart.x64.cfg.orig")), orig) {
+	if !bytes.Equal(readFile(t, filepath.Join(f.backup, "1cestart.common.cfg.orig")), orig) {
 		t.Error("оригинал cfg перезаписан")
 	}
 }
@@ -255,6 +257,48 @@ func TestOnecBasesApply_UTF16CfgRefused(t *testing.T) {
 	}
 	if !bytes.Equal(readFile(t, filepath.Join(f.x64, "1cestart.cfg")), cfg) {
 		t.Error("cfg изменён")
+	}
+}
+
+func TestOnecBasesApply_LegacyConfLineIsRemoved_ForeignKept(t *testing.T) {
+	f := newApplyFixture(t, true)
+	// x64: файл создан нами раньше (отметка) и содержит только нашу строку; x86: наш путь рядом с чужим.
+	if err := os.WriteFile(filepath.Join(f.leg64, "1cestart.cfg"), []byte("CommonInfoBases="+f.list+"\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.backup, "1cestart.x64.created"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.leg86, "1cestart.cfg"), []byte("A=1\r\nCommonInfoBases=C:\\keep\\a.v8i;"+f.list+"\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := runBasesScript(t, OnecBasesApply.Script, f, applyParams(t, f, testCatalog()))
+	if res.Status != "ok" || !res.Verified || res.Confs != 1 || res.CfgChanged != 3 {
+		t.Fatalf("%+v", res)
+	}
+	if exists(filepath.Join(f.leg64, "1cestart.cfg")) || exists(filepath.Join(f.backup, "1cestart.x64.created")) {
+		t.Error("созданный нами файл в conf должен быть удалён вместе с отметкой")
+	}
+	if got := string(readFile(t, filepath.Join(f.leg86, "1cestart.cfg"))); got != "A=1\r\nCommonInfoBases=C:\\keep\\a.v8i\r\n" {
+		t.Errorf("чужое в conf должно остаться: %q", got)
+	}
+	if !bytes.Contains(readFile(t, filepath.Join(f.x64, "1cestart.cfg")), []byte("CommonInfoBases="+f.list)) {
+		t.Error("в общей папке строки нет")
+	}
+	// Чужой путь в conf не трогается и не мешает.
+	g := newApplyFixture(t, true)
+	other := []byte("CommonInfoBases=\\\\srv\\share\\o.v8i\r\n")
+	if err := os.WriteFile(filepath.Join(g.leg64, "1cestart.cfg"), other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := runBasesScript(t, OnecBasesApply.Script, g, applyParams(t, g, testCatalog())); res.Status != "ok" || res.CfgChanged != 1 {
+		t.Fatalf("чужой путь в conf: %+v", res)
+	}
+	if !bytes.Equal(readFile(t, filepath.Join(g.leg64, "1cestart.cfg")), other) {
+		t.Error("чужая строка в conf изменена")
 	}
 }
 

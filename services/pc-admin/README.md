@@ -446,7 +446,7 @@ Windows-1251 не поддерживается: Excel сохраняет «CSV U
 ## Базы 1С на машинах и каталог баз (шаг 10.17a)
 
 **На машинах — только чтение.** Команда каталога `onec_bases_collect` (PowerShell 5.1, JSON) читает `CommonInfoBases` из
-`1cestart.cfg` (две папки установки платформы) и пользовательский `ibases.v8i` по точному пути
+`1cestart.cfg` (`C:\ProgramData\1C\1CEStart` и прежнее место — две папки `conf` установки платформы) и пользовательский `ibases.v8i` по точному пути
 `<профиль>\AppData\Roaming\1C\1CEStart\ibases.v8i` для несистемных профилей (кроме `Default`, `Default User`, `Public`,
 `All Users`, `defaultuser0`, `WDAGUtilityAccount` и имён на `$`). Других файлов профилей скрипт не открывает и не
 перечисляет.
@@ -477,7 +477,7 @@ Windows-1251 не поддерживается: Excel сохраняет «CSV U
 
 Базы назначаются **машинам**, не людям. На ПК пишутся два небольших файла: общий список `ibases.v8i`
 (`PC_ADMIN_1C_COMMON_LIST_PATH`, по умолчанию `C:\ProgramData\bitrix-auto\onec\ibases.v8i`; UTF-8 с BOM, без логинов и
-паролей) и строка `CommonInfoBases=<путь>` в `1cestart.cfg` каждой установленной платформы (x64 и x86). Параметры в
+паролей) и строка `CommonInfoBases=<путь>` в общий `C:\ProgramData\1C\1CEStart\1cestart.cfg` (его читает окно запуска; `conf` платформы окно запуска не читает — прежние записи оттуда убираются). Параметры в
 скрипты идут JSON через stdin.
 
 | Метод и путь | Что делает |
