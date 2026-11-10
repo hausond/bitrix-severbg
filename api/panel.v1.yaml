@@ -1911,7 +1911,7 @@ paths:
       summary: Удалить запись каталога баз
       description: >
         Проксирует DELETE /v1/onec/bases/{id}. Удаляется только запись каталога, на машинах ничего не меняется.
-        Ответ — `{ok: true}`. Запись в аудит панели — `pcadmin_onec_base_delete`.
+        Базу, назначенную машинам, удалить нельзя — 409 `base_assigned`. Ответ — `{ok: true}`. Запись в аудит панели — `pcadmin_onec_base_delete`.
       parameters:
         - name: base_id
           in: path
@@ -1937,6 +1937,238 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/machines:
+    get:
+      tags: [PcAdmin]
+      summary: Машины с 1С и назначенные им базы (шаг 10.17b)
+      description: >
+        Проксирует GET /v1/onec/bases/machines. Только база pc-admin. Фильтры `group`, `q`, `state`.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/onec/bases/assigned:
+    parameters:
+      - $ref: '#/components/parameters/PcAdminMachineId'
+    get:
+      tags: [PcAdmin]
+      summary: Назначенные машине базы и состояние прописывания
+      description: Проксирует GET /v1/machines/{id}/onec/bases/assigned. На машину не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+    put:
+      tags: [PcAdmin]
+      summary: Задать набор баз машины целиком (на ПК не пишет)
+      description: >
+        Проксирует PUT /v1/machines/{id}/onec/bases/assigned. Тело — `{base_ids: [uuid, ...]}` (не больше 50,
+        без повторов). Запись в аудит панели — `pcadmin_onec_bases_assign` («баз N»).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base_ids]
+              properties:
+                base_ids:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/assignments/bulk:
+    post:
+      tags: [PcAdmin]
+      summary: Массово добавить и снять назначения баз (на ПК не пишет)
+      description: >
+        Проксирует POST /v1/onec/bases/assignments/bulk. Тело — `machine_ids` (до 50), `add`, `remove` (id баз).
+        Запись в аудит панели — `pcadmin_onec_bases_assign` («машин N, добавить X, снять Y»).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [machine_ids]
+              properties:
+                machine_ids:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    format: uuid
+                add:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                remove:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /pcadmin/machines/{machine_id}/onec/bases/preview:
+    get:
+      tags: [PcAdmin]
+      summary: Что будет записано на ПК (по SSH не ходит)
+      description: Проксирует GET /v1/machines/{id}/onec/bases/preview. Содержимое списка, sha256 и план правки 1cestart.cfg.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/verify:
+    get:
+      tags: [PcAdmin]
+      summary: Сверить ПК с назначением (чтение по SSH)
+      description: Проксирует GET /v1/machines/{id}/onec/bases/verify. В ответе `match` и `deploy_state`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/apply:
+    post:
+      tags: [PcAdmin]
+      summary: Прописать общий список баз на ПК (ЗАПИСЬ на машине)
+      description: >
+        Проксирует POST /v1/machines/{id}/onec/bases/apply (тело пустое). Условия отказа — 409 с кодом
+        (`machine_offline`, `platform_not_current`, `server_os`, `common_list_conflict`, `no_assignments`,
+        `no_platform`), режим записи — 403 `forbidden_by_guard`, неизвестный исход — 504. Аудит панели —
+        `pcadmin_onec_bases_apply`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/machines/{machine_id}/onec/bases/remove:
+    post:
+      tags: [PcAdmin]
+      summary: Откатить общий список баз на ПК (ЗАПИСЬ на машине)
+      description: >
+        Проксирует POST /v1/machines/{id}/onec/bases/remove (тело пустое). Убирает только наш путь, строку и файл.
+        Аудит панели — `pcadmin_onec_bases_remove`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminMachineId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/onec/bases/apply:
+    post:
+      tags: [PcAdmin]
+      summary: Прописать базы на нескольких машинах в фоне (ЗАПИСЬ на машинах)
+      description: >
+        Проксирует POST /v1/onec/bases/apply. Тело — `{machine_ids: [...]}` (до 50). Принято — 202, уже идёт — 409.
+        Аудит панели — `pcadmin_onec_bases_apply` («массово, …»).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [machine_ids]
+              properties:
+                machine_ids:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
           $ref: '#/components/responses/PcAdminProblem'
 
   /pcadmin/machines/{machine_id}/onec/preflight:
