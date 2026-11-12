@@ -80,12 +80,19 @@ class ParkingAdapter:
         json_body: Any = None,
         idempotency_key: str | None = None,
         timeout: float | None = None,
+        content: bytes | None = None,
+        headers_extra: dict[str, str] | None = None,
     ) -> Any:
         client = self._get_client()
         headers = self._headers(idempotency_key)
+        if headers_extra:
+            headers.update(headers_extra)
         req_timeout = timeout if timeout is not None else self.timeout
         try:
-            resp = client.request(method, path, params=params, json=json_body, headers=headers, timeout=req_timeout)
+            resp = client.request(
+                method, path, params=params, json=json_body, content=content,
+                headers=headers, timeout=req_timeout,
+            )
         except httpx.HTTPError as exc:
             log_event("WARN", f"parking {op} недоступен: {exc}", subsystem="parking")
             raise ParkingAPIError(
@@ -231,6 +238,17 @@ class ParkingAdapter:
     def trigger_backup(self) -> dict[str, Any]:
         return dict(self._request("POST", "/v1/backups", "trigger_backup"))
 
+    def upload_backup(self, filename: str, data: bytes) -> dict[str, Any]:
+        """Загружает свой файл бэкапа в сервис parking (сырое тело JSON) для восстановления."""
+        return dict(
+            self._request(
+                "POST", "/v1/backups/upload", "upload_backup",
+                params={"filename": filename or "parking-backup-uploaded.json"},
+                content=data, timeout=120.0,
+                headers_extra={"Content-Type": "application/json"},
+            )
+        )
+
     def download_backup(self, file_name: str) -> bytes:
         data = self._request("GET", f"/v1/backups/{file_name}", "download_backup")
         return bytes(data) if isinstance(data, (bytes, bytearray)) else b""
@@ -252,6 +270,23 @@ class ParkingAdapter:
         return dict(
             self._request(
                 "POST", f"/v1/backups/{file_name}/restore", "restore_backup", json_body=body, idempotency_key=key
+            )
+        )
+
+    def restore_backup_groups(
+        self,
+        file_name: str,
+        camera_id: str | None = None,
+        dry_run: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Восстановление конфигурации доступа камеры (группы) из бэкапа."""
+        key = idempotency_key or f"panel:backup:restore-groups:{file_name}:{uuid.uuid4().hex[:16]}"
+        body = {"camera_id": camera_id, "remove_extra": False, "dry_run": dry_run}
+        return dict(
+            self._request(
+                "POST", f"/v1/backups/{file_name}/restore-groups", "restore_backup_groups",
+                json_body=body, idempotency_key=key,
             )
         )
 

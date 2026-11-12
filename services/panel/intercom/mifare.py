@@ -156,6 +156,28 @@ def import_csv(host: str, user: str, pwd: str, csv_bytes: bytes,
     return {"ok": st == 200, "status": st, "resp": text[:200]}
 
 
+def scan_set(host: str, user: str, pwd: str, on: bool) -> dict[str, Any]:
+    """Включает/выключает режим чтения («Сканировать»): action=set&ScanModeActive=on|off.
+
+    В этом режиме панель записывает ключ, который к ней подносят (по одному).
+    """
+    val = "on" if on else "off"
+    st, raw = _get(host, f"{MIFARE_CGI}?action=set&ScanModeActive={val}", user, pwd)
+    text = raw.decode("utf-8", "replace").strip()
+    return {"ok": st == 200, "status": st, "scan_mode": val, "resp": text[:200]}
+
+
+def scan_status(host: str, user: str, pwd: str) -> dict[str, Any]:
+    """Текущее состояние режима чтения и число меток (для отслеживания новой записи)."""
+    cfg = read_settings(host, user, pwd)
+    cards = list_cards(host, user, pwd)
+    return {
+        "ok": bool(cfg),
+        "scan_mode": cfg.get("ScanModeActive", "off"),
+        "count": len(cards),
+    }
+
+
 def read_for_devices(devs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Читает метки со всех панелей (или указанных)."""
     result = []

@@ -102,7 +102,7 @@ def read_service_codes(host: str, user: str, pwd: str) -> dict[str, Any]:
     """Читает сервисные коды панели. Возвращает {"ok":bool, "codes": {...}, ...}.
 
     Формат codes — по операциям:
-      {"RfidScan": {"active": "open", "code": "158369", "password": "example-965487"}, ...}
+      {"RfidScan": {"active": "open", "code": "158369", "password": "965487"}, ...}
     """
     st, raw = _get(host, f"{SRVCODES_CGI}?action=get", user, pwd)
     if st != 200:

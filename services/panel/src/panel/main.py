@@ -119,11 +119,30 @@ def main() -> None:
             timeout=settings.video_access_timeout,
         )
     )
+    ktotam = None
+    if settings.ktotam_login and settings.ktotam_password:
+        try:
+            from panel.intercom_service import ic_ktotam as _kt
+            if _kt is not None:
+                ktotam = _kt.KtoTamClient(
+                    base_url=settings.ktotam_url,
+                    login=settings.ktotam_login,
+                    password=settings.ktotam_password,
+                    timeout=settings.ktotam_timeout,
+                )
+        except Exception:  # noqa: BLE001
+            ktotam = None
     intercom = IntercomService(
         store=store,
         logs_dir=settings.intercom_logs_dir,
         enabled=settings.intercom_enabled,
+        ktotam=ktotam,
     )
+    # Постоянный мониторинг панелей: поднимаем, если был включён (по умолчанию — включён).
+    try:
+        intercom.monitor_autostart()
+    except Exception:  # noqa: BLE001
+        pass
 
     pc_admin = PcAdminAdapter(
         base_url=settings.pc_admin_url,

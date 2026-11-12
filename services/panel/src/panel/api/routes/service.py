@@ -37,7 +37,8 @@ def get_ui(request: Request) -> HTMLResponse:
     banner = str(getattr(request.app.state.settings, "env_banner", "") or "").strip()
     html = html.replace("<!--ENV_BANNER-->", _env_banner_html(banner) if banner else "")
     # HTML не кэшируем: правки UI и баннер окружения должны подхватываться сразу.
-    return HTMLResponse(html, headers={"Cache-Control": "no-store, must-revalidate, max-age=0", "Pragma": "no-cache"})
+    return HTMLResponse(html, headers={"Cache-Control": "no-store, must-revalidate, max-age=0",
+                                       "Pragma": "no-cache"})
 
 
 def _env_banner_html(text: str) -> str:

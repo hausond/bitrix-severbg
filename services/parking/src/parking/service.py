@@ -342,6 +342,15 @@ class ParkingService:
             self.store.set_setting("backup_templates_dir", templates)
         return self.backup_state()
 
+    def backup_upload(self, filename: str, data: bytes) -> dict[str, Any]:
+        """Сохраняет загруженный извне файл бэкапа для последующего восстановления."""
+        res = backups.save_uploaded(self.store, filename, data)
+        self.store.log("info", "backup",
+                       f"загружен внешний бэкап {res.get('file', '')} "
+                       f"({res.get('cameras', 0)} камер)" if res.get("ok")
+                       else f"загрузка бэкапа отклонена: {res.get('error', '')}")
+        return res
+
     def backup_file(self, file_name: str) -> Path | None:
         path = Path(self.store.get_setting("backup_dir", "")) / Path(file_name).name
         return path if path.is_file() else None
@@ -353,6 +362,15 @@ class ParkingService:
         if path is None:
             return None
         return backups.restore_backup(self.store, str(path), camera_id, remove_extra=remove_extra, dry_run=dry_run)
+
+    def backup_restore_groups(
+        self, file_name: str, camera_id: str | None, dry_run: bool
+    ) -> dict[str, Any] | None:
+        """Восстановление конфигурации доступа (групп) из бекапа."""
+        path = self.backup_file(file_name)
+        if path is None:
+            return None
+        return backups.restore_groups(self.store, str(path), camera_id, dry_run=dry_run)
 
     def import_dir(self) -> str:
         return backups.templates_dir(self.store)

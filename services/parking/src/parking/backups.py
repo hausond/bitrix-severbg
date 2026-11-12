@@ -31,7 +31,8 @@ import threading
 import time
 from typing import Any
 
-from parking.adapters.cameras import CAMERAS, camera_creds, api_plates, api_plates_details
+from parking.adapters.cameras import (CAMERAS, api_plate_groups, api_plates,
+                                      api_plates_details, camera_creds)
 from parking.config import default_dir
 
 # Папка бекапа по умолчанию — из окружения или внутри сервиса (рабочая копия).
@@ -110,6 +111,17 @@ def make_backup(store: Any, out_dir: str | None = None) -> dict:
                     entry["details"] = details or []
         except Exception as exc:  # noqa: BLE001
             entry["error"] = str(exc)
+        # Конфигурация доступа камеры: группы номеров (политики/расписания).
+        try:
+            groups, gerr = api_plate_groups(cam["host"], cam.get("port", 80), user, pwd,
+                                            camera_id=cam["id"])
+            entry["groups"] = groups
+            entry["groups_count"] = len(groups)
+            if gerr:
+                entry.setdefault("warnings", []).append(f"группы: {gerr}")
+        except Exception as exc:  # noqa: BLE001
+            entry["groups"] = []
+            entry.setdefault("warnings", []).append(f"группы: {exc}")
         result["cameras"].append(entry)
 
     total_plates = sum(len(c.get("plates", [])) for c in result["cameras"])
@@ -131,6 +143,13 @@ def make_backup(store: Any, out_dir: str | None = None) -> dict:
             entry["import_file"] = os.path.basename(path)
             entry["import_rows"] = n
             import_files.append({"file": os.path.basename(path), "rows": n})
+        # Файл «конфигурация доступа» (группы: политики/расписания) для прямой загрузки/просмотра.
+        groups = entry.get("groups") or []
+        if groups:
+            gpath = write_groups_file(cam, groups, imp_dir, ts)
+            entry["groups_file"] = os.path.basename(gpath)
+            import_files.append({"file": os.path.basename(gpath), "rows": len(groups),
+                                 "kind": "groups"})
 
     base = os.path.join(out_dir, f"parking-backup-{ts}")
     json_path = base + ".json"
@@ -236,6 +255,17 @@ def write_import_csv(cam: dict, plates: list[str], details: list[dict],
     return path, written
 
 
+def write_groups_file(cam: dict, groups: list[dict], out_dir: str, stamp: str) -> str:
+    """Пишет JSON с группами (конфигурация доступа) — для просмотра и прямой загрузки."""
+    ensure_dir(out_dir)
+    safe = cam["id"].replace("/", "-").replace("\\", "-")
+    path = os.path.join(out_dir, f"groups-{safe}-{stamp}.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"camera_id": cam["id"], "host": cam["host"], "groups": groups},
+                  fh, ensure_ascii=False, indent=1)
+    return path
+
+
 def _plates_csv(cam: dict, plates: list[str], out_dir: str, stamp: str) -> str:
     """Простой CSV (только номера) — на случай ручного ввода списком."""
     ensure_dir(out_dir)
@@ -252,12 +282,14 @@ def _plates_csv(cam: dict, plates: list[str], out_dir: str, stamp: str) -> str:
 def prune_import_files(out_dir: str, keep: int) -> list[str]:
     """Оставляет `keep` новейших файлов прямой загрузки НА КАЖДУЮ камеру.
 
-    Файлы называются `import-<camera-id>-<stamp>.csv`; хвост после последнего
-    дефиса перед штампом — это id камеры. Группируем по имени без штампа.
+    Файлы называются `import-<camera-id>-<stamp>.csv` и `groups-<camera-id>-<stamp>.json`;
+    хвост после последнего дефиса перед штампом — это id камеры. Группируем по имени
+    без штампа (номера и группы считаются раздельно, по расширению).
     """
     if keep <= 0:
         return []
     files = sorted(glob.glob(os.path.join(out_dir, "*.csv")))
+    files += sorted(glob.glob(os.path.join(out_dir, "groups-*.json")))
     groups: dict[str, list[str]] = {}
     for f in files:
         name = os.path.splitext(os.path.basename(f))[0]
@@ -277,16 +309,20 @@ def prune_import_files(out_dir: str, keep: int) -> list[str]:
 
 
 def list_import_files(store: Any) -> list[dict]:
-    """Читает папку файлов для прямой загрузки: CSV + дата + размер."""
+    """Читает папку файлов для прямой загрузки: CSV (номера) + JSON (группы) + дата + размер."""
     out_dir = templates_dir(store)
     if not os.path.isdir(out_dir):
         return []
     items = []
-    for path in sorted(glob.glob(os.path.join(out_dir, "*.csv")), reverse=True):
+    paths = sorted(glob.glob(os.path.join(out_dir, "*.csv")), reverse=True)
+    paths += sorted(glob.glob(os.path.join(out_dir, "groups-*.json")), reverse=True)
+    for path in paths:
         try:
+            name = os.path.basename(path)
             items.append({
-                "file": os.path.basename(path),
+                "file": name,
                 "path": path,
+                "kind": "groups" if name.startswith("groups-") else "numbers",
                 "size": os.path.getsize(path),
                 "modified": dt.datetime.fromtimestamp(os.path.getmtime(path)).isoformat(),
             })
@@ -325,6 +361,40 @@ def list_backups(out_dir: str | None = None) -> list[dict]:
 def read_backup(path: str) -> dict:
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def save_uploaded(store: Any, filename: str, data: bytes) -> dict:
+    """Сохраняет загруженный извне файл бэкапа в папку бэкапов (для восстановления).
+
+    Проверяет, что это валидный JSON бэкапа паркинга (есть ключ cameras),
+    и что хвост имени оканчивается на .json. Возвращает имя файла и сводку.
+    """
+    if not data:
+        return {"ok": False, "error": "пустой файл"}
+    name = os.path.basename(filename or "").strip() or "parking-backup-uploaded.json"
+    if not name.endswith(".json"):
+        name += ".json"
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"файл не является JSON: {exc}"}
+    if not isinstance(parsed, dict) or "cameras" not in parsed:
+        return {"ok": False, "error": "это не бэкап паркинга (нет ключа cameras)"}
+    out_dir = ensure_dir(store.get_setting(SETTING_DIR, "") or DEFAULT_BACKUP_DIR)
+    path = os.path.join(out_dir, name)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    # Контрольная сумма — рядом, для целостности (как у штатных бекапов).
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        with open(path + ".sha256", "w", encoding="utf-8") as fh:
+            fh.write(f"{digest}  {name}\n")
+    except OSError:
+        pass
+    cameras = parsed.get("cameras", [])
+    return {"ok": True, "file": name, "dir": out_dir, "sha256": digest,
+            "cameras": len(cameras),
+            "plates_total": parsed.get("meta", {}).get("plates_total", 0)}
 
 
 def restore_backup(store: Any, path: str, camera_id: str | None = None,
@@ -414,6 +484,70 @@ def restore_backup(store: Any, path: str, camera_id: str | None = None,
               f"восстановление из {os.path.basename(path)}"
               f"{' [теневой]' if dry_run else ''}: +{summary['added']} -{summary['removed']} "
               f"ошибок {summary['errors']}")
+    return summary
+
+
+def restore_groups(store: Any, path: str, camera_id: str | None = None,
+                   dry_run: bool = True) -> dict:
+    """Восстанавливает КОНФИГУРАЦИЮ ДОСТУПА камеры (группы: политика/включённость) из бекапа.
+
+    Применяет PlateGroup/Modify для каждой группы. Группы читаются и пишутся НАПРЯМУЮ
+    с камеры (как api_plate_groups) — redline-gateway их не отдаёт. dry_run — только показывает.
+    """
+    data = read_backup(path)
+    summary: dict[str, Any] = {"dry_run": dry_run, "cameras": [], "changed": 0, "errors": 0}
+    try:
+        from parking.adapters.redline_api import RedlineClient
+        from parking.adapters.redline_manager import get_redline_manager
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"клиент камеры недоступен: {exc}"}
+    mgr = get_redline_manager()
+    for c in data.get("cameras", []):
+        cid = c.get("camera_id")
+        if camera_id and cid != camera_id:
+            continue
+        cam = cam_by_id(cid)
+        groups = c.get("groups") or []
+        if not cam or not groups:
+            summary["cameras"].append({"camera_id": cid, "skipped": True})
+            continue
+        user, pwd, _ = camera_creds(cam)
+        in_cool, rem = mgr.is_in_cooldown(cam["host"])
+        if in_cool:
+            summary["cameras"].append({"camera_id": cid,
+                                       "error": f"камера в кулдауне ({rem} с)"})
+            summary["errors"] += 1
+            continue
+        changed = 0
+        with mgr.lock_for(cam["host"]):
+            sess = mgr.get_session_data(cam["host"])
+            cli = RedlineClient(cam["host"], cam.get("port", 80), False, 12.0,
+                                userhash_mode="off", session_path=None,
+                                in_memory_session=sess)
+            if user and cli.login(user, pwd).status != 200:
+                mgr.record_auth_failure(cam["host"], "login failed")
+                summary["cameras"].append({"camera_id": cid, "error": "логин не удался"})
+                summary["errors"] += 1
+                continue
+            if dry_run:
+                changed = len(groups)
+                mgr.record_auth_success(cam["host"], cli.token, cli.session_cookie)
+            else:
+                body = [{"Id": g.get("Id"), "Name": g.get("Name"),
+                         "Enabled": g.get("Enabled"), "Policy": g.get("Policy"),
+                         "DetectType": g.get("DetectType"), "Similarity": g.get("Similarity")}
+                        for g in groups]
+                r = cli.ai("PlateGroup/Modify", {"MsgId": None, "Group": body})
+                if r.status == 200:
+                    changed = len(groups)
+                    mgr.record_auth_success(cam["host"], cli.token, cli.session_cookie)
+                else:
+                    summary["errors"] += 1
+        summary["changed"] += changed
+        summary["cameras"].append({"camera_id": cid, "groups": len(groups), "changed": changed})
+    store.log("info", "backup",
+              f"восстановление конфигурации доступа из {os.path.basename(path)}"
+              f"{' [теневой]' if dry_run else ''}: групп изменено {summary['changed']}")
     return summary
 
 

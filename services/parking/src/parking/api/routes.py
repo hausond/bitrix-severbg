@@ -311,6 +311,23 @@ def create_backup(_: Caller, service: Service) -> dict[str, Any]:
     return service.backup_run()
 
 
+@router.post("/backups/upload")
+async def upload_backup(
+    request: Request, _: Caller, service: Service, filename: str = Query(default="")
+) -> dict[str, Any]:
+    """Загрузка своего файла бэкапа (сырое тело JSON) для последующего восстановления.
+
+    Имя файла — в query-параметре `filename` (без multipart, чтобы не тянуть лишнюю зависимость).
+    """
+    data = await request.body()
+    if not data:
+        raise APIProblem(400, "validation_failed", "нужен файл бэкапа")
+    res = service.backup_upload(filename, data)
+    if not res.get("ok"):
+        raise APIProblem(400, "validation_failed", res.get("error") or "некорректный файл")
+    return res
+
+
 @router.get("/backup-settings")
 def get_backup_settings(_: Caller, service: Service) -> dict[str, Any]:
     return service.backup_state()
@@ -339,6 +356,20 @@ def restore_backup(
     def run() -> dict[str, Any]:
         res = service.backup_restore(file_name, body.camera_id, remove_extra=body.remove_extra, dry_run=body.dry_run)
         return res or {}
+
+    return _idempotent(service, caller, key, {"file": file_name, **body.model_dump()}, run)
+
+
+@router.post("/backups/{file_name}/restore-groups")
+def restore_groups(
+    file_name: FileName, body: RestoreRequest, caller: Caller, service: Service, key: IdemKey
+) -> JSONResponse:
+    """Восстановление конфигурации доступа камеры (группы) из бекапа."""
+    if service.backup_file(file_name) is None:
+        raise APIProblem(404, "file_not_found", "Файл не найден", f"бэкапа {file_name} нет")
+
+    def run() -> dict[str, Any]:
+        return service.backup_restore_groups(file_name, body.camera_id, dry_run=body.dry_run) or {}
 
     return _idempotent(service, caller, key, {"file": file_name, **body.model_dump()}, run)
 

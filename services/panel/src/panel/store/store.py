@@ -173,6 +173,33 @@ class Store:
         rows = self.db.execute("SELECT * FROM app_log ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
 
+    # ---------- панели домофонов (добавленные через UI) ----------
+    def list_intercom_devices(self) -> list[dict[str, Any]]:
+        rows = self.db.execute("SELECT * FROM intercom_devices ORDER BY site, entrance").fetchall()
+        return [dict(r) for r in rows]
+
+    def add_intercom_device(self, site: str, entrance: str, host: str,
+                            user: str = "admin", password: str = "",
+                            ktotam_idi: str = "", kind: str = "beward") -> int:
+        """Добавляет/обновляет панель по host. Возвращает id строки."""
+        now = int(time.time())
+        self.db.execute(
+            "INSERT INTO intercom_devices(site,entrance,host,user,password,ktotam_idi,kind,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(host) DO UPDATE SET site=excluded.site, entrance=excluded.entrance, "
+            "user=excluded.user, password=excluded.password, ktotam_idi=excluded.ktotam_idi, "
+            "kind=excluded.kind, updated_at=excluded.updated_at",
+            (site, entrance, host, user, password, ktotam_idi, kind, now, now),
+        )
+        self.db.commit()
+        row = self.db.execute("SELECT id FROM intercom_devices WHERE host=?", (host,)).fetchone()
+        return int(row["id"]) if row else 0
+
+    def remove_intercom_device(self, host: str) -> bool:
+        cur = self.db.execute("DELETE FROM intercom_devices WHERE host=?", (host,))
+        self.db.commit()
+        return (cur.rowcount or 0) > 0
+
     # ---------- журнал аудита (Audit Trail) ----------
     def add_audit(
         self,
@@ -335,9 +362,8 @@ class Store:
 
     # ---------- сервисные коды панелей домофонии (10.12c) ----------
     # Значения кодов — СЕКРЕТ: наружу отдаём только администратору (см. API/UI).
-    def upsert_service_codes(
-        self, panel_id: str, site: str, entrance: str, host: str, codes: dict[str, Any], source: str, updated_by: str
-    ) -> None:
+    def upsert_service_codes(self, panel_id: str, site: str, entrance: str, host: str,
+                             codes: dict[str, Any], source: str, updated_by: str) -> None:
         """Сохраняет коды панели (одна строка на панель)."""
         import json as _json
 
@@ -347,16 +373,8 @@ class Store:
             "site=excluded.site, entrance=excluded.entrance, host=excluded.host, "
             "codes_json=excluded.codes_json, updated_at=excluded.updated_at, "
             "updated_by=excluded.updated_by, source=excluded.source",
-            (
-                panel_id,
-                site,
-                entrance,
-                host,
-                _json.dumps(codes, ensure_ascii=False),
-                int(time.time()),
-                updated_by,
-                source,
-            ),
+            (panel_id, site, entrance, host, _json.dumps(codes, ensure_ascii=False),
+             int(time.time()), updated_by, source),
         )
         self.db.commit()
 
@@ -384,8 +402,7 @@ class Store:
 
         row = self.db.execute(
             "SELECT panel_id, site, entrance, host, codes_json, updated_at, updated_by, source "
-            "FROM service_codes WHERE panel_id=?",
-            (panel_id,),
+            "FROM service_codes WHERE panel_id=?", (panel_id,)
         ).fetchone()
         if not row:
             return None
@@ -403,9 +420,8 @@ class Store:
         return cur.rowcount > 0
 
     # ---------- метки Mifare панелей домофонии (10.12d) ----------
-    def upsert_mifare_cards(
-        self, panel_id: str, site: str, entrance: str, host: str, cards: list[Any], source: str, updated_by: str
-    ) -> None:
+    def upsert_mifare_cards(self, panel_id: str, site: str, entrance: str, host: str,
+                            cards: list[Any], source: str, updated_by: str) -> None:
         """Сохраняет метки панели (одна строка на панель)."""
         import json as _json
 
@@ -415,17 +431,8 @@ class Store:
             "site=excluded.site, entrance=excluded.entrance, host=excluded.host, "
             "cards_json=excluded.cards_json, count=excluded.count, updated_at=excluded.updated_at, "
             "updated_by=excluded.updated_by, source=excluded.source",
-            (
-                panel_id,
-                site,
-                entrance,
-                host,
-                _json.dumps(cards, ensure_ascii=False),
-                len(cards),
-                int(time.time()),
-                updated_by,
-                source,
-            ),
+            (panel_id, site, entrance, host, _json.dumps(cards, ensure_ascii=False),
+             len(cards), int(time.time()), updated_by, source),
         )
         self.db.commit()
 
@@ -452,8 +459,7 @@ class Store:
 
         row = self.db.execute(
             "SELECT panel_id, site, entrance, host, cards_json, count, updated_at, updated_by, source "
-            "FROM mifare_cards WHERE panel_id=?",
-            (panel_id,),
+            "FROM mifare_cards WHERE panel_id=?", (panel_id,)
         ).fetchone()
         if not row:
             return None
