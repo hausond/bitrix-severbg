@@ -26,9 +26,11 @@ try:
     import devices as ic_devices  # type: ignore[import-not-found]
     import faces as ic_faces  # type: ignore[import-not-found]
     import logs as ic_logs  # type: ignore[import-not-found]
+    import mifare as ic_mifare  # type: ignore[import-not-found]
+    import srvcodes as ic_srvcodes  # type: ignore[import-not-found]
     INTERCOM_OK = True
 except Exception:
-    ic_autoadd = ic_client = ic_devices = ic_faces = ic_logs = None  # type: ignore[assignment]
+    ic_autoadd = ic_client = ic_devices = ic_faces = ic_logs = ic_srvcodes = ic_mifare = None  # type: ignore[assignment]
     INTERCOM_OK = False
 
 
@@ -259,6 +261,181 @@ class IntercomService:
                             details.append({"dev": dev["id"], "name": f.get("name"), "id": fid})
         self.store.log("info", "intercom", f"удаление лиц по имени '{query}': удалено {removed}")
         return {"ok": True, "removed": removed, "details": details}
+
+    # ---------- метки Mifare панелей (Настройки → Метки Mifare → Основные) ----------
+    def mifare_collect(self, dev_id: str = "") -> dict[str, Any]:
+        """Читает метки с панелей (одной или всех). UID/Cipher в лог не пишем."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        if not self.enabled:
+            return {"ok": False, "error": "чтение меток выключено в теневом стеке", "items": []}
+        if dev_id:
+            dev = ic_devices.by_id(dev_id)
+            items = [ic_mifare.read_one(dev_id)] if dev else []
+        else:
+            items = ic_mifare.read_for_devices()
+        total_cards = sum(int(it.get("count") or 0) for it in items)
+        self.store.log("info", "intercom", f"сбор меток Mifare: панелей {len(items)}, меток {total_cards}")
+        return {"ok": True, "total": len(items), "cards": total_cards, "items": items}
+
+    def mifare_save(self, items: list[dict[str, Any]], updated_by: str = "") -> dict[str, Any]:
+        """Сохраняет прочитанные метки в БД панели (без записи в устройства)."""
+        if not INTERCOM_OK or ic_mifare is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        saved = 0
+        for it in items or []:
+            panel_id = str(it.get("panel_id") or it.get("id") or "")
+            cards = it.get("cards") or []
+            if not panel_id:
+                continue
+            self.store.upsert_mifare_cards(
+                panel_id=panel_id, site=str(it.get("site") or ""),
+                entrance=str(it.get("entrance") or ""), host=str(it.get("host") or ""),
+                cards=cards, source=str(it.get("source") or "panel"), updated_by=updated_by,
+            )
+            saved += 1
+        self.store.log("info", "intercom", f"метки Mifare сохранены в БД: {saved} панелей")
+        return {"ok": True, "saved": saved}
+
+    def mifare_list(self) -> list[dict[str, Any]]:
+        return self.store.list_mifare_cards()
+
+    def mifare_export_csv(self, panel_id: str) -> dict[str, Any]:
+        """Экспорт CSV меток из панели (чтение)."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "экспорт меток выключен в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_mifare.export_csv(dev["host"], user, pwd)
+        self.store.log("info", "intercom", f"экспорт меток @ {panel_id}: {r.get('ok')}")
+        return r
+
+    def mifare_import_csv(self, panel_id: str, csv_bytes: bytes, filename: str = "dks_mifare.csv") -> dict[str, Any]:
+        """Импорт CSV меток в панель (запись). Только по явному действию."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись заблокирована: домофония выключена в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_mifare.import_csv(dev["host"], user, pwd, csv_bytes, filename)
+        self.store.log("info", "intercom", f"импорт меток @ {panel_id}: {r.get('ok')}")
+        return r
+
+    # ---------- сервисные коды панелей (Настройки → Домофон → Сервисные коды) ----------
+    def service_codes_collect(self, dev_id: str = "") -> dict[str, Any]:
+        """Читает сервисные коды с панелей (одной или всех). Секреты в лог не пишем."""
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        if not self.enabled:
+            return {"ok": False, "error": "чтение сервисных кодов выключено в теневом стеке", "items": []}
+        if dev_id:
+            dev = ic_devices.by_id(dev_id)
+            items = [ic_srvcodes.read_one(dev_id)] if dev else []
+        else:
+            items = ic_srvcodes.read_for_devices()
+        ok_count = sum(1 for it in items if it.get("ok"))
+        self.store.log("info", "intercom", f"сбор сервисных кодов: {ok_count}/{len(items)} панелей")
+        return {"ok": True, "total": len(items), "collected": ok_count, "items": items}
+
+    def service_codes_save(self, items: list[dict[str, Any]], updated_by: str = "") -> dict[str, Any]:
+        """Сохраняет прочитанные коды в БД панели (без записи в сами устройства)."""
+        if not INTERCOM_OK or ic_srvcodes is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        saved = 0
+        for it in items or []:
+            panel_id = str(it.get("panel_id") or it.get("id") or "")
+            codes = it.get("codes") or {}
+            if not panel_id or not codes:
+                continue
+            self.store.upsert_service_codes(
+                panel_id=panel_id, site=str(it.get("site") or ""),
+                entrance=str(it.get("entrance") or ""), host=str(it.get("host") or ""),
+                codes=codes, source=str(it.get("source") or "panel"), updated_by=updated_by,
+            )
+            saved += 1
+        self.store.log("info", "intercom", f"сервисные коды сохранены в БД: {saved} панелей")
+        return {"ok": True, "saved": saved}
+
+    def service_codes_list(self) -> list[dict[str, Any]]:
+        return self.store.list_service_codes()
+
+    def service_codes_generate(self, dev_id: str = "", updated_by: str = "") -> dict[str, Any]:
+        """Генерирует новые Code/Password для 7 операций и сохраняет в БД.
+
+        dev_id задан — одна панель; пусто — все панели из справочника.
+        В саму панель НЕ пишет (запись — service_codes_write / service_codes_write_many).
+        """
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        devs = ic_devices.all_devices()
+        if dev_id:
+            devs = [d for d in devs if d.get("id") == dev_id]
+        if not devs:
+            return {"ok": False, "error": "панель не найдена", "items": []}
+        items = []
+        for dev in devs:
+            cur = self.store.get_service_codes(dev["id"])
+            codes = ic_srvcodes.generate_codes((cur or {}).get("codes"))
+            self.store.upsert_service_codes(
+                panel_id=dev["id"], site=str(dev.get("site") or ""),
+                entrance=str(dev.get("entrance") or ""), host=str(dev.get("host") or ""),
+                codes=codes, source="manual", updated_by=updated_by,
+            )
+            items.append({"panel_id": dev["id"], "site": dev.get("site"),
+                          "entrance": dev.get("entrance"), "host": dev.get("host"), "codes": codes})
+        self.store.log("info", "intercom",
+                       f"генерация сервисных кодов: {len(items)} панелей ({'одна' if dev_id else 'все'})")
+        return {"ok": True, "total": len(items), "items": items}
+
+    def service_codes_write_many(self, panel_ids: list[str] | None = None,
+                                 updated_by: str = "") -> dict[str, Any]:
+        """Пишет сохранённые в БД коды в панели (по списку id или во все, где есть запись)."""
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись заблокирована: домофония выключена в теневом стеке"}
+        rows = self.store.list_service_codes()
+        if panel_ids:
+            want = set(panel_ids)
+            rows = [r for r in rows if r.get("panel_id") in want]
+        ok = 0
+        details = []
+        for r in rows:
+            res = self.service_codes_write(r["panel_id"], r.get("codes") or {})
+            if res.get("ok"):
+                ok += 1
+            details.append({"panel_id": r.get("panel_id"), "site": r.get("site"),
+                            "ok": res.get("ok"), "error": res.get("error", "")})
+        self.store.log("info", "intercom", f"запись сервисных кодов в панели: {ok}/{len(rows)}")
+        return {"ok": True, "written": ok, "total": len(rows), "details": details}
+
+    def service_codes_write(self, panel_id: str, codes: dict[str, Any]) -> dict[str, Any]:
+        """Пишет коды напрямую в панель (action=set). Только по явному действию."""
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись заблокирована: домофония выключена в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_srvcodes.write_service_codes(dev["host"], user, pwd, codes)
+        # успешная запись — обновим и сохранённую копию в БД
+        if r.get("ok"):
+            self.store.upsert_service_codes(
+                panel_id=panel_id, site=str(dev.get("site") or ""),
+                entrance=str(dev.get("entrance") or ""), host=str(dev.get("host") or ""),
+                codes=codes, source="manual", updated_by="",
+            )
+        self.store.log("info", "intercom", f"запись сервисных кодов @ {panel_id}: {r.get('ok')}")
+        return r
 
     def faces_report(self, dev_id: str, with_photos: bool = True) -> str:
         if not INTERCOM_OK or ic_devices is None:

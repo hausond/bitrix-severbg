@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     build_version: str = Field(default="dev", alias="PANEL_BUILD_VERSION")
     build_date: str = Field(default="", alias="PANEL_BUILD_DATE")
 
+    # Баннер окружения в шапке UI (например «ТЕСТОВАЯ ПАНЕЛЬ»); пусто — баннера нет.
+    env_banner: str = Field(default="", alias="PANEL_ENV_BANNER")
+
     @field_validator("log_level")
     @classmethod
     def _level(cls, v: str) -> str:

@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
 
 from panel.adapters.pc_admin import PcAdminAdapter, PcAdminError
 from panel.api.errors import APIProblem
@@ -50,7 +50,8 @@ def _call(pc: PcAdminAdapter, session: UserSession, method: str, path: str, **kw
     try:
         return pc.request(method, path, actor=session.user_login, request_id=get_current_request_id(), **kwargs)
     except PcAdminError as exc:
-        raise APIProblem(exc.status, exc.code, exc.title, exc.detail) from None
+        headers = {"Retry-After": exc.retry_after} if exc.retry_after else None
+        raise APIProblem(exc.status, exc.code, exc.title, exc.detail, headers) from None
 
 
 def _audit(
@@ -902,3 +903,282 @@ def audit(
     if cursor:
         params["cursor"] = cursor
     return _call(pc, session, "GET", "/v1/audit", params=params)
+
+
+# --- роутеры MikroTik (шаг 10.18a): реестр, учётные данные, проверка связи (только чтение на роутере) --------------
+# Пароль роутера панель только пересылает: он не хранится, не пишется в аудит и журнал, не возвращается в ответах
+# (SecretStr скрывает его в repr и в сообщениях об ошибках). В аудит панели — действие и id роутера, без адреса,
+# названия, логина и пароля.
+ROUTER_STATES = {"unchecked", "ok", "unreachable", "paused", "no_password"}
+MAX_ROUTER_BATCH = 50
+
+
+def _router_id(router_id: str) -> str:
+    if not _MACHINE_ID.match(router_id):
+        raise APIProblem(400, "validation_failed", "Неверный идентификатор роутера")
+    return router_id
+
+
+class RouterCreateBody(BaseModel):
+    """Новый роутер. Правила полей (IPv4, длины, пароль) проверяет pc-admin: источник истины — он."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=200)
+    host: str = Field(max_length=100)
+    port: int | None = None
+    username: str | None = Field(default=None, max_length=100)
+    password: SecretStr | None = None
+
+
+class RouterPatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, max_length=200)
+    host: str | None = Field(default=None, max_length=100)
+    port: int | None = None
+    legacy_ssh: StrictBool | None = None
+
+
+class RouterCredentialsBody(BaseModel):
+    """Учётные данные: пароль только на запись; пустая строка стирает пароль (роутер без пароля не опрашивается)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, max_length=100)
+    password: SecretStr | None = None
+
+
+class RouterHostKeyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fingerprint: str = Field(max_length=100)
+
+
+class RouterBatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=MAX_ROUTER_BATCH)
+
+    @field_validator("ids")
+    @classmethod
+    def _ids_valid(cls, ids: list[str]) -> list[str]:
+        if any(not _MACHINE_ID.match(i) for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("ids")
+        return ids
+
+
+def _router_audit_call(
+    action: str,
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+    method: str,
+    path: str,
+    resource: str = "",
+    **kwargs: Any,
+) -> Any:
+    """Вызов pc-admin с записью в аудит панели: отказ — «отказ <код>», успех — «выполнено»."""
+    try:
+        answer = _call(pc, session, method, path, **kwargs)
+    except APIProblem as exc:
+        _audit(store, session, req, action, resource, f"отказ {exc.code}")
+        raise
+    _audit(store, session, req, action, resource, "выполнено")
+    return answer
+
+
+@router.get("/routers")
+def list_routers(
+    session: Session,
+    pc: Pc,
+    state: str | None = None,
+    q: str | None = None,
+    limit: int = 500,
+    cursor: str | None = None,
+) -> Any:
+    if state is not None and state not in ROUTER_STATES:
+        raise APIProblem(400, "validation_failed", "Неизвестное состояние роутера")
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if state:
+        params["state"] = state
+    if q:
+        params["q"] = q[:120]
+    if cursor:
+        params["cursor"] = cursor
+    return _call(pc, session, "GET", "/v1/routers", params=params)
+
+
+@router.post("/routers", status_code=201)
+def create_router(body: RouterCreateBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    payload: dict[str, Any] = {"name": body.name, "host": body.host}
+    if body.port is not None:
+        payload["port"] = body.port
+    if body.username:
+        payload["username"] = body.username
+    if body.password is not None:
+        payload["password"] = body.password.get_secret_value()
+    try:
+        answer = _call(pc, session, "POST", "/v1/routers", json=payload, idempotency_action="router-create")
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_router_create", details=f"отказ {exc.code}")
+        raise
+    _audit(store, session, req, "pcadmin_router_create", str(answer.get("id", "")), "выполнено")
+    return answer
+
+
+@router.post("/routers/import")
+async def import_routers(
+    req: Request,
+    session: Session,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = True,
+    update: bool = False,
+) -> Any:
+    # Тело (адреса, названия, пароли) не разбирается, не логируется и в аудит не попадает: уходит в pc-admin как есть.
+    raw = await req.body()
+    if len(raw) > MAX_CSV_BYTES:
+        raise APIProblem(413, "payload_too_large", "Файл больше 256 КБ")
+    kwargs: dict[str, Any] = {
+        "params": {"dry_run": "true" if dry_run else "false", "update": "true" if update else "false"},
+        "content": raw,
+        "content_type": "text/csv; charset=utf-8",
+        "idempotency_action": "routers-import",
+    }
+    if dry_run:
+        return _call(pc, session, "POST", "/v1/routers/import", **kwargs)
+    try:
+        answer = _call(pc, session, "POST", "/v1/routers/import", **kwargs)
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_routers_import", details=f"отказ {exc.code}")
+        raise
+    created = answer.get("created", 0) if isinstance(answer, dict) else 0
+    updated = answer.get("updated", 0) if isinstance(answer, dict) else 0
+    _audit(store, session, req, "pcadmin_routers_import", details=f"создано {created}, обновлено {updated}")
+    return answer
+
+
+@router.get("/routers/check")
+def routers_batch_status(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/routers/check")
+
+
+@router.post("/routers/check", status_code=202)
+def check_routers_batch(body: RouterBatchBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    try:
+        answer = _call(
+            pc, session, "POST", "/v1/routers/check", json={"ids": body.ids}, idempotency_action="routers-check-bulk"
+        )
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_routers_check_bulk", details=f"отказ {exc.code}")
+        raise
+    accepted = answer.get("accepted", 0) if isinstance(answer, dict) else 0
+    _audit(store, session, req, "pcadmin_routers_check_bulk", details=f"выбрано {len(body.ids)}, принято {accepted}")
+    return answer
+
+
+@router.get("/routers/{router_id}")
+def get_router(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}")
+
+
+@router.patch("/routers/{router_id}")
+def update_router(
+    router_id: str, body: RouterPatchBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    return _router_audit_call(
+        "pcadmin_router_update",
+        req,
+        session,
+        pc,
+        store,
+        "PATCH",
+        f"/v1/routers/{rid}",
+        rid,
+        json=body.model_dump(exclude_none=True),
+        idempotency_action="router-update",
+    )
+
+
+@router.delete("/routers/{router_id}")
+def delete_router(router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> dict[str, bool]:
+    rid = _router_id(router_id)
+    _router_audit_call(
+        "pcadmin_router_delete",
+        req,
+        session,
+        pc,
+        store,
+        "DELETE",
+        f"/v1/routers/{rid}",
+        rid,
+        idempotency_action="router-delete",
+    )
+    return {"ok": True}
+
+
+@router.put("/routers/{router_id}/credentials")
+def put_router_credentials(
+    router_id: str, body: RouterCredentialsBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    payload: dict[str, Any] = {}
+    if body.username is not None:
+        payload["username"] = body.username
+    if body.password is not None:
+        payload["password"] = body.password.get_secret_value()
+    return _router_audit_call(
+        "pcadmin_router_credentials",
+        req,
+        session,
+        pc,
+        store,
+        "PUT",
+        f"/v1/routers/{rid}/credentials",
+        rid,
+        json=payload,
+        idempotency_action="router-credentials",
+    )
+
+
+@router.post("/routers/{router_id}/host-key/accept")
+def accept_router_host_key(
+    router_id: str, body: RouterHostKeyBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    return _router_audit_call(
+        "pcadmin_router_host_key_accept",
+        req,
+        session,
+        pc,
+        store,
+        "POST",
+        f"/v1/routers/{rid}/host-key/accept",
+        rid,
+        json={"fingerprint": body.fingerprint},
+        idempotency_action="router-host-key-accept",
+    )
+
+
+@router.post("/routers/{router_id}/check")
+def check_router(router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    # Один SSH-вход и три команды чтения; роутер мог не ответить до 30 с. Итог проверки (в том числе неудачной) — 200.
+    rid = _router_id(router_id)
+    try:
+        answer = _call(
+            pc,
+            session,
+            "POST",
+            f"/v1/routers/{rid}/check",
+            idempotency_action="router-check",
+            timeout=SLOW_TIMEOUT,
+        )
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_router_check", rid, f"отказ {exc.code}")
+        raise
+    outcome = (answer.get("error_code") if isinstance(answer, dict) else None) or "ok"
+    _audit(store, session, req, "pcadmin_router_check", rid, f"итог {outcome}")
+    return answer

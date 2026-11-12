@@ -20,12 +20,14 @@ _ACTOR_UNSAFE = re.compile(r"[^A-Za-z0-9_.@-]")
 class PcAdminError(Exception):
     """pc-admin недоступен или ответил ошибкой. Текст — без секретов."""
 
-    def __init__(self, status: int, code: str, title: str, detail: str = "") -> None:
+    def __init__(self, status: int, code: str, title: str, detail: str = "", retry_after: str = "") -> None:
         super().__init__(title)
         self.status = status
         self.code = code
         self.title = title
         self.detail = detail or title
+        # Retry-After из ответа pc-admin (секунды) — для 429: через сколько можно повторить.
+        self.retry_after = retry_after
 
 
 def actor_name(login: str) -> str:
@@ -137,4 +139,7 @@ class PcAdminAdapter:
         if status == 401:
             # Токен панели не принят сервисом: для пользователя это не «нужно войти», а сбой связки.
             raise PcAdminError(502, "pc_admin_auth_failed", "Сервис pc-admin не принял токен панели")
-        raise PcAdminError(status, code, title, detail)
+        retry_after = resp.headers.get("Retry-After", "").strip()
+        if not retry_after.isdigit():
+            retry_after = ""
+        raise PcAdminError(status, code, title, detail, retry_after)

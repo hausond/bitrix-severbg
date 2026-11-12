@@ -12,6 +12,7 @@ from panel import __version__
 from panel.adapters.parking import ParkingAdapter
 from panel.adapters.video_source import VideoApiSource
 from panel.api.deps import (
+    CHANGELOG_PATH,
     OPENAPI_SPEC,
     UI_HTML_PATH,
     parking_dep,
@@ -29,10 +30,25 @@ router = APIRouter()
 # ===========================================================================
 @router.get("/", response_class=HTMLResponse)
 @router.get("/index.html", response_class=HTMLResponse)
-def get_ui() -> HTMLResponse:
-    if UI_HTML_PATH.is_file():
-        return HTMLResponse(UI_HTML_PATH.read_text(encoding="utf-8"))
-    return HTMLResponse("<h1>UI file not found</h1>", status_code=404)
+def get_ui(request: Request) -> HTMLResponse:
+    if not UI_HTML_PATH.is_file():
+        return HTMLResponse("<h1>UI file not found</h1>", status_code=404)
+    html = UI_HTML_PATH.read_text(encoding="utf-8")
+    banner = str(getattr(request.app.state.settings, "env_banner", "") or "").strip()
+    html = html.replace("<!--ENV_BANNER-->", _env_banner_html(banner) if banner else "")
+    # HTML не кэшируем: правки UI и баннер окружения должны подхватываться сразу.
+    return HTMLResponse(html, headers={"Cache-Control": "no-store, must-revalidate, max-age=0", "Pragma": "no-cache"})
+
+
+def _env_banner_html(text: str) -> str:
+    """Баннер окружения в шапке (например «ТЕСТОВАЯ ПАНЕЛЬ»). Текст экранируется."""
+    safe = text.replace("&", "&").replace("<", "<").replace(">", ">")
+    return (
+        '<div class="envbanner" data-no-collapse="1" '
+        'style="width:100%;text-align:center;background:#7a1f1f;color:#fff;'
+        "font-weight:700;letter-spacing:.14em;padding:6px 10px;font-size:13px;"
+        'border-bottom:1px solid #a33">⚠ ' + safe + " · НЕ РАБОЧАЯ СРЕДА</div>"
+    )
 
 
 @router.get("/openapi.yaml")
@@ -65,6 +81,17 @@ def app_version(request: Request) -> dict[str, Any]:
         "build_version": getattr(st, "build_version", "") or "",
         "build_date": getattr(st, "build_date", "") or "",
     }
+
+
+@router.get("/api/v1/changelog")
+@router.get("/api/changelog")
+def app_changelog() -> dict[str, Any]:
+    """История изменений панели (файл services/panel/CHANGELOG.md, попадает в образ)."""
+    if CHANGELOG_PATH.is_file():
+        text = CHANGELOG_PATH.read_text(encoding="utf-8")
+    else:
+        text = "# История изменений панели\n\nФайл CHANGELOG.md не найден."
+    return {"version": __version__, "markdown": text}
 
 
 @router.get("/readyz")

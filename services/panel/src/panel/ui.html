@@ -97,6 +97,7 @@ b{font-weight:600}
 .pill.err{border-color:var(--err-line);background:var(--err-soft)}
 .pill.warn{border-color:var(--warn-line)}
 .pill.mut{border-color:transparent;background:none;color:var(--faint)}
+.pill.appver{border-color:var(--acc-soft);background:var(--acc-soft);color:var(--acc-txt);font-weight:600}
 .dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
 .d-ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
 .d-err{background:var(--err);box-shadow:0 0 0 3px var(--err-soft)}
@@ -239,6 +240,18 @@ td > button + button{margin-left:4px}
 /* подсказки: текст в карточке сворачивается в «?» у заголовка */
 .hint{color:var(--mut);font-size:12.5px;margin-top:10px;line-height:1.55}
 .hint.hintcollapsed{display:none}
+/* история изменений: простой markdown-блок */
+.mdbox{max-height:640px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--card);
+  padding:14px 18px;font-size:13px;line-height:1.6}
+.mdbox h2{font-size:17px;margin:14px 0 8px}
+.mdbox h3{font-size:14.5px;margin:12px 0 6px}
+.mdbox h4,.mdbox h5{font-size:13px;margin:10px 0 4px}
+.mdbox ul{margin:6px 0 10px;padding-left:20px}
+.mdbox li{margin:3px 0}
+.mdbox blockquote{margin:10px 0;padding:8px 12px;border-left:3px solid var(--acc);background:var(--acc-soft);color:var(--txt)}
+.mdbox code{background:var(--bg-elev);padding:1px 5px;border-radius:4px;font-size:12.5px}
+.mdbox p{margin:6px 0}
+
 .hintwrap{position:relative;display:inline-flex;align-items:center}
 h2.sec .hintwrap{margin-left:auto}
 .hinticon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;
@@ -330,6 +343,8 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
   .form-grid{grid-template-columns:1fr}
 }
 </style></head><body>
+
+<!--ENV_BANNER-->
 
 <!-- Иконки (рисуются через <use href="#i-…">) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -621,6 +636,8 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
   <button type="button" class="navb" data-iv="ddevices" onclick="igo('ddevices')">Устройства</button>
   <button type="button" class="navb" data-iv="devents" onclick="igo('devents')">События</button>
   <button type="button" class="navb" data-iv="daccess" onclick="igo('daccess')">Доступ лиц</button>
+  <button type="button" class="navb admin-only" data-iv="dsrvcodes" onclick="igo('dsrvcodes')" style="display:none">Сервисные коды</button>
+  <button type="button" class="navb admin-only" data-iv="dmifare" onclick="igo('dmifare')" style="display:none">Метки Mifare</button>
   <button type="button" class="navb" data-iv="djournal" onclick="igo('djournal')">Журнал</button>
 </nav>
 
@@ -807,7 +824,117 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
     </div>
   </section>
 
-  <!-- ДОМОФОНИЯ: ЖУРНАЛ -->
+    <!-- ДОМОФОНИЯ: СЕРВИСНЫЕ КОДЫ (только admin) -->
+  <section id="v-dsrvcodes" class="view">
+    <div class="panel admin-only">
+      <h2 class="sec">Сервисные коды панелей</h2>
+      <div class="toolbar">
+        <button class="sec" onclick="btnLoad(this,()=>scLoad())"><svg class="i"><use href="#i-refresh"/></svg>Показать из БД</button>
+        <button class="sec" onclick="btnLoad(this,()=>scCollect())"><svg class="i"><use href="#i-download"/></svg>Собрать со всех панелей</button>
+        <button onclick="btnLoad(this,()=>scSave())"><svg class="i"><use href="#i-key"/></svg>Сохранить в БД</button>
+        <button class="sec" onclick="btnLoad(this,()=>scGenerateAll())"><svg class="i"><use href="#i-refresh"/></svg>Сгенерировать новые (все)</button>
+        <button class="danger" onclick="btnLoad(this,()=>scWriteAll())"><svg class="i"><use href="#i-key"/></svg>Записать в панели (все)</button>
+        <span class="sp"></span><span class="mut" id="scInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:560px">
+        <table><thead><tr>
+          <th style="width:230px">Объект</th>
+          <th style="width:110px">Подъезд</th>
+          <th style="width:120px">IP</th>
+          <th style="width:90px">Состояние</th>
+          <th style="width:160px">Обновлено</th>
+          <th style="width:110px"></th>
+        </tr></thead><tbody id="scRows"></tbody></table>
+      </div>
+      <div class="hint">Сервисные коды (Настройки → Домофон → Сервисные коды): 7 служебных
+      операций, каждая со своим кодом и паролем. Нужны для восстановления панели после
+      сброса/замены. «Собрать со всех панелей» читает коды с устройств; «Сохранить в БД»
+      кладёт прочитанное в базу панели. Правка и запись в панель — в строке панели.
+      Значения кодов — <b>секрет</b>: доступ только администратору и в логи не попадают.</div>
+    </div>
+  </section>
+
+  <!-- ПАНЕЛЬ: СЕРВИСНЫЕ КОДЫ ОДНОГО ДОМОФОНА -->
+  <section id="v-dsrvcodes-edit" class="view">
+    <div class="panel admin-only">
+      <h2 class="sec" id="scedTitle">Сервисные коды панели</h2>
+      <div class="tablebox">
+        <table><thead><tr>
+          <th style="width:280px">Операция</th>
+          <th style="width:120px">Разрешено</th>
+          <th style="width:200px">Код</th>
+          <th style="width:200px">Пароль</th>
+        </tr></thead><tbody id="scedRows"></tbody></table>
+      </div>
+      <div class="toolbar" style="margin-top:12px">
+        <button class="sec" onclick="reloadServiceKeys()">Обновить из панели</button>
+        <button class="sec" onclick="scedGenerate()"><svg class="i"><use href="#i-refresh"/></svg>Сгенерировать новые</button>
+        <button class="sec" onclick="scedSaveToDb()">Сохранить в БД</button>
+        <button class="danger" onclick="scedSaveToPanel()"><svg class="i"><use href="#i-key"/></svg>Записать в панель</button>
+        <button class="sec" onclick="scedBack()">← Назад к списку</button>
+        <span class="sp"></span><span class="mut" id="scedInfo"></span>
+      </div>
+      <div class="hint">«Разрешено» — операция доступна с этой панели. Код и пароль —
+      значения сервисного доступа. Изменение влияет на реальную панель.</div>
+    </div>
+  </section>
+
+  <!-- ДОМОФОНИЯ: МЕТКИ MIFARE (только admin) -->
+  <section id="v-dmifare" class="view">
+    <div class="panel admin-only">
+      <h2 class="sec">Метки Mifare панелей</h2>
+      <div class="toolbar">
+        <button class="sec" onclick="btnLoad(this,()=>mfLoad())"><svg class="i"><use href="#i-refresh"/></svg>Показать из БД</button>
+        <button class="sec" onclick="btnLoad(this,()=>mfCollect())"><svg class="i"><use href="#i-download"/></svg>Собрать со всех панелей</button>
+        <button onclick="btnLoad(this,()=>mfSave())"><svg class="i"><use href="#i-key"/></svg>Сохранить в БД</button>
+        <span class="sp"></span><span class="mut" id="mfInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:560px">
+        <table><thead><tr>
+          <th style="width:230px">Объект</th>
+          <th style="width:110px">Подъезд</th>
+          <th style="width:120px">IP</th>
+          <th style="width:90px">Меток</th>
+          <th style="width:160px">Обновлено</th>
+          <th style="width:260px"></th>
+        </tr></thead><tbody id="mfRows"></tbody></table>
+      </div>
+      <div class="hint">Список прописанных Mifare-ключей (до 177 на панель). «Собрать со всех
+      панелей» читает метки с устройств; «Сохранить в БД» кладёт прочитанное в базу панели.
+      «Экспорт CSV» — как кнопка Export в панели; «Импорт CSV» — записывает метки в панель
+      (как кнопка Import). UID/заводские коды — <b>секрет</b>: доступ только администратору.</div>
+    </div>
+  </section>
+
+  <!-- ДОМОФОНИЯ: МЕТКИ MIFARE — СПИСОК МЕТОК ПАНЕЛИ -->
+  <section id="v-dmifare-view" class="view">
+    <div class="panel admin-only">
+      <h2 class="sec" id="mfvTitle">Метки панели</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>mfvReload())">Перечитать из панели</button>
+        <a class="btn sec sm" id="mfvExport" href="#" onclick="return mfvExport()"><svg class="i"><use href="#i-download"/></svg>Экспорт CSV</a>
+        <input type="file" id="mfvImportFile" accept=".csv" style="display:none" onchange="mfvImport(this)">
+        <button class="sec sm" onclick="document.getElementById('mfvImportFile').click()"><svg class="i"><use href="#i-upload"/></svg>Импорт CSV в панель</button>
+        <button class="sec sm" onclick="mfvBack()">← Назад к списку</button>
+        <span class="sp"></span><span class="mut" id="mfvInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:600px">
+        <table><thead><tr>
+          <th style="width:150px">UID</th>
+          <th style="width:70px">Тип</th>
+          <th style="width:90px">Квартира</th>
+          <th style="width:90px">Сектор</th>
+          <th>Владелец</th>
+          <th style="width:110px">Код</th>
+        </tr></thead><tbody id="mfvRows"></tbody></table>
+      </div>
+      <div class="hint">Метки этой панели. «Экспорт CSV» сохраняет файл в формате панели
+      (dks_mifare.csv). «Импорт CSV» загружает такой файл в панель и заменяет список меток —
+      действие изменяет реальную панель.</div>
+    </div>
+  </section>
+
+<!-- ДОМОФОНИЯ: ЖУРНАЛ -->
   <section id="v-djournal" class="view">
     <div class="panel">
       <h2 class="sec">Журнал</h2>
@@ -997,6 +1124,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 <nav>
   <button type="button" class="navb active" data-sv="soverview" onclick="sgo('soverview')">Сервисы</button>
   <button type="button" class="navb" data-sv="saudit" onclick="sgo('saudit')">Аудит</button>
+  <button type="button" class="navb" data-sv="schangelog" onclick="sgo('schangelog')">История изменений</button>
   <button type="button" class="navb users-admin-only" data-sv="susers" onclick="sgo('susers')" style="display:none">Учётные записи <span id="usersPendingNav" class="badge b-rev" style="display:none"></span></button>
 </nav>
 
@@ -1036,7 +1164,20 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
     </div>
   </section>
 
-  <!-- СИСТЕМА: УЧЁТНЫЕ ЗАПИСИ (только роль admin; сервер проверяет право сам) -->
+    <!-- СИСТЕМА: ИСТОРИЯ ИЗМЕНЕНИЙ -->
+  <section id="v-schangelog" class="view">
+    <div class="panel">
+      <h2 class="sec">История изменений <span class="mut" id="clVersion"></span></h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>loadChangelog())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut">Каждая запись обязана содержать ФИО автора изменения.</span>
+      </div>
+      <div id="clBody" class="mdbox"><div class="empty">загрузка…</div></div>
+    </div>
+  </section>
+
+<!-- СИСТЕМА: УЧЁТНЫЕ ЗАПИСИ (только роль admin; сервер проверяет право сам) -->
   <section id="v-susers" class="view">
     <div class="panel">
       <h2 class="sec">Учётные записи <span id="usersPendingHead" class="badge b-rev" style="display:none"></span></h2>
@@ -1067,6 +1208,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
   <button type="button" class="navb" data-pv="psoftware" onclick="pgo('psoftware')">Программы</button>
   <button type="button" class="navb" data-pv="pports" onclick="pgo('pports')">Порты</button>
   <button type="button" class="navb" data-pv="ponec" onclick="pgo('ponec')">1С</button>
+  <button type="button" class="navb" data-pv="prouters" onclick="pgo('prouters')">Микротики</button>
   <button type="button" class="navb" data-pv="paudit" onclick="pgo('paudit')">Журнал</button>
 </nav>
 
@@ -1371,6 +1513,49 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
           <tbody id="ocRecent"><tr><td colspan="6" class="empty">Загрузка…</td></tr></tbody>
         </table>
       </div>
+    </div>
+  </section>
+
+  <section id="v-prouters" class="view">
+    <div class="panel">
+      <h2 class="sec">Роутеры MikroTik</h2>
+      <div class="alert err" style="display:block" id="pc-rt-banner">Неверный пароль может заблокировать адрес на роутере. Проверяйте по одному, пока не убедитесь, что пароли верны. Роутер, не принявший пароль, ставится на паузу и больше не опрашивается, пока вы не зададите новый пароль.</div>
+      <div class="toolbar">
+        <select id="pc-rt-state" title="Состояние" onchange="rtLoad()">
+          <option value="">все состояния</option>
+          <option value="unchecked">не проверялись</option>
+          <option value="ok">на связи</option>
+          <option value="unreachable">не отвечают</option>
+          <option value="paused">на паузе</option>
+          <option value="no_password">без пароля</option>
+        </select>
+        <input type="search" id="pc-rt-q" placeholder="Название или адрес" style="max-width:240px" onkeydown="if(event.key==='Enter')rtLoad()">
+        <span class="sp"></span>
+        <span class="mut" id="pc-rt-info"></span>
+        <button class="sm" onclick="rtOpenForm('')">Добавить</button>
+        <button class="sec sm" onclick="document.getElementById('pc-rt-file').click()">Импорт CSV</button>
+        <input type="file" id="pc-rt-file" accept=".csv,text/csv" style="display:none" onchange="rtImportFile(this)">
+        <button class="sec sm" id="pc-rt-check-sel" onclick="rtCheckSelected()">Проверить выбранные</button>
+        <button class="sec sm" onclick="rtLoad()"><svg class="i"><use href="#i-refresh"/></svg>Обновить список</button>
+      </div>
+      <div class="hint" id="pc-rt-batch" style="display:none"></div>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:34px"><input type="checkbox" id="pc-rt-all" title="Выбрать все на странице" onchange="rtSelectAll(this.checked)"></th>
+              <th>Название</th>
+              <th style="width:150px">Адрес</th>
+              <th style="width:210px">Состояние</th>
+              <th style="width:190px">Проверка</th>
+              <th style="width:200px">Устройство</th>
+              <th style="width:230px">Действия</th>
+            </tr>
+          </thead>
+          <tbody id="pc-rt-rows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="hint" data-no-collapse="1">Проверка связи — один вход по SSH и три команды только на чтение (идентификатор, ресурсы, плата); ничего на роутере не меняется. Пароль хранится зашифрованным, показать его нельзя — только задать новый. Ключ хоста запоминается при первой удачной проверке; при смене ключа роутер встаёт на паузу до вашего подтверждения.</div>
     </div>
   </section>
 
@@ -2003,6 +2188,8 @@ function go(v){
 /* ---- навигация домофонии ---- */
 function igo(v){
   switchView('intercom','iv',v);
+  if(v==='dsrvcodes')scLoad();
+  if(v==='dmifare')mfLoad();
   if(v==='doverview'){icFillDevSelect();icLoadLogFiles()}
   if(v==='ddevices'){icCheckAll(true)}
   if(v==='daccess'){faEnsureDevs();icLoadDeals()}
@@ -2023,6 +2210,7 @@ function sgo(v){
   switchView('system','sv',v);
   if(v==='soverview')loadSystemStatus();
   if(v==='saudit')loadSystemAudit();
+  if(v==='schangelog')loadChangelog();
   if(v==='susers')loadUsers();
 }
 
@@ -2055,6 +2243,7 @@ function pgo(v){
   if(v==='psoftware')pcSoftwareSearch(true);
   if(v==='pports'&&(document.getElementById('pcPortQuery')||{}).value)pcPortSearch(true);
   if(v==='ponec')ocLoad();
+  if(v==='prouters')rtOpen();
   if(v==='paudit')pcAuditLoad(true);
 }
 
@@ -3882,6 +4071,431 @@ async function pcImportFile(inp){
   }
 }
 
+/* ---- Микротики: реестр, учётные данные, проверка связи (только чтение на роутере) ---- */
+// --- Микротики (шаг 10.18a) ---
+const RT_STATE={
+  unchecked:['b-mut','не проверялся'],
+  ok:['b-ok','на связи'],
+  unreachable:['b-err','не отвечает'],
+  paused:['b-rev','на паузе'],
+  no_password:['b-mut','нет пароля']
+};
+const RT_NOKEY='ключ шифрования недоступен';
+const RT_ERR={
+  timeout:'нет ответа (таймаут)',
+  refused:'соединение отклонено',
+  handshake:'не удалось согласовать SSH (возможно, роутеру нужен режим «старый SSH»)',
+  auth_failed:'пароль не принят',
+  host_key_mismatch:'ключ хоста сменился',
+  command_failed:'команда вернула ошибку',
+  output_too_large:'слишком большой ответ',
+  secrets_unavailable:RT_NOKEY
+};
+const RT_PAUSE={
+  auth_failed:'пароль не принят — задайте новый пароль',
+  host_key_mismatch:'ключ хоста сменился — подтвердите новый ключ'
+};
+const RT_STOP={auth_failed_twice:'остановлено: два отказа пароля подряд'};
+const RT_MAX_BATCH=50;
+let RT_ITEMS=[];
+let RT_SEL=new Set();
+let RT_LOADING=false;
+let RT_POLL_TIMER=null;
+let RT_IMPORT_TEXT='';
+
+function rtEl(id){return document.getElementById(id)}
+function rtText(tag,text,cls){
+  const e=document.createElement(tag);
+  if(cls)e.className=cls;
+  e.textContent=text==null?'':String(text);
+  return e;
+}
+function rtButton(label,fn,cls,title){
+  const b=document.createElement('button');
+  b.type='button';
+  b.className=cls||'sec sm';
+  b.textContent=label;
+  if(title)b.title=title;
+  b.addEventListener('click',()=>fn(b));
+  return b;
+}
+function rtCloseModal(){
+  pcCloseModal();
+  rtEl('pcModalBox').textContent='';
+}
+
+async function rtLoad(silent){
+  if(RT_LOADING)return;
+  RT_LOADING=true;
+  try{
+    const q=new URLSearchParams({limit:'500'});
+    const st=rtEl('pc-rt-state').value;
+    const s=rtEl('pc-rt-q').value.trim();
+    if(st)q.set('state',st);
+    if(s)q.set('q',s);
+    const res=await pcCall('/api/v1/pcadmin/routers?'+q.toString(),null,!!silent);
+    if(!res)return;
+    RT_ITEMS=res.items||[];
+    const ids=new Set(RT_ITEMS.map(r=>r.id));
+    RT_SEL.forEach(id=>{if(!ids.has(id))RT_SEL.delete(id)});
+    rtRender();
+  }finally{RT_LOADING=false}
+}
+
+function rtSelectAll(on){
+  RT_ITEMS.forEach(r=>{if(on)RT_SEL.add(r.id);else RT_SEL.delete(r.id)});
+  rtRender();
+}
+
+function rtStateCell(r){
+  const td=document.createElement('td');
+  const m=RT_STATE[r.state]||['b-mut',r.state];
+  td.appendChild(rtBadge(m[0],m[1]));
+  let why='';
+  if(r.state==='paused')why=RT_PAUSE[r.paused_reason]||'на паузе';
+  else if(r.state==='unreachable'&&r.last_error_code)why=RT_ERR[r.last_error_code]||r.last_error_code;
+  if(why){
+    td.appendChild(document.createTextNode(' '));
+    td.appendChild(rtText('span',why,'mut'));
+  }
+  return td;
+}
+function rtBadge(cls,text){return rtText('span',text,'badge '+cls)}
+
+function rtRender(){
+  const tb=rtEl('pc-rt-rows');
+  tb.textContent='';
+  rtEl('pc-rt-info').textContent='роутеров: '+RT_ITEMS.length;
+  rtEl('pc-rt-all').checked=RT_ITEMS.length>0&&RT_ITEMS.every(r=>RT_SEL.has(r.id));
+  if(!RT_ITEMS.length){
+    const tr=document.createElement('tr');
+    const td=rtText('td','Роутеров нет. Добавьте вручную или импортируйте CSV.','empty');
+    td.colSpan=7;
+    tr.appendChild(td);
+    tb.appendChild(tr);
+    return;
+  }
+  RT_ITEMS.forEach(r=>{
+    const tr=document.createElement('tr');
+    const c0=document.createElement('td');
+    const cb=document.createElement('input');
+    cb.type='checkbox';
+    cb.checked=RT_SEL.has(r.id);
+    cb.addEventListener('change',()=>{
+      if(cb.checked)RT_SEL.add(r.id);else RT_SEL.delete(r.id);
+      rtEl('pc-rt-all').checked=RT_ITEMS.every(x=>RT_SEL.has(x.id));
+    });
+    c0.appendChild(cb);
+    tr.appendChild(c0);
+    tr.appendChild(rtText('td',r.name));
+    tr.appendChild(rtText('td',r.host+(r.port&&r.port!==22?':'+r.port:'')));
+    tr.appendChild(rtStateCell(r));
+    const chk=document.createElement('td');
+    if(r.last_attempt_at){
+      chk.appendChild(rtText('span',pcAgo(r.last_attempt_at)));
+      chk.title='последняя попытка: '+pcTime(r.last_attempt_at)+(r.last_ok_at?'\nпоследний успех: '+pcTime(r.last_ok_at):'');
+    }else chk.appendChild(rtText('span','—','mut'));
+    tr.appendChild(chk);
+    const dev=document.createElement('td');
+    const parts=[r.identity,r.model,r.ros_version?('RouterOS '+r.ros_version):null,
+      (r.uptime_seconds!=null)?('работает '+pcUptime(r.uptime_seconds)):null].filter(Boolean);
+    dev.appendChild(parts.length?rtText('span',parts.join(' · ')):rtText('span','—','mut'));
+    tr.appendChild(dev);
+    const act=document.createElement('td');
+    const actBox=document.createElement('div');
+    actBox.style.cssText='display:flex;flex-wrap:wrap;gap:4px';
+    act.appendChild(actBox);
+    const noCheck=r.state==='paused'||r.state==='no_password'||r.password_state!=='set';
+    const bCheck=rtButton('Проверить',b=>rtCheckOne(b,r),'sec sm',noCheck?'Роутер на паузе или без пароля: сначала задайте пароль':'Один вход по SSH, три команды чтения');
+    bCheck.disabled=noCheck;
+    actBox.appendChild(bCheck);
+    actBox.appendChild(rtButton('Пароль',()=>rtOpenPassword(r)));
+    actBox.appendChild(rtButton('Изменить',()=>rtOpenForm(r.id)));
+    if(r.host_key_pending)actBox.appendChild(rtButton('Принять ключ',()=>rtOpenAcceptKey(r)));
+    actBox.appendChild(rtButton('Удалить',()=>rtDelete(r),'sec sm'));
+    tr.appendChild(act);
+    tb.appendChild(tr);
+  });
+}
+
+function rtCheckFailText(res){
+  const what=RT_ERR[res.error_code]||res.error_code||'ошибка';
+  let t='Проверка не удалась: '+what+'.';
+  if(res.state==='paused'&&res.error_code==='auth_failed')t+='\n\nРоутер поставлен на паузу и больше не опрашивается. Повторная попытка со старым паролем может заблокировать адрес на роутере: сначала задайте новый пароль.';
+  else if(res.state==='paused'&&res.error_code==='host_key_mismatch')t+='\n\nРоутер поставлен на паузу. Пароль на роутер не отправлялся. Сверьте отпечатки кнопкой «Принять ключ» и примите новый ключ, только если уверены, что это тот же роутер.';
+  else if(res.state==='paused')t+='\n\nРоутер поставлен на паузу и больше не опрашивается.';
+  return t;
+}
+
+async function rtCheckOne(btn,r){
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/check',{method:'POST'},false));
+  await rtLoad(true);
+  if(res&&res.outcome!=='ok')alert(rtCheckFailText(res));
+}
+
+/* ---- проверка выбранных: предупреждение и подтверждение галочкой ---- */
+function rtCheckSelected(){
+  const ids=RT_ITEMS.filter(r=>RT_SEL.has(r.id)).map(r=>r.id);
+  if(!ids.length){alert('Отметьте роутеры в списке');return}
+  if(ids.length>RT_MAX_BATCH){alert('За один раз можно проверить не больше '+RT_MAX_BATCH+' роутеров. Отмечено: '+ids.length);return}
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec">Проверить выбранные роутеры</h2>
+      <button class="sm ghost icon-btn" id="pc-rt-m-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="alert err" style="display:block;margin-top:10px" id="pc-rt-m-warn"></div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="pc-rt-m-ok"> Понимаю, что неверный пароль может заблокировать адрес на роутере</label>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-m-go" disabled>Проверить</button>
+      <button class="sm sec" id="pc-rt-m-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-m-warn').textContent='Будет выполнен вход по SSH на роутеры: '+ids.length+'. Роутеры без пароля и на паузе пропускаются. После двух отказов пароля подряд проверка останавливается. Роутер, не принявший пароль, ставится на паузу.';
+  rtEl('pc-rt-m-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-m-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-m-ok').addEventListener('change',e=>{rtEl('pc-rt-m-go').disabled=!e.target.checked});
+  rtEl('pc-rt-m-go').addEventListener('click',async b=>{
+    const btn=rtEl('pc-rt-m-go');
+    const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/check',
+      {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})},false));
+    if(!res)return;
+    rtCloseModal();
+    RT_SEL.clear();
+    const skipped=res.skipped_paused+res.skipped_no_password+res.skipped_too_soon;
+    if(skipped)alert('Принято к проверке: '+res.accepted+'\nпропущено: '+skipped+' (на паузе: '+res.skipped_paused+', без пароля: '+res.skipped_no_password+', слишком рано: '+res.skipped_too_soon+')');
+    rtBatchPoll();
+  });
+}
+
+/* Пока идёт пакетная проверка, список и сводка обновляются каждые 5 с. */
+async function rtBatchPoll(){
+  clearTimeout(RT_POLL_TIMER);
+  RT_POLL_TIMER=null;
+  const box=rtEl('pc-rt-batch');
+  if(!box)return;
+  const st=await pcCall('/api/v1/pcadmin/routers/check',null,true);
+  if(!st){box.style.display='none';return}
+  if(st.total>0&&(st.running||st.finished_at)){
+    let t='Пакетная проверка: проверено '+st.checked+' из '+st.total+' (успешно '+st.ok+', неудачно '+st.failed+(st.skipped?', пропущено '+st.skipped:'')+')';
+    if(st.stopped_reason)t+=' — '+(RT_STOP[st.stopped_reason]||st.stopped_reason);
+    else if(st.running)t+=' — идёт…';
+    box.textContent=t;
+    box.style.display='block';
+  }else box.style.display='none';
+  await rtLoad(true);
+  if(st.running&&MODULE==='pcadmin'&&rtEl('v-prouters').classList.contains('active')){
+    RT_POLL_TIMER=setTimeout(rtBatchPoll,5000);
+  }
+}
+
+/* ---- добавление и изменение ---- */
+function rtOpenForm(id){
+  const r=id?RT_ITEMS.find(x=>x.id===id):null;
+  if(id&&!r)return;
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec" id="pc-rt-f-title"></h2>
+      <button class="sm ghost icon-btn" id="pc-rt-f-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="form-grid" style="margin-top:10px">
+      <label>Название</label><input id="pc-rt-edit-name" maxlength="200">
+      <label>Адрес (IPv4)</label><input id="pc-rt-edit-host" maxlength="15" placeholder="198.51.100.10">
+      <label>Порт SSH</label><input id="pc-rt-edit-port" type="number" min="1" max="65535" placeholder="22">
+      <span id="pc-rt-f-user-l"><label>Логин</label></span><input id="pc-rt-edit-user" maxlength="100" autocomplete="off" placeholder="по умолчанию из настроек сервиса">
+      <span id="pc-rt-f-pass-l"><label>Пароль</label></span><input id="pc-rt-edit-pass" type="password" maxlength="128" autocomplete="off" placeholder="не короче 4 символов; пусто — без пароля">
+      <span id="pc-rt-f-legacy-l"><label>Старый SSH</label></span><label class="check" id="pc-rt-f-legacy"><input type="checkbox" id="pc-rt-edit-legacy"> разрешить устаревшие алгоритмы (для старых версий RouterOS)</label>
+    </div>
+    <div class="hint" data-no-collapse="1" style="margin-top:10px" id="pc-rt-f-hint"></div>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-f-save">Сохранить</button>
+      <button class="sm sec" id="pc-rt-f-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-f-title').textContent=r?'Изменить роутер':'Добавить роутер';
+  rtEl('pc-rt-f-hint').textContent=r
+    ?'Логин и пароль меняются кнопкой «Пароль». При смене адреса или порта сохранённый ключ хоста и пауза сбрасываются.'
+    :'Пароль короче 4 символов не сохраняется: роутер без пароля не опрашивается. Проверка выполняется отдельной кнопкой.';
+  if(r){
+    rtEl('pc-rt-edit-name').value=r.name;
+    rtEl('pc-rt-edit-host').value=r.host;
+    rtEl('pc-rt-edit-port').value=r.port;
+    rtEl('pc-rt-edit-legacy').checked=!!r.legacy_ssh;
+    ['pc-rt-f-user-l','pc-rt-edit-user','pc-rt-f-pass-l','pc-rt-edit-pass'].forEach(i=>{rtEl(i).style.display='none'});
+  }else{
+    ['pc-rt-f-legacy-l','pc-rt-f-legacy'].forEach(i=>{rtEl(i).style.display='none'});
+  }
+  rtEl('pc-rt-f-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-f-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-f-save').addEventListener('click',()=>rtSaveForm(rtEl('pc-rt-f-save'),r?r.id:''));
+}
+
+async function rtSaveForm(btn,id){
+  const body={name:rtEl('pc-rt-edit-name').value.trim(),host:rtEl('pc-rt-edit-host').value.trim()};
+  if(!body.name||!body.host){alert('Укажите название и адрес');return}
+  const portRaw=rtEl('pc-rt-edit-port').value.trim();
+  if(portRaw)body.port=Number(portRaw);
+  let secret=String();
+  if(id){
+    body.legacy_ssh=rtEl('pc-rt-edit-legacy').checked;
+  }else{
+    const user=rtEl('pc-rt-edit-user').value.trim();
+    if(user)body.username=user;
+    const passEl=rtEl('pc-rt-edit-pass');
+    secret=passEl.value;
+    passEl.value='';
+    if(secret)body.password=secret;
+  }
+  const payload=JSON.stringify(body);
+  secret=String();
+  const opt={method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:payload};
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers'+(id?'/'+encodeURIComponent(id):''),opt,false));
+  if(res){
+    rtCloseModal();
+    await rtLoad(true);
+  }
+}
+/* ---- логин и пароль: пароль только на запись ---- */
+function rtOpenPassword(r){
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec" id="pc-rt-p-title"></h2>
+      <button class="sm ghost icon-btn" id="pc-rt-p-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="form-grid" style="margin-top:10px">
+      <label>Логин</label><input id="pc-rt-pass-user" maxlength="100" autocomplete="off">
+      <label>Новый пароль</label><input id="pc-rt-pass-input" type="password" maxlength="128" autocomplete="off">
+    </div>
+    <div class="hint" data-no-collapse="1" style="margin-top:10px">Сохранённый пароль показать нельзя — только задать новый. Если оставить пароль пустым, изменится только логин. Если роутер стоял на паузе из-за пароля, после сохранения нового пароля пауза снимается, но автоматической проверки нет — запустите её сами, один раз.</div>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-p-save">Сохранить</button>
+      <button class="sm sec" id="pc-rt-p-clear">Стереть пароль</button>
+      <button class="sm sec" id="pc-rt-p-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-p-title').textContent='Учётные данные: '+r.name;
+  rtEl('pc-rt-pass-user').value=r.username||'';
+  rtEl('pc-rt-p-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-p-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-p-save').addEventListener('click',()=>rtSavePassword(rtEl('pc-rt-p-save'),r,false));
+  rtEl('pc-rt-p-clear').addEventListener('click',()=>{
+    if(confirm('Стереть пароль роутера «'+r.name+'»? Роутер без пароля не опрашивается.'))rtSavePassword(rtEl('pc-rt-p-clear'),r,true);
+  });
+}
+
+async function rtSavePassword(btn,r,clear){
+  const userEl=rtEl('pc-rt-pass-user');
+  const passEl=rtEl('pc-rt-pass-input');
+  const body={};
+  const user=userEl.value.trim();
+  if(user&&user!==r.username)body.username=user;
+  const secret=passEl.value;
+  passEl.value='';
+  if(clear)body.password=String();
+  else if(secret)body.password=secret;
+  if(!Object.keys(body).length){alert('Укажите новый пароль или другой логин');return}
+  const opt={method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/credentials',opt,false));
+  if(res){
+    rtCloseModal();
+    await rtLoad(true);
+  }
+}
+
+/* ---- смена ключа хоста ---- */
+function rtOpenAcceptKey(r){
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec" id="pc-rt-k-title"></h2>
+      <button class="sm ghost icon-btn" id="pc-rt-k-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="alert err" style="display:block;margin-top:10px">Ключ хоста роутера изменился. Это бывает после замены или сброса роутера, но может означать подмену. Принимайте новый ключ, только если уверены, что это тот самый роутер.</div>
+    <div class="form-grid" style="margin-top:10px">
+      <label>Сохранённый</label><code id="pc-rt-k-old"></code>
+      <label>Предъявлен сейчас</label><code id="pc-rt-k-new"></code>
+    </div>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-k-ok">Принять новый ключ</button>
+      <button class="sm sec" id="pc-rt-k-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-k-title').textContent='Принять ключ: '+r.name;
+  rtEl('pc-rt-k-old').textContent=r.host_key_fingerprint||'— (не запомнен)';
+  rtEl('pc-rt-k-new').textContent=r.host_key_pending;
+  rtEl('pc-rt-k-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-k-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-k-ok').addEventListener('click',async()=>{
+    const btn=rtEl('pc-rt-k-ok');
+    const opt={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fingerprint:r.host_key_pending})};
+    const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/host-key/accept',opt,false));
+    if(res){
+      rtCloseModal();
+      await rtLoad(true);
+    }
+  });
+}
+
+async function rtDelete(r){
+  if(!confirm('Удалить роутер «'+r.name+'» из реестра? Сохранённый пароль будет стёрт. Журнал действий останется.'))return;
+  const res=await pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id),{method:'DELETE'},false);
+  if(res){RT_SEL.delete(r.id);await rtLoad(true)}
+}
+
+/* ---- импорт CSV: сначала пробный прогон, потом применение ---- */
+async function rtImportFile(inp){
+  const f=inp.files&&inp.files[0];
+  inp.value='';
+  if(!f)return;
+  if(f.size>256*1024){alert('Файл больше 256 КБ');return}
+  RT_IMPORT_TEXT=await f.text();
+  const name=f.name;
+  const first=await rtImportCall(true,false);
+  if(!first)return;
+  rtImportDialog(name,first,false);
+}
+function rtImportCall(dry,update){
+  const q='?dry_run='+(dry?'true':'false')+'&update='+(update?'true':'false');
+  return pcCall('/api/v1/pcadmin/routers/import'+q,{method:'POST',headers:{'Content-Type':'text/csv'},body:RT_IMPORT_TEXT},false);
+}
+function rtImportDialog(name,chk,update){
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec">Пробный прогон CSV</h2>
+      <button class="sm ghost icon-btn" id="pc-rt-i-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div style="margin-top:10px" id="pc-rt-i-sum"></div>
+    <div class="hint" id="pc-rt-i-errs" style="white-space:pre-line"></div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="pc-rt-i-upd"> обновить роутеры, которые уже есть в реестре</label>
+    <div class="hint" data-no-collapse="1">Пароли из файла сохраняются зашифрованными, сам файл нигде не хранится. Импорт ничего не проверяет на роутерах — проверку запускайте отдельно, по одному.</div>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-i-go">Применить</button>
+      <button class="sm sec" id="pc-rt-i-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-i-sum').textContent='Файл «'+name+'»: строк '+chk.rows+', будет добавлено '+chk.created+', обновлено '+chk.updated
+    +', пропущено '+chk.skipped+', с ошибками '+(chk.errors||[]).length+'.';
+  rtEl('pc-rt-i-errs').textContent=(chk.errors||[]).slice(0,10).map(e=>'строка '+e.line+': '+(e.reason||e.code)).join('\n');
+  const upd=rtEl('pc-rt-i-upd');
+  upd.checked=update;
+  rtEl('pc-rt-i-go').disabled=(chk.created+chk.updated)===0;
+  rtEl('pc-rt-i-x').addEventListener('click',()=>{RT_IMPORT_TEXT='';rtCloseModal()});
+  rtEl('pc-rt-i-cancel').addEventListener('click',()=>{RT_IMPORT_TEXT='';rtCloseModal()});
+  upd.addEventListener('change',async()=>{
+    const again=await rtImportCall(true,upd.checked);
+    if(again)rtImportDialog(name,again,upd.checked);
+  });
+  rtEl('pc-rt-i-go').addEventListener('click',async()=>{
+    const btn=rtEl('pc-rt-i-go');
+    const res=await btnLoad(btn,()=>rtImportCall(false,upd.checked));
+    RT_IMPORT_TEXT='';
+    if(res){
+      rtCloseModal();
+      alert('Импорт выполнен: добавлено '+res.created+', обновлено '+res.updated+', пропущено '+res.skipped+'.');
+      await rtLoad(true);
+    }
+  });
+}
+
+function rtOpen(){
+  rtLoad();
+  rtBatchPoll();
+}
+// --- конец Микротики ---
+
 /* ---- журнал ---- */
 async function pcAuditLoad(reset){
   if(reset)PC_AUDIT_CURSOR=null;
@@ -4300,7 +4914,8 @@ async function fdSearch(){
   if(!q){alert('введите ФИО');return}
   document.getElementById('fdInfo').textContent='ищу по всем домофонам…';
   const d=await j('/api/intercom/faces-search?q='+encodeURIComponent(q));
-  const rows=d.faces||[];
+  // Бэкенд возвращает список в «results» (исторически UI ждал «faces»).
+  const rows=d.results||d.faces||[];
   window.FD_ROWS=rows;
   document.getElementById('fdInfo').textContent='найдено: '+rows.length;
   document.getElementById('fdRows').innerHTML=rows.map(f=>`<tr>
@@ -4364,6 +4979,240 @@ async function flRemoveOne(devId,faceId){
   alert(r.ok?'удалено':'ошибка: '+(r.resp||r.status||''));
   await flLoad();
 }
+
+/* ---- история изменений панели ---- */
+let CL_LOADED=false;
+async function loadChangelog(){
+  const box=document.getElementById('clBody');
+  if(CL_LOADED){return}
+  box.innerHTML='<div class="empty">загрузка…</div>';
+  let d=null;
+  try{ d=await j('/api/v1/changelog'); }catch(e){ box.innerHTML='<div class="empty">не удалось загрузить историю изменений</div>'; return; }
+  document.getElementById('clVersion').textContent='v'+(d.version||'');
+  box.innerHTML=mdToHtml(d.markdown||'');
+  CL_LOADED=true;
+}
+/* Минимальный рендер markdown: заголовки, списки, жирный текст, абзацы. */
+function mdToHtml(md){
+  const esc0=s=>esc(s);
+  const inline=s=>esc0(s).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const out=[];
+  let inList=false;
+  const closeList=()=>{ if(inList){out.push('</ul>');inList=false} };
+  for(const raw of (md||'').split('\n')){
+    const line=raw.replace(/\s+$/,'');
+    const h=line.match(/^(#{1,4})\s+(.*)$/);
+    if(h){ closeList(); const lvl=h[1].length+1; out.push(`<h${lvl}>${inline(h[2])}</h${lvl}>`); continue; }
+    const li=line.match(/^\s*[-*]\s+(.*)$/);
+    if(li){ if(!inList){out.push('<ul>');inList=true} out.push(`<li>${inline(li[1])}</li>`); continue; }
+    const bq=line.match(/^\s*>\s?(.*)$/);
+    if(bq){ closeList(); out.push(`<blockquote>${inline(bq[1])}</blockquote>`); continue; }
+    if(!line.trim()){ closeList(); continue; }
+    closeList(); out.push(`<p>${inline(line)}</p>`);
+  }
+  closeList();
+  return out.join('');
+}
+
+/* ---- сервисные коды панелей (только admin) ---- */
+const SC_OPS=[['RfidScan','Добавление ключей'],['NetInfo','Сетевая информация на дисплее'],
+  ['StaticIp','Задать статический IP-адрес'],['NetReset','Сброс настроек сети'],
+  ['AdminReset','Сброс пароля администратора'],['FullReset','Сброс всех настроек'],
+  ['DoorCodeAdd','Добавление кодов открытия двери']];
+let SC_ROWS=[];          // строки из БД
+let SC_EDIT=null;        // {panel_id, codes:{...}, site, entrance, host}
+function fmtTs(t){ if(!t)return '—'; return fmt(t); }
+async function scLoad(){
+  const d=await j('/api/intercom/service-codes');
+  SC_ROWS=(d&&d.items)||[];
+  document.getElementById('scInfo').textContent='в БД: '+SC_ROWS.length+' панелей';
+  document.getElementById('scRows').innerHTML=SC_ROWS.map(r=>`<tr>
+    <td>${esc(r.site)||'—'}</td><td>${esc(r.entrance)||'—'}</td>
+    <td class="num">${esc(r.host)||'—'}</td>
+    <td>${r.codes&&Object.keys(r.codes).length?'<span class="badge b-ok">есть</span>':'<span class="badge b-mut">нет</span>'}</td>
+    <td class="mut">${fmtTs(r.updated_at)} ${r.updated_by?('· '+esc(r.updated_by)):''}</td>
+    <td><a class="mut" href="#" onclick="scOpenEdit(${jsArg(r.panel_id)});return false">открыть</a></td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">в БД пока ничего нет — «Собрать со всех панелей»</td></tr>';
+}
+async function scCollect(){
+  document.getElementById('scInfo').textContent='читаю коды со всех панелей…';
+  const d=await j('/api/intercom/service-codes/collect',{method:'POST'});
+  const items=(d&&d.items)||[];
+  window.SC_COLLECTED=items;
+  document.getElementById('scInfo').textContent=
+    `прочитано ${d.collected||0} из ${d.total||0} панелей (${items.filter(x=>!x.ok).length} без ответа)`;
+}
+async function scSave(){
+  const items=window.SC_COLLECTED||[];
+  if(!items.length){alert('сначала «Собрать со всех панелей»');return}
+  const d=await j('/api/intercom/service-codes/save',{method:'POST',body:items});
+  alert('сохранено панелей: '+(d.saved||0));
+  await scLoad();
+}
+async function scGenerateAll(){
+  if(!confirm('Сгенерировать НОВЫЕ сервисные коды (6 цифр) для всех 36 панелей?\nВ БД запишутся новые Code и Password по всем 7 операциям. В сами панели пока НЕ записывается.'))return;
+  document.getElementById('scInfo').textContent='генерирую коды…';
+  const d=await j('/api/intercom/service-codes/generate',{method:'POST'});
+  document.getElementById('scInfo').textContent='сгенерировано панелей: '+(d.total||0);
+  await scLoad();
+}
+async function scWriteAll(){
+  if(!confirm('ЗАПИСАТЬ новые сервисные коды во ВСЕ панели, для которых есть коды в БД?\nЭто изменит настройки реальных домофонов. Действие необратимо — сохраните текущие коды.'))return;
+  document.getElementById('scInfo').textContent='записываю в панели…';
+  const d=await j('/api/intercom/service-codes/write-all',{method:'POST',body:{}});
+  const bad=(d.details||[]).filter(x=>!x.ok);
+  document.getElementById('scInfo').textContent=`записано: ${d.written||0} из ${d.total||0}`+(bad.length?` (ошибок ${bad.length})`:'');
+}
+function renderScedRows(){
+  document.getElementById('scedRows').innerHTML=SC_OPS.map(([k,label])=>{
+    const c=(SC_EDIT.codes&&SC_EDIT.codes[k])||{active:'',code:'',password:''};
+    return `<tr>
+      <td>${label}</td>
+      <td><select data-k="${k}" data-f="active">${['','open','close'].map(v=>`<option value="${v}"${c.active===v?' selected':''}>${v||'—'}</option>`).join('')}</select></td>
+      <td><input data-k="${k}" data-f="code" value="${esc(c.code||'')}" style="width:100%"></td>
+      <td><input data-k="${k}" data-f="password" value="${esc(c.password||'')}" style="width:100%"></td>
+    </tr>`;
+  }).join('');
+}
+function scOpenEdit(panelId){
+  const r=SC_ROWS.find(x=>x.panel_id===panelId);
+  if(!r)return;
+  SC_EDIT={panel_id:panelId,codes:r.codes||{},site:r.site,entrance:r.entrance,host:r.host};
+  document.getElementById('scedTitle').textContent='Сервисные коды: '+(r.site||'')+' '+(r.entrance||'');
+  renderScedRows();
+  switchView('intercom','iv','dsrvcodes-edit');
+  document.getElementById('scedInfo').textContent='';
+}
+function scedReadForm(){
+  const codes={};
+  document.querySelectorAll('#scedRows [data-k]').forEach(el=>{
+    const k=el.getAttribute('data-k'), f=el.getAttribute('data-f');
+    codes[k]=codes[k]||{active:'',code:'',password:''};
+    codes[k][f]=el.value;
+  });
+  return codes;
+}
+async function scedSaveToPanel(){
+  if(!SC_EDIT)return;
+  const codes=scedReadForm();
+  if(!confirm('Записать эти сервисные коды в панель '+(SC_EDIT.site||'')+' '+(SC_EDIT.entrance||'')+'?\nЭто изменит настройки реального домофона.'))return;
+  document.getElementById('scedInfo').textContent='записываю в панель…';
+  const d=await j('/api/intercom/service-codes/write',{method:'POST',
+    body:{panel_id:SC_EDIT.panel_id,codes,write_to_panel:true}});
+  const w=(d&&d.write)||{};
+  document.getElementById('scedInfo').textContent=w.ok?'записано в панель':'ошибка записи: '+(w.error||w.resp||w.status||'');
+  await scLoad();
+}
+async function scedSaveToDb(){
+  if(!SC_EDIT)return;
+  const codes=scedReadForm();
+  const d=await j('/api/intercom/service-codes/write',{method:'POST',
+    body:{panel_id:SC_EDIT.panel_id,codes,write_to_panel:false}});
+  document.getElementById('scedInfo').textContent=(d&&d.saved)?'сохранено в БД (в панель не писала)':'ошибка сохранения';
+  await scLoad();
+}
+async function scedGenerate(){
+  if(!SC_EDIT)return;
+  if(!confirm('Сгенерировать новые коды для этой панели?\nНовые Code и Password появятся в таблице — затем «Записать в панель».'))return;
+  document.getElementById('scedInfo').textContent='генерирую…';
+  const d=await j('/api/intercom/service-codes/generate?id='+encodeURIComponent(SC_EDIT.panel_id),{method:'POST'});
+  const it=(d&&d.items&&d.items[0])||null;
+  if(it&&it.codes){SC_EDIT.codes=it.codes;renderScedRows();document.getElementById('scedInfo').textContent='сгенерированы новые коды — нажмите «Записать в панель»';}
+  else{document.getElementById('scedInfo').textContent='ошибка генерации';}
+  await scLoad();
+}
+async function reloadServiceKeys(){
+  if(!SC_EDIT)return;
+  const d=await j('/api/intercom/service-codes/collect?id='+encodeURIComponent(SC_EDIT.panel_id),{method:'POST'});
+  const it=(d&&d.items&&d.items[0])||null;
+  if(it&&it.ok){SC_EDIT.codes=it.codes||{};scOpenEdit(SC_EDIT.panel_id);}
+  else alert('не удалось прочитать: '+((it&&it.error)||'нет ответа'));
+}
+function scedBack(){ igo('dsrvcodes'); }
+
+/* ---- метки Mifare панелей (только admin) ---- */
+let MF_ROWS=[];       // строки из БД
+let MF_EDIT=null;     // {panel_id, cards:[...], site, entrance, host}
+async function mfLoad(){
+  const d=await j('/api/intercom/mifare');
+  MF_ROWS=(d&&d.items)||[];
+  const total=MF_ROWS.reduce((s,r)=>s+(r.count||0),0);
+  document.getElementById('mfInfo').textContent='в БД: '+MF_ROWS.length+' панелей, '+total+' меток';
+  document.getElementById('mfRows').innerHTML=MF_ROWS.map(r=>`<tr>
+    <td>${esc(r.site)||'—'}</td><td>${esc(r.entrance)||'—'}</td>
+    <td class="num">${esc(r.host)||'—'}</td>
+    <td class="num">${r.count||0}</td>
+    <td class="mut">${fmtTs(r.updated_at)} ${r.updated_by?('· '+esc(r.updated_by)):''}</td>
+    <td><a class="mut" href="#" onclick="mfOpen(${jsArg(r.panel_id)});return false">открыть</a></td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">в БД пока ничего нет — «Собрать со всех панелей»</td></tr>';
+}
+async function mfCollect(){
+  document.getElementById('mfInfo').textContent='читаю метки со всех панелей…';
+  const d=await j('/api/intercom/mifare/collect',{method:'POST'});
+  const items=(d&&d.items)||[];
+  window.MF_COLLECTED=items;
+  document.getElementById('mfInfo').textContent=
+    `прочитано с ${items.length} панелей, меток ${d.cards||0}`;
+}
+async function mfSave(){
+  const items=window.MF_COLLECTED||[];
+  if(!items.length){alert('сначала «Собрать со всех панелей»');return}
+  const d=await j('/api/intercom/mifare/save',{method:'POST',body:items});
+  alert('сохранено панелей: '+(d.saved||0));
+  await mfLoad();
+}
+function mfOpen(panelId){
+  const r=MF_ROWS.find(x=>x.panel_id===panelId);
+  if(!r)return;
+  MF_EDIT={panel_id:panelId,cards:r.cards||[],site:r.site,entrance:r.entrance,host:r.host};
+  renderMfView();
+  switchView('intercom','iv','dmifare-view');
+}
+function renderMfView(){
+  const cards=(MF_EDIT&&MF_EDIT.cards)||[];
+  document.getElementById('mfvTitle').textContent='Метки: '+((MF_EDIT&&MF_EDIT.site)||'')+' '+((MF_EDIT&&MF_EDIT.entrance)||'');
+  document.getElementById('mfvInfo').textContent=cards.length+' меток';
+  const ex=document.getElementById('mfvExport');
+  if(ex) ex.href='/api/v1/intercom/mifare/export?id='+encodeURIComponent(MF_EDIT?MF_EDIT.panel_id:'');
+  document.getElementById('mfvRows').innerHTML=cards.map(c=>`<tr>
+    <td class="num">${esc(c.key)}</td>
+    <td class="num">${esc(c.type)}</td>
+    <td class="num">${esc(c.apartment)}</td>
+    <td class="num">${esc(c.sector)}</td>
+    <td>${esc(c.owner)||'—'}</td>
+    <td class="num">${esc(c.code)||'—'}</td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">меток нет</td></tr>';
+}
+async function mfvReload(){
+  if(!MF_EDIT)return;
+  const d=await j('/api/intercom/mifare/collect?id='+encodeURIComponent(MF_EDIT.panel_id),{method:'POST'});
+  const it=(d&&d.items&&d.items[0])||null;
+  if(it&&it.ok){MF_EDIT.cards=it.cards||[];renderMfView();}
+  else alert('не удалось прочитать: '+((it&&it.error)||'нет ответа'));
+}
+function mfvExport(){ return true; }
+async function mfvImport(el){
+  if(!MF_EDIT)return;
+  const f=el.files&&el.files[0];
+  if(!f)return;
+  if(!confirm('Загрузить «'+f.name+'» в панель '+((MF_EDIT.site)||'')+' '+((MF_EDIT.entrance)||'')+'?\nЭто заменит список меток реального домофона.')){el.value='';return}
+  const fd=new FormData();
+  fd.append('file',f);
+  document.getElementById('mfvInfo').textContent='загружаю в панель…';
+  const url='/api/v1/intercom/mifare/import?id='+encodeURIComponent(MF_EDIT.panel_id);
+  let d=null, st=0;
+  try{
+    const resp=await fetch(url,{method:'POST',body:fd,credentials:'same-origin'});
+    st=resp.status;
+    try{ d=await resp.json(); }catch(e){ d=null; }
+  }catch(e){ document.getElementById('mfvInfo').textContent='ошибка сети: '+e; el.value=''; return; }
+  document.getElementById('mfvInfo').textContent=(st===200&&d&&d.ok)?'импорт выполнен':
+    ('ошибка импорта (HTTP '+st+'): '+((d&&(d.detail||d.error||d.resp))||''));
+  el.value='';
+}
+function mfvBack(){ igo('dmifare'); }
+
 
 /* ---- шапка: сводка ---- */
 async function loadHeader(){

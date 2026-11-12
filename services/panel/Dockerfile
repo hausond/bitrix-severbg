@@ -19,7 +19,7 @@ WORKDIR /workspace
 # Клиенты и сервис сохраняют структуру монорепозитория для путей ../../clients/python/...
 COPY clients/python/parking /workspace/clients/python/parking
 COPY clients/python/video_access /workspace/clients/python/video_access
-COPY services/panel/pyproject.toml services/panel/uv.lock services/panel/README.md /workspace/services/panel/
+COPY services/panel/pyproject.toml services/panel/uv.lock services/panel/README.md services/panel/CHANGELOG.md /workspace/services/panel/
 
 WORKDIR /workspace/services/panel
 RUN uv sync --frozen --no-dev --no-install-project
@@ -43,7 +43,7 @@ ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/src:/app/intercom PYTHONUNBUFFERED
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /workspace/services/panel/src /app/src
 COPY --from=builder /workspace/services/panel/intercom /app/intercom
-COPY --from=builder /workspace/services/panel/pyproject.toml /workspace/services/panel/README.md ./
+COPY --from=builder /workspace/services/panel/pyproject.toml /workspace/services/panel/README.md /workspace/services/panel/CHANGELOG.md ./
 
 RUN mkdir -p /data /intercom-logs && \
     chown -R panel:panel /app /data /intercom-logs
