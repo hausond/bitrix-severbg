@@ -312,6 +312,22 @@ def test_import_dry_run_is_default_and_body_is_passed_as_is(env: Env, caplog: py
         assert secret not in everything, secret
 
 
+def test_import_excel_book_is_forwarded_byte_for_byte(env: Env) -> None:
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    # Книга Excel (.xlsx — zip, начинается с «PK») тоже уходит как есть, под типом text/csv: разбирает её pc-admin.
+    book = b"PK\x03\x04" + bytes(range(256)) * 4
+    resp = client.post(
+        "/api/v1/pcadmin/routers/import",
+        content=book,
+        headers={"Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+    )
+    assert resp.status_code == 200
+    req = upstream.requests[-1]
+    assert req.content == book
+    assert req.headers["content-type"].startswith("text/csv")
+
+
 def test_import_too_large(env: Env) -> None:
     client, _, upstream, _ = env
     login(client, "testadmin", "example-password")
@@ -476,7 +492,10 @@ def test_ui_has_routers_tab() -> None:
         'id="pc-rt-pass-input"',
         'id="pc-rt-q"',
         'id="pc-rt-state"',
-        "Импорт CSV",
+        "Импорт CSV / Excel",
+        ".xlsx",
+        "rtDecodeCsv",
+        "RT_XLSX_TYPE",
         "Проверить выбранные",
         "Принять ключ",
         "Пробный прогон",

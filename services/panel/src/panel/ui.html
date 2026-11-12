@@ -1749,8 +1749,8 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <span class="sp"></span>
         <span class="mut" id="pc-rt-info"></span>
         <button class="sm" onclick="rtOpenForm('')">Добавить</button>
-        <button class="sec sm" onclick="document.getElementById('pc-rt-file').click()">Импорт CSV</button>
-        <input type="file" id="pc-rt-file" accept=".csv,text/csv" style="display:none" onchange="rtImportFile(this)">
+        <button class="sec sm" onclick="document.getElementById('pc-rt-file').click()" title="Колонки: «Адрес», «ip» (адрес:порт), «Пароль»; «Логин» — по желанию. Файл — книга Excel (.xlsx, первый лист) или CSV.">Импорт CSV / Excel</button>
+        <input type="file" id="pc-rt-file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="rtImportFile(this)">
         <button class="sec sm" id="pc-rt-check-sel" onclick="rtCheckSelected()">Проверить выбранные</button>
         <button class="sec sm" id="pc-rt-collect-sel">Собрать с выбранных</button>
         <button class="sec sm" onclick="rtLoad()"><svg class="i"><use href="#i-refresh"/></svg>Обновить список</button>
@@ -1970,6 +1970,7 @@ function xhrJson(url, opts, onPct){
     Object.keys(headers).forEach(k=>{ try{ x.setRequestHeader(k, headers[k]); }catch(e){} });
     let body = (opts&&opts.body!=null)?opts.body:null;
     if(body && !(typeof FormData!=='undefined' && body instanceof FormData)
+            && !(typeof ArrayBuffer!=='undefined' && body instanceof ArrayBuffer)
             && typeof body!=='string'){
       try{ x.setRequestHeader('Content-Type','application/json'); }catch(e){}
       body = JSON.stringify(body);
@@ -4388,6 +4389,7 @@ let RT_SEL=new Set();
 let RT_LOADING=false;
 let RT_POLL_TIMER=null;
 let RT_IMPORT_TEXT='';
+let RT_IMPORT_TYPE='text/csv';
 
 function rtEl(id){return document.getElementById(id)}
 function rtText(tag,text,cls){
@@ -4762,13 +4764,24 @@ async function rtDelete(r){
   if(res){RT_SEL.delete(r.id);await rtLoad(true)}
 }
 
-/* ---- импорт CSV: сначала пробный прогон, потом применение ---- */
+/* ---- импорт книги Excel или CSV: сначала пробный прогон, потом применение ---- */
+const RT_XLSX_TYPE='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/* Текст CSV: UTF-8, а если байты не годятся (CSV из Excel без «UTF-8» бывает в Windows-1251) — Windows-1251. */
+function rtDecodeCsv(buf){
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}
+  catch(e){return new TextDecoder('windows-1251').decode(buf)}
+}
 async function rtImportFile(inp){
   const f=inp.files&&inp.files[0];
   inp.value='';
   if(!f)return;
   if(f.size>256*1024){alert('Файл больше 256 КБ');return}
-  RT_IMPORT_TEXT=await f.text();
+  const buf=await f.arrayBuffer();
+  const head=new Uint8Array(buf.slice(0,4));
+  const isBook=head.length===4&&head[0]===0x50&&head[1]===0x4B&&head[2]===3&&head[3]===4;
+  /* Книга Excel (.xlsx — это zip, начинается с «PK») уходит байтами как есть и разбирается на сервере. */
+  if(isBook){RT_IMPORT_TEXT=buf;RT_IMPORT_TYPE=RT_XLSX_TYPE}
+  else{RT_IMPORT_TEXT=rtDecodeCsv(buf);RT_IMPORT_TYPE='text/csv'}
   const name=f.name;
   const first=await rtImportCall(true,false);
   if(!first)return;
@@ -4776,12 +4789,12 @@ async function rtImportFile(inp){
 }
 function rtImportCall(dry,update){
   const q='?dry_run='+(dry?'true':'false')+'&update='+(update?'true':'false');
-  return pcCall('/api/v1/pcadmin/routers/import'+q,{method:'POST',headers:{'Content-Type':'text/csv'},body:RT_IMPORT_TEXT},false);
+  return pcCall('/api/v1/pcadmin/routers/import'+q,{method:'POST',headers:{'Content-Type':RT_IMPORT_TYPE},body:RT_IMPORT_TEXT},false);
 }
 function rtImportDialog(name,chk,update){
   pcShowModal(`
     <div class="modal-h">
-      <h2 class="sec">Пробный прогон CSV</h2>
+      <h2 class="sec">Пробный прогон импорта</h2>
       <button class="sm ghost icon-btn" id="pc-rt-i-x" aria-label="Закрыть">✕</button>
     </div>
     <div style="margin-top:10px" id="pc-rt-i-sum"></div>
