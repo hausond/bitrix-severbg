@@ -12,7 +12,8 @@ import (
 // routerColumns — индексы колонок CSV импорта роутеров; -1 — колонки нет.
 type routerColumns struct{ name, host, password, username int }
 
-// ParseRoutersCSV разбирает CSV импорта роутеров: UTF-8 (BOM допускается), разделитель «;» или «,» (по заголовку).
+// ParseRoutersCSV разбирает импорт роутеров: книгу Excel (.xlsx, первый лист) или CSV в UTF-8 (BOM допускается),
+// разделитель «;» или «,» (по заголовку).
 // Заголовки — без учёта регистра и пробелов: адрес объекта «Адрес»/name/address, хост «ip»/host (значение host:port
 // или host), пароль «Пароль»/password, логин «Логин»/username; прочие колонки (в том числе «Статус») игнорируются.
 // Ошибка возвращается, когда файл не годится целиком (пустой, больше предела размера или строк, нет обязательных
@@ -21,6 +22,14 @@ type routerColumns struct{ name, host, password, username int }
 func ParseRoutersCSV(data []byte) (rows []RouterImportRow, issues []RouterImportIssue, total int, err error) {
 	if len(data) > MaxRouterImportBytes {
 		return nil, nil, 0, &FieldError{Field: "body", Reason: fmt.Sprintf("файл больше %d КиБ", MaxRouterImportBytes>>10)}
+	}
+	// Книга Excel (.xlsx, а также .xls — для него вернётся понятный отказ) превращается в CSV первого листа.
+	if IsXLSX(data) || bytes.HasPrefix(data, oleSignature) {
+		csvData, xerr := xlsxToCSV(data)
+		if xerr != nil {
+			return nil, nil, 0, xerr
+		}
+		data = csvData
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	if len(bytes.TrimSpace(data)) == 0 {

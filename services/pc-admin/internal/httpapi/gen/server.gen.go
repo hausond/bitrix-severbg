@@ -3654,7 +3654,7 @@ type ServerInterface interface {
 	// Собрать подключённые устройства с нескольких роутеров (пачка)
 	// (POST /v1/routers/collect)
 	CollectRoutersBatch(w http.ResponseWriter, r *http.Request, params CollectRoutersBatchParams)
-	// Импорт роутеров из CSV
+	// Импорт роутеров из CSV или книги Excel
 	// (POST /v1/routers/import)
 	ImportRouters(w http.ResponseWriter, r *http.Request, params ImportRoutersParams)
 	// Удалить роутер
@@ -16846,7 +16846,7 @@ type StrictServerInterface interface {
 	// Собрать подключённые устройства с нескольких роутеров (пачка)
 	// (POST /v1/routers/collect)
 	CollectRoutersBatch(ctx context.Context, request CollectRoutersBatchRequestObject) (CollectRoutersBatchResponseObject, error)
-	// Импорт роутеров из CSV
+	// Импорт роутеров из CSV или книги Excel
 	// (POST /v1/routers/import)
 	ImportRouters(ctx context.Context, request ImportRoutersRequestObject) (ImportRoutersResponseObject, error)
 	// Удалить роутер

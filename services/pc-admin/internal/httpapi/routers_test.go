@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -651,6 +653,41 @@ func TestRouters_ChecksDisabled(t *testing.T) {
 func importCSV(f *fixture, t *testing.T, query, csv, key string) reply {
 	t.Helper()
 	return f.do(t, call{method: "POST", path: "/v1/routers/import" + query, body: csv, contentType: "text/csv", headers: write(key)})
+}
+
+// Книга Excel приходит в том же теле text/csv: разбор определяет её по сигнатуре zip.
+func TestRouters_ImportXLSX(t *testing.T) {
+	f := newFixtureOpts(t, fixtureOpts{maxBody: 256 << 10})
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("xl/worksheets/sheet1.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell := func(ref, v string) string { return `<c r="` + ref + `" t="inlineStr"><is><t>` + v + `</t></is></c>` }
+	sheet := `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+		`<row r="1">` + cell("A1", "Адрес") + cell("B1", "ip") + cell("C1", "Пароль") + `</row>` +
+		`<row r="2">` + cell("A2", "Объект example 1") + cell("B2", "198.51.100.151:2200") + cell("C2", rtGoodPW) + `</row>` +
+		`</sheetData></worksheet>`
+	if _, err := w.Write([]byte(sheet)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dry := importCSV(f, t, "?dry_run=true", buf.String(), rkey("import-xlsx"))
+	if dry.status != 200 {
+		t.Fatalf("пробный прогон: %d %s", dry.status, dry.body)
+	}
+	d := dry.json(t)
+	if d["rows"] != float64(1) || d["created"] != float64(1) || len(d["errors"].([]any)) != 0 {
+		t.Fatalf("отчёт: %s", dry.body)
+	}
+	for _, leak := range []string{rtGoodPW, "198.51.100.151", "Объект example"} {
+		if strings.Contains(string(dry.body), leak) {
+			t.Errorf("в отчёте есть %q", leak)
+		}
+	}
 }
 
 func TestRouters_Import(t *testing.T) {
