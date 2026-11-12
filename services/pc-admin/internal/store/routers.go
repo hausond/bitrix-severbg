@@ -485,8 +485,7 @@ func (s *Store) ImportRouters(ctx context.Context, rows []domain.RouterImportRow
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		out = domain.RouterImportOutcome{}
 		for i, r := range rows {
-			var id string
-			err := tx.QueryRowContext(ctx, "SELECT id FROM routers WHERE host = ? AND port = ?", r.Host, r.Port).Scan(&id)
+			id, err := importMatch(ctx, tx, r)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				out.Created++
@@ -516,6 +515,25 @@ func (s *Store) ImportRouters(ctx context.Context, rows []domain.RouterImportRow
 		return appendAudit(ctx, tx, audit(out), "", now)
 	})
 	return out, err
+}
+
+// importMatch ищет существующий роутер строки импорта: сначала по паре адрес+порт, затем — единственный роутер с тем
+// же адресом и другим портом (порт при импорте задаётся константой, а раньше мог быть портом Winbox из таблицы), чтобы
+// импорт не плодил дубли. Нет совпадения — sql.ErrNoRows.
+func importMatch(ctx context.Context, tx *sql.Tx, r domain.RouterImportRow) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, "SELECT id FROM routers WHERE host = ? AND port = ?", r.Host, r.Port).Scan(&id)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return id, err
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*), coalesce(max(id), '') FROM routers WHERE host = ?", r.Host).Scan(&n, &id); err != nil {
+		return "", err
+	}
+	if n != 1 {
+		return "", sql.ErrNoRows
+	}
+	return id, nil
 }
 
 func insertImported(ctx context.Context, tx *sql.Tx, r domain.RouterImportRow, enc, defaultUser string, now time.Time, id string) error {
@@ -558,6 +576,9 @@ func updateImported(ctx context.Context, tx *sql.Tx, id string, r domain.RouterI
 		if cur.State == domain.RouterPaused && cur.PausedReason == domain.RouterPauseAuthFailed {
 			sets = append(sets, "state = 'unchecked'", "paused_reason = NULL", "last_error_code = NULL", "last_error_detail = NULL")
 		}
+	}
+	if cur.Port != r.Port {
+		sets, args = append(sets, "port = ?"), append(args, r.Port)
 	}
 	args = append(args, id)
 	if _, err := tx.ExecContext(ctx, "UPDATE routers SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {

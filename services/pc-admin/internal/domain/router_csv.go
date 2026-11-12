@@ -15,7 +15,8 @@ type routerColumns struct{ name, host, password, username int }
 // ParseRoutersCSV разбирает импорт роутеров: книгу Excel (.xlsx, первый лист) или CSV в UTF-8 (BOM допускается),
 // разделитель «;» или «,» (по заголовку).
 // Заголовки — без учёта регистра и пробелов: адрес объекта «Адрес»/name/address, хост «ip»/host (значение host:port
-// или host), пароль «Пароль»/password, логин «Логин»/username; прочие колонки (в том числе «Статус») игнорируются.
+// или host; порт в ячейке — это порт Winbox, он отбрасывается и вместо него ставится ImportRouterPort), пароль
+// «Пароль»/password, логин «Логин»/username; прочие колонки (в том числе «Статус») игнорируются.
 // Ошибка возвращается, когда файл не годится целиком (пустой, больше предела размера или строк, нет обязательных
 // колонок); ошибки отдельных строк собираются в []RouterImportIssue, остальные строки возвращаются.
 // Ни значения строк, ни пароли в ошибки не попадают. Логин в ячейке пустой или колонки нет — Username пуст (подставит вызывающий).
@@ -114,7 +115,10 @@ func parseRouterRow(rec []string, c routerColumns, seen map[string]bool) (Router
 	if strings.TrimSpace(hostCell) == "" {
 		return issue(ImportHostRequired, "ip: обязательное поле")
 	}
-	host, port, err := ParseHostPort("ip", hostCell)
+	// Порт в ячейке — порт Winbox из таблицы: проверяется как число, но отбрасывается; роутер опрашивается по SSH
+	// на ImportRouterPort.
+	host, _, err := ParseHostPort("ip", hostCell)
+	port := ImportRouterPort
 	if err != nil {
 		code := ImportHostInvalid
 		var fe *FieldError

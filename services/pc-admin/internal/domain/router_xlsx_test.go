@@ -66,14 +66,14 @@ func TestParseRoutersXLSX(t *testing.T) {
 		t.Fatalf("rows=%d issues=%v total=%d", len(rows), issues, total)
 	}
 	r0, r1, r2 := rows[0], rows[1], rows[2]
-	if r0.Name != "Объект 1" || r0.Host != "198.51.100.10" || r0.Port != 52122 || r0.Password.Reveal() != "12345678" || r0.Line != 2 {
+	if r0.Name != "Объект 1" || r0.Host != "198.51.100.10" || r0.Port != ImportRouterPort || r0.Password.Reveal() != "12345678" || r0.Line != 2 {
 		t.Errorf("строка 2: %+v", r0)
 	}
-	if r1.Name != "Объект 2" || r1.Host != "198.51.100.11" || r1.Port != 22 || r1.Password.Reveal() != `pass;word"example` || r1.Line != 3 {
+	if r1.Name != "Объект 2" || r1.Host != "198.51.100.11" || r1.Port != ImportRouterPort || r1.Password.Reveal() != `pass;word"example` || r1.Line != 3 {
 		t.Errorf("строка 3: %+v", r1)
 	}
 	// Пустая строка 4 пропущена, но номера строк остаются листовыми.
-	if r2.Name != "Объект 3" || r2.Port != 2222 || r2.Password.Reveal() != "" || r2.Line != 5 {
+	if r2.Name != "Объект 3" || r2.Port != ImportRouterPort || r2.Password.Reveal() != "" || r2.Line != 5 {
 		t.Errorf("строка 5: %+v", r2)
 	}
 }
@@ -87,7 +87,7 @@ func TestParseRoutersXLSXColumnGapAndOrder(t *testing.T) {
 	if err != nil || len(issues) != 0 || len(got) != 1 {
 		t.Fatalf("err=%v issues=%v rows=%d", err, issues, len(got))
 	}
-	if got[0].Host != "198.51.100.20" || got[0].Port != 2200 || got[0].Password.Reveal() != "secret-example" {
+	if got[0].Host != "198.51.100.20" || got[0].Port != ImportRouterPort || got[0].Password.Reveal() != "secret-example" {
 		t.Errorf("%+v", got[0])
 	}
 }

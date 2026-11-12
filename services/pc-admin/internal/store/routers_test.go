@@ -630,3 +630,43 @@ func TestRouterLoginOnlyChangeUnpausesAuthFailure(t *testing.T) {
 		t.Fatalf("пауза host_key_mismatch после смены логина: %+v %v", r, err)
 	}
 }
+
+// Роутер, заведённый раньше с другим портом (порт Winbox из таблицы), находится по адресу: импорт его не дублирует,
+// а с update переносит на порт импорта и записывает пароль.
+func TestImportRoutersMatchesByHostWhenPortDiffers(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	mustCreateRouter(t, s, newRouter("old1", "203.0.113.1", 62291), "")
+	// Два роутера на одном адресе с разными портами: однозначного совпадения нет — строка создаёт новый.
+	mustCreateRouter(t, s, newRouter("old2a", "203.0.113.2", 62291), "")
+	mustCreateRouter(t, s, newRouter("old2b", "203.0.113.2", 62292), "")
+	rows := []domain.RouterImportRow{
+		importRow(2, "203.0.113.1", domain.ImportRouterPort, rtPwTwo),
+		importRow(3, "203.0.113.2", domain.ImportRouterPort, rtPwTwo),
+	}
+	noAudit := func(domain.RouterImportOutcome) domain.AuditRecord { return routerRec(domain.ActionRouterImport) }
+
+	out, err := s.ImportRouters(ctx, rows, "admin", false, false, t0, idGen(), noAudit)
+	if err != nil || out.Created != 1 || out.Skipped != 1 || out.Updated != 0 {
+		t.Fatalf("без update: %+v %v", out, err)
+	}
+	if r, _ := s.GetRouter(ctx, "old1"); r.Port != 62291 || r.PasswordSet {
+		t.Fatalf("без update роутер тронут: %+v", r)
+	}
+
+	out, err = s.ImportRouters(ctx, rows[:1], "admin", false, true, t0.Add(time.Hour), idGen(), noAudit)
+	if err != nil || out.Created != 0 || out.Updated != 1 {
+		t.Fatalf("с update: %+v %v", out, err)
+	}
+	r, err := s.GetRouter(ctx, "old1")
+	if err != nil || r.Port != domain.ImportRouterPort || !r.PasswordSet || r.State != domain.RouterUnchecked {
+		t.Fatalf("после update: %+v %v", r, err)
+	}
+	if pw, err := s.RouterPassword(ctx, "old1"); err != nil || pw.Reveal() != rtPwTwo {
+		t.Fatalf("пароль: %v", err)
+	}
+	items, _ := s.ListRouters(ctx, RouterFilter{Limit: 10})
+	if len(items) != 4 {
+		t.Fatalf("в реестре %d роутеров, ожидалось 4 (без дублей старого)", len(items))
+	}
+}

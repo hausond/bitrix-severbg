@@ -16,6 +16,8 @@ const (
 	MinRouterPasswordLen = 4
 	// DefaultRouterPort — порт SSH, если не указан.
 	DefaultRouterPort = 22
+	// ImportRouterPort — порт SSH роутеров при импорте файла: порт из колонки «ip» (там порт Winbox) отбрасывается.
+	ImportRouterPort = 52122
 	// MaxRouterBatch — сколько роутеров принимает одна пачка проверок.
 	MaxRouterBatch = 50
 	// MaxRouterImportRows и MaxRouterImportBytes — пределы файла импорта роутеров.

@@ -191,10 +191,10 @@ func TestParseRoutersCSVBasic(t *testing.T) {
 	if err != nil || len(issues) != 0 || total != 3 || len(rows) != 3 {
 		t.Fatalf("%d строк, %d ошибок, всего %d, %v", len(rows), len(issues), total, err)
 	}
-	if rows[0].Line != 2 || rows[0].Name != "Объект example 1" || rows[0].Host != "203.0.113.10" || rows[0].Port != 22 || rows[0].Password.Reveal() != "pw-example-1" || rows[0].Username != "" {
+	if rows[0].Line != 2 || rows[0].Name != "Объект example 1" || rows[0].Host != "203.0.113.10" || rows[0].Port != ImportRouterPort || rows[0].Password.Reveal() != "pw-example-1" || rows[0].Username != "" {
 		t.Fatalf("строка 1: %+v", rows[0])
 	}
-	if rows[1].Port != 2222 || rows[1].Password != "" || rows[1].Line != 3 {
+	if rows[1].Port != ImportRouterPort || rows[1].Password != "" || rows[1].Line != 3 {
 		t.Fatalf("строка 2: %+v", rows[1])
 	}
 	// Заглушка (короче 4 символов) — не ошибка строки: пароль придёт, но не будет годным.
@@ -247,7 +247,7 @@ func TestParseRoutersCSVRowErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[int]string{2: ImportNameRequired, 3: ImportHostRequired, 4: ImportHostInvalid, 5: ImportHostInvalid,
-		6: ImportPortInvalid, 7: ImportPortInvalid, 8: ImportUserInvalid, 9: ImportPassBad, 11: ImportDuplicateInCSV}
+		6: ImportPortInvalid, 7: ImportPortInvalid, 8: ImportUserInvalid, 9: ImportPassBad, 11: ImportDuplicateInCSV, 12: ImportDuplicateInCSV}
 	if len(issues) != len(want) {
 		t.Fatalf("ошибок %d, ожидалось %d: %+v", len(issues), len(want), issues)
 	}
@@ -262,11 +262,11 @@ func TestParseRoutersCSVRowErrors(t *testing.T) {
 			}
 		}
 	}
-	if len(rows) != 3 || total != 12 {
+	if len(rows) != 2 || total != 12 {
 		t.Fatalf("годных %d, всего %d", len(rows), total)
 	}
-	if rows[0].Line != 10 || rows[1].Line != 12 || rows[2].Line != 14 {
-		t.Fatalf("номера строк: %d %d %d", rows[0].Line, rows[1].Line, rows[2].Line)
+	if rows[0].Line != 10 || rows[1].Line != 14 {
+		t.Fatalf("номера строк: %d %d", rows[0].Line, rows[1].Line)
 	}
 }
 
