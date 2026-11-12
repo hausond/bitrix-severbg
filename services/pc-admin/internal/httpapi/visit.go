@@ -223,3 +223,42 @@ func (j jsonResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter)
 
 // VisitApplyOnecBasesBulkResponse пишет ответ.
 func (j jsonResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListRoutersResponse пишет ответ.
+func (j jsonResponse) VisitListRoutersResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCreateRouterResponse пишет ответ.
+func (j jsonResponse) VisitCreateRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRoutersCheckBatchResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersCheckBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitCheckRoutersBatchResponse пишет ответ.
+func (j jsonResponse) VisitCheckRoutersBatchResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitImportRoutersResponse пишет ответ.
+func (j jsonResponse) VisitImportRoutersResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitDeleteRouterResponse пишет ответ.
+func (j jsonResponse) VisitDeleteRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRouterResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitUpdateRouterResponse пишет ответ.
+func (j jsonResponse) VisitUpdateRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCheckRouterResponse пишет ответ.
+func (j jsonResponse) VisitCheckRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitPutRouterCredentialsResponse пишет ответ.
+func (j jsonResponse) VisitPutRouterCredentialsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitAcceptRouterHostKeyResponse пишет ответ.
+func (j jsonResponse) VisitAcceptRouterHostKeyResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}

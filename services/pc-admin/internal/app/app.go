@@ -21,6 +21,8 @@ import (
 	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
+	"bitrix-auto/services/pc-admin/internal/routeros"
+	"bitrix-auto/services/pc-admin/internal/routers"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
@@ -98,9 +100,21 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer stopUpdater()
 
+	// Проверка роутеров MikroTik (шаг 10.18a): только чтение, один вход и три команды print на роутер.
+	rtr, err := routers.New(routers.Options{Store: st,
+		Checker: routeros.New(routeros.Config{DialTimeout: cfg.Routers.DialTimeout, CmdTimeout: cfg.Routers.CmdTimeout,
+			SessionTimeout: cfg.Routers.SessionTimeout}),
+		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log})
+	if err != nil {
+		return err
+	}
+	defer rtr.Close()
+
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
-		LastTick: lastTick, Metrics: reg, Logger: log,
+		Routers: rtr, RouterDefaultUser: cfg.Routers.DefaultUser,
+		RouterCheckTimeout: cfg.Routers.SessionTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
+		LastTick:           lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
 		return err

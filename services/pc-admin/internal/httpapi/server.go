@@ -71,6 +71,18 @@ type Store interface {
 	CountPausedMachines(ctx context.Context) (int, error)
 	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
 	CountLegacyPasswords(ctx context.Context) (int, error)
+	// SecretsEnabled — задан ключ шифрования паролей.
+	SecretsEnabled() bool
+	// Роутеры MikroTik (шаг 10.18a): реестр и учётные данные.
+	CreateRouter(ctx context.Context, r domain.Router, pw domain.Secret, a domain.AuditRecord) error
+	GetRouter(ctx context.Context, id string) (domain.Router, error)
+	ListRouters(ctx context.Context, f store.RouterFilter) ([]domain.Router, error)
+	UpdateRouter(ctx context.Context, id string, p domain.RouterPatch, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	DeleteRouter(ctx context.Context, id string, now time.Time, a domain.AuditRecord) error
+	SetRouterCredentials(ctx context.Context, id string, username *string, pw *domain.Secret, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	AcceptRouterHostKey(ctx context.Context, id, fingerprint string, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	ImportRouters(ctx context.Context, rows []domain.RouterImportRow, defaultUser string, dryRun, update bool, now time.Time,
+		newID func() string, audit func(domain.RouterImportOutcome) domain.AuditRecord) (domain.RouterImportOutcome, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).
@@ -132,8 +144,14 @@ type Options struct {
 	OneCUpdate OneCUpdater
 	// Bases — назначение баз машинам и прописывание общего списка на ПК (шаг 10.17b); nil — функция выключена.
 	Bases Bases
-	Info  Info
-	Auth  *bearer.Authenticator
+	// Routers — проверка связи с роутерами MikroTik (шаг 10.18a); nil — проверки отвечают 501 (реестр работает).
+	Routers Routers
+	// RouterDefaultUser — логин роутера по умолчанию (PC_ADMIN_ROUTER_DEFAULT_USER); пусто — admin.
+	RouterDefaultUser string
+	// RouterCheckTimeout — срок одной проверки роутера целиком; 0 — 90 с.
+	RouterCheckTimeout time.Duration
+	Info               Info
+	Auth               *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
@@ -179,6 +197,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.OneCUpdate == nil {
 		o.OneCUpdate = disabledUpdater{}
+	}
+	if o.Routers == nil {
+		o.Routers = disabledRouters{}
 	}
 	if o.Now == nil {
 		o.Now = time.Now

@@ -136,6 +136,8 @@ type Config struct {
 	Secrets *secretbox.Box
 	// OneC — эталон версий 1С на SMB-обменке (шаг 10.16a); не настроено — функция выключена.
 	OneC OneC
+	// Routers — проверка роутеров MikroTik (шаг 10.18a).
+	Routers Routers
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -185,6 +187,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.OneC, err = LoadOneC(getenv); err != nil {
+		return Config{}, err
+	}
+	if c.Routers, err = LoadRouters(getenv); err != nil {
 		return Config{}, err
 	}
 	if err := c.validate(); err != nil {
@@ -341,6 +346,9 @@ func (c Config) validate() error {
 		return err
 	}
 	if err := c.OneC.Validate(); err != nil {
+		return err
+	}
+	if err := c.Routers.Validate(); err != nil {
 		return err
 	}
 	return c.Poll.validate(c.SSH.Concurrency)

@@ -33,6 +33,8 @@ type fixture struct {
 	reg   *metrics.Registry
 	// bases — прописывание баз 1С (при fixtureOpts.withBases).
 	bases *onecbases.Service
+	// rt — поддельный парк роутеров MikroTik (nil при fixtureOpts.noRouters).
+	rt *routerFixture
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureOpts(t, fixtureOpts{}) }

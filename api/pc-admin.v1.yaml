@@ -43,6 +43,13 @@ info:
     сервис один раз считает для каждой эталонной версии. Первый же отказ учётной записи обменки с любой машины
     останавливает все обновления и автопроверки до ручной проверки обменки (`POST /v1/onec/check`).
 
+    **Роутеры MikroTik (шаг 10.18a).** Отдельный реестр (`/v1/routers`), не смешанный с машинами: адрес, порт SSH,
+    логин и пароль каждого роутера, проверка связи — один SSH-вход и три команды чтения (`print`), записи на роутерах нет.
+    Пароль хранится только шифрованно (тот же ключ, что у паролей машин), API его не отдаёт никогда. Типовая настройка
+    MikroTik блокирует адрес после нескольких неверных входов, поэтому: роутеры без пароля не опрашиваются никогда, первая
+    же ошибка входа ставит роутер на паузу без повторов, минимальный интервал между попытками, один сеанс на роутер,
+    пачка останавливается после двух ошибок входа подряд. Сбор подключённых устройств и автоопрос — следующие шаги.
+
     **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
     (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
     молчаливого перехода между способами нет. Отпечаток ключа хоста запоминается при первом подключении
@@ -96,6 +103,8 @@ tags:
     description: Этап д — скан сети (пока 501).
   - name: files
     description: Этап е — индекс файлов (пока 501).
+  - name: routers
+    description: Шаг 10.18a — реестр роутеров MikroTik, учётные данные и проверка связи (только чтение с роутеров).
 
 paths:
   /healthz:
@@ -2525,6 +2534,433 @@ paths:
         "501":
           $ref: "#/components/responses/NotImplemented"
 
+  /v1/routers:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: listRouters
+      summary: Список роутеров MikroTik
+      description: |
+        Реестр роутеров по возрастанию `id`. Пароля в ответах не бывает никогда — только `password_state`
+        (`none`|`set`). `host` и `port` — данные для администратора. Поиск `q` — подстрока в `name` и `host`
+        (без учёта регистра).
+      parameters:
+        - name: state
+          in: query
+          description: Только роутеры в этом состоянии.
+          schema:
+            $ref: "#/components/schemas/RouterState"
+        - name: q
+          in: query
+          description: Подстрока в названии объекта или адресе.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница списка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [routers]
+      operationId: createRouter
+      summary: Добавить роутер
+      description: |
+        Пара `host`+`port` уникальна: повтор — `409 duplicate_router`. Пароль короче 4 символов или пустой не
+        сохраняется: роутер получает состояние `no_password` и не опрашивается никогда. Пароль без ключа шифрования
+        сервиса — `503 secrets_not_configured`. К роутеру запрос не подключается.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterCreate"
+      responses:
+        "201":
+          description: Роутер добавлен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Router"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
+  /v1/routers/import:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: importRouters
+      summary: Импорт роутеров из CSV
+      description: |
+        Тело — CSV в UTF-8 (с BOM или без) с заголовком, до 256 КиБ и 500 строк данных; разделитель `;` или `,`
+        (определяется по заголовку). Заголовки без учёта регистра и пробелов: адрес объекта — `Адрес`/`name`/`address`;
+        хост — `ip`/`host` (значение `host:port` или `host`; порт по умолчанию 22); пароль — `Пароль`/`password`;
+        необязательный логин — `Логин`/`username`. Колонка `Статус` и прочие игнорируются. Строка с ошибкой пропускается,
+        остальные применяются (при `dry_run=true` — только проверяются и ничего не пишется). Существующая пара
+        `host`+`port` пропускается; с `update=true` обновляются название и учётные данные. Отчёт — по **номерам**
+        строк с кодом, без значений и паролей. Пароль короче 4 символов (заглушка) — роутер `no_password`.
+        Пароли без ключа шифрования сервиса — `503 secrets_not_configured` (при `dry_run` ключ не нужен).
+      parameters:
+        - name: dry_run
+          in: query
+          description: Только разобрать файл и показать отчёт, ничего не записывая.
+          schema:
+            type: boolean
+            default: false
+        - name: update
+          in: query
+          description: Обновлять название и учётные данные уже существующих роутеров.
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Итог импорта.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterImportResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
+  /v1/routers/check:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: getRoutersCheckBatch
+      summary: Состояние последней пачки проверок
+      description: |
+        Идёт ли пачка и чем закончилась последняя (число проверенных, пропущенных, причина остановки). Прогресс по
+        каждому роутеру — в `state` и `last_attempt_at` списка. Пачек с запуска сервиса не было — `running=false`
+        и нули.
+      responses:
+        "200":
+          description: Состояние пачки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [routers]
+      operationId: checkRoutersBatch
+      summary: Проверить связь с несколькими роутерами (пачка)
+      description: |
+        До 50 `ids`. `202`: пачка идёт в фоне, роутеры — по одному, по порядку. Роутеры в паузе и без пароля
+        пропускаются, как и те, которые опрашивали позже, чем `PC_ADMIN_ROUTER_MIN_INTERVAL` назад. Пачка
+        останавливается после **двух** ошибок входа (`auth_failed`) подряд: остальным ничего не отправляется.
+        Пока пачка идёт, повторный запуск — `409 batch_in_progress`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterBatchRequest"
+      responses:
+        "202":
+          description: Пачка принята.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: getRouter
+      summary: Роутер
+      responses:
+        "200":
+          description: Роутер.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Router"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+    patch:
+      tags: [routers]
+      operationId: updateRouter
+      summary: Изменить роутер
+      description: |
+        Меняются название, адрес, порт и флаг `legacy_ssh`. Смена адреса или порта сбрасывает запомненный отпечаток
+        ключа хоста (это, возможно, другой роутер) и снимает паузу `host_key_mismatch`; пауза `auth_failed` остаётся:
+        её снимает только смена учётных данных.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterPatch"
+      responses:
+        "200":
+          description: Роутер изменён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Router"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+    delete:
+      tags: [routers]
+      operationId: deleteRouter
+      summary: Удалить роутер
+      description: Удаляет запись реестра (вместе с шифрованным паролем). На самом роутере ничего не меняется.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "204":
+          description: Роутер удалён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/credentials:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    put:
+      tags: [routers]
+      operationId: putRouterCredentials
+      summary: Задать учётные данные роутера
+      description: |
+        Только запись: пароль принимается и никогда не возвращается (нет и `GET`, отдающего его). Смена снимает
+        паузу `auth_failed` и ставит состояние `unchecked`; пароль короче 4 символов или пустой не сохраняется (старый
+        стирается), состояние — `no_password`. Логин необязателен: нет — прежний. Без ключа шифрования —
+        `503 secrets_not_configured`. К роутеру запрос не подключается.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterCredentials"
+      responses:
+        "200":
+          description: Учётные данные заданы; в ответе роутер без пароля.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Router"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
+  /v1/routers/{router_id}/check:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: checkRouter
+      summary: Проверить связь с роутером (только чтение)
+      description: |
+        Один SSH-вход без pty и три команды чтения из жёсткого списка (`/system identity print`,
+        `/system resource print`, `/system routerboard print`; последняя может отсутствовать на CHR/x86). Запись на
+        роутере невозможна. Защиты от блокировки адреса на роутере: без пароля — никогда не подключается; роутер в
+        паузе — `409 router_paused`; чаще раза в `PC_ADMIN_ROUTER_MIN_INTERVAL` — `429 too_soon` с `Retry-After`; один
+        сеанс на роутер — иначе `409 check_in_progress`. Первая же ошибка входа ставит роутер на паузу без повторов.
+        Итог проверки (в том числе неудачной) — `200` с `outcome`; таймаут — `504 ssh_timeout`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Итог проверки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterCheckResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/host-key/accept:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: acceptRouterHostKey
+      summary: Принять новый отпечаток ключа роутера
+      description: |
+        Для роутера в паузе `host_key_mismatch`: `fingerprint` должен совпадать с отпечатком, который роутер предъявил
+        при проверке (`host_key_pending`). Подключения к роутеру нет; следующая проверка сверяется с принятым отпечатком.
+        Снимает паузу `host_key_mismatch`. Нет ожидающего отпечатка — `409 conflict`, не совпал — `400`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterHostKeyAccept"
+      responses:
+        "200":
+          description: Отпечаток принят.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Router"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2593,6 +3029,15 @@ components:
         type: string
         minLength: 1
         maxLength: 200
+
+    RouterID:
+      name: router_id
+      in: path
+      required: true
+      description: Идентификатор роутера в реестре (UUIDv7).
+      schema:
+        type: string
+        format: uuid
 
   headers:
     RequestID:
@@ -2762,6 +3207,92 @@ components:
             status: 501
             code: not_implemented
             detail: "состояние ПК появится на этапе а"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+
+    RouterNotFound:
+      description: Роутер не найден (`router_not_found`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Роутер не найден
+            status: 404
+            code: router_not_found
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    RouterConflict:
+      description: |
+        Конфликт состояния. Код `code`: `router_paused` (роутер на паузе — снимается сменой учётных данных или принятием
+        отпечатка), `duplicate_router` (такая пара адрес+порт уже есть), `check_in_progress` (проверка этого роутера
+        уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
+        другим телом, нет ожидающего отпечатка).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Роутер на паузе
+            status: 409
+            code: router_paused
+            detail: "роутер не опрашивается: обновите пароль или примите ключ"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    SecretsNotConfigured:
+      description: "Ключ шифрования паролей не задан (`secrets_not_configured`): операции с учётными данными недоступны."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Хранение паролей не настроено
+            status: 503
+            code: secrets_not_configured
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    TooSoon:
+      description: Роутер опрашивали слишком недавно (`too_soon`); заголовок `Retry-After` — через сколько секунд можно повторить.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        Retry-After:
+          description: Секунд до следующей разрешённой проверки.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Слишком часто
+            status: 429
+            code: too_soon
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    SSHTimeout:
+      description: Роутер не ответил в срок (`ssh_timeout`); состояние роутера — `unreachable`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Роутер не ответил в срок
+            status: 504
+            code: ssh_timeout
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
 
   schemas:
@@ -4931,3 +5462,302 @@ components:
         folder:
           type: string
           maxLength: 100
+    RouterState:
+      type: string
+      description: |
+        Одно из: `unchecked`, `ok`, `unreachable`, `paused`, `no_password`. `unchecked` — не проверялся; `ok` — последняя проверка удалась; `unreachable` — последняя проверка не удалась
+        (нет связи, рукопожатие, команда); `paused` — роутер не опрашивается (см. `paused_reason`); `no_password` —
+        пароля нет, роутер не опрашивается никогда.
+    RouterPauseReason:
+      type: string
+      description: Одно из `auth_failed`, `host_key_mismatch`.
+    RouterErrorCode:
+      type: string
+      description: Одно из `timeout`, `refused`, `handshake`, `auth_failed`, `host_key_mismatch`, `command_failed`, `output_too_large`, `secrets_unavailable`.
+    Router:
+      type: object
+      required: [id, name, host, port, username, password_state, credentials_updated_at, legacy_ssh, state, paused_reason,
+        host_key_fingerprint, host_key_pending, last_attempt_at, last_ok_at, last_error_code, last_error_detail, identity,
+        board_name, model, ros_version, uptime_seconds, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Название или адрес объекта (не имя человека).
+        host:
+          type: string
+          description: Публичный IPv4 роутера (данные для администратора).
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        username:
+          type: string
+        password_state:
+          type: string
+          description: Задан ли пароль (`none` или `set`). Самого пароля API не отдаёт никогда.
+        credentials_updated_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        legacy_ssh:
+          type: boolean
+          description: Разрешены устаревшие алгоритмы SSH (для старых версий RouterOS).
+        state:
+          $ref: "#/components/schemas/RouterState"
+        paused_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+        host_key_fingerprint:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Запомненный отпечаток ключа хоста (`SHA256:…`).
+        host_key_pending:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Новый отпечаток, который роутер предъявил при несовпадении (ждёт принятия).
+        last_attempt_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        last_ok_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        last_error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        last_error_detail:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: |
+            Причина ошибки рукопожатия из библиотеки SSH (перечень алгоритмов), только для `handshake`; адреса и секретов в
+            тексте нет.
+        identity:
+          type: [string, "null"]
+          x-go-type: "*string"
+        board_name:
+          type: [string, "null"]
+          x-go-type: "*string"
+        model:
+          type: [string, "null"]
+          x-go-type: "*string"
+        ros_version:
+          type: [string, "null"]
+          x-go-type: "*string"
+        uptime_seconds:
+          type: [integer, "null"]
+          x-go-type: "*int"
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RouterList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Router"
+        next_cursor:
+          type: string
+    RouterCreate:
+      type: object
+      required: [name, host]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Название или адрес объекта, не имя человека.
+        host:
+          type: string
+          description: IPv4 (не 0.0.0.0/8, не link-local, не multicast, не широковещательный; loopback допускается).
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 22
+        username:
+          type: string
+          maxLength: 64
+          description: Логин; нет — `PC_ADMIN_ROUTER_DEFAULT_USER`.
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+          description: Пароль (только запись). Короче 4 символов — не сохраняется, роутер `no_password`.
+    RouterPatch:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        host:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        legacy_ssh:
+          type: boolean
+    RouterCredentials:
+      type: object
+      required: [password]
+      properties:
+        username:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 128
+          description: Пароль (только запись). Пустой или короче 4 символов — старый стирается, состояние `no_password`.
+    RouterHostKeyAccept:
+      type: object
+      required: [fingerprint]
+      properties:
+        fingerprint:
+          type: string
+          pattern: "^SHA256:[A-Za-z0-9+/]{43}$"
+          description: Отпечаток из ответа проверки (`host_key_pending`).
+    RouterImportResult:
+      type: object
+      required: [dry_run, rows, created, updated, skipped, errors]
+      properties:
+        dry_run:
+          type: boolean
+        rows:
+          type: integer
+          minimum: 0
+          description: Строк данных в файле.
+        created:
+          type: integer
+          minimum: 0
+        updated:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+          description: Пропущено, потому что пара адрес+порт уже есть (и `update=false`).
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterImportError"
+    RouterImportError:
+      type: object
+      required: [line, code]
+      properties:
+        line:
+          type: integer
+          minimum: 1
+          description: Номер строки файла (заголовок — строка 1).
+        code:
+          type: string
+          description: Код ошибки строки (`bad_csv`, `name_required`, `name_invalid`, `host_required`, `host_invalid`, `port_invalid`, `username_invalid`, `password_invalid`, `duplicate_in_file`).
+        reason:
+          type: string
+          description: Что не так, без значений строки.
+    RouterBatchRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+    RouterBatchAccepted:
+      type: object
+      required: [accepted, skipped_paused, skipped_no_password, skipped_too_soon]
+      properties:
+        accepted:
+          type: integer
+          minimum: 0
+          description: Сколько роутеров будет проверено.
+        skipped_paused:
+          type: integer
+          minimum: 0
+        skipped_no_password:
+          type: integer
+          minimum: 0
+        skipped_too_soon:
+          type: integer
+          minimum: 0
+    RouterBatchStatus:
+      type: object
+      required: [running, total, checked, ok, failed, skipped, stopped_reason, started_at, finished_at]
+      properties:
+        running:
+          type: boolean
+        total:
+          type: integer
+          minimum: 0
+        checked:
+          type: integer
+          minimum: 0
+        ok:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+          description: Не проверено после остановки пачки (ничего не отправлялось).
+        stopped_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+        started_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+    RouterCheckResult:
+      type: object
+      required: [outcome, state, error_code, error_detail, identity, model, ros_version, uptime_seconds, fingerprint]
+      properties:
+        outcome:
+          type: string
+          description: Итог проверки, `ok` или `failed`.
+        state:
+          $ref: "#/components/schemas/RouterState"
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        error_detail:
+          type: [string, "null"]
+          x-go-type: "*string"
+        identity:
+          type: [string, "null"]
+          x-go-type: "*string"
+        model:
+          type: [string, "null"]
+          x-go-type: "*string"
+        ros_version:
+          type: [string, "null"]
+          x-go-type: "*string"
+        uptime_seconds:
+          type: [integer, "null"]
+          x-go-type: "*int"
+          minimum: 0
+        fingerprint:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Отпечаток ключа хоста, если он запомнен этой проверкой (TOFU) или не совпал с запомненным.

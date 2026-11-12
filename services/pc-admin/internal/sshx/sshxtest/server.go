@@ -41,6 +41,8 @@ type Options struct {
 	// HostKey — ключ хоста; nil — создаётся новый ed25519.
 	HostKey ssh.Signer
 	Handler Handler
+	// Configure — правка настроек сервера до запуска (например, ограничить набор шифров или обмена ключами).
+	Configure func(*ssh.ServerConfig)
 }
 
 // Server — поддельный SSH-сервер.
@@ -88,6 +90,9 @@ func NewServer(t testing.TB, opts Options) *Server {
 			}
 			return nil, errors.New("ключ не разрешён")
 		},
+	}
+	if opts.Configure != nil {
+		opts.Configure(s.cfg)
 	}
 	s.cfg.AddHostKey(opts.HostKey)
 	s.wg.Add(1)
