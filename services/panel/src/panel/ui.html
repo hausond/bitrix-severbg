@@ -1749,7 +1749,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <span class="sp"></span>
         <span class="mut" id="pc-rt-info"></span>
         <button class="sm" onclick="rtOpenForm('')">Добавить</button>
-        <button class="sec sm" onclick="document.getElementById('pc-rt-file').click()" title="Колонки: «Адрес», «ip» (адрес:порт), «Пароль»; «Логин» — по желанию. Файл — книга Excel (.xlsx, первый лист) или CSV.">Импорт CSV / Excel</button>
+        <button class="sec sm" onclick="document.getElementById('pc-rt-file').click()" title="Колонки: «Адрес», «ip» (порт Winbox в ячейке отбрасывается, SSH — порт 52122), «Пароль»; «Логин» — по желанию. Файл — книга Excel (.xlsx, первый лист) или CSV.">Импорт CSV / Excel</button>
         <input type="file" id="pc-rt-file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="rtImportFile(this)">
         <button class="sec sm" id="pc-rt-check-sel" onclick="rtCheckSelected()">Проверить выбранные</button>
         <button class="sec sm" id="pc-rt-collect-sel">Собрать с выбранных</button>
