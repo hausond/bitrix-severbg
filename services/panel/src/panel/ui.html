@@ -1757,6 +1757,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       </div>
       <div class="hint" id="pc-rt-batch" style="display:none"></div>
       <div class="hint" id="pc-rt-cbatch" style="display:none"></div>
+      <div class="hint" id="pc-rt-notice" style="display:none"></div>
       <div class="tablebox">
         <table>
           <thead>
@@ -4409,6 +4410,40 @@ function rtCloseModal(){
   rtEl('pcModalBox').textContent='';
 }
 
+/* Ожидаемые отказы (роутер опрашивали недавно, пачка уже идёт, пауза) показываются строкой над таблицей и
+   гаснут сами: окно с кнопкой «OK» на каждый такой случай только мешает. Остальные ошибки — окном, как раньше. */
+const RT_SOFT={too_soon:1,collect_in_progress:1,check_in_progress:1,batch_in_progress:1,router_paused:1,router_no_password:1};
+const RT_COOLDOWN_MS=60000;
+let RT_NOTICE_TIMER=null;
+function rtNotice(text){
+  const box=rtEl('pc-rt-notice');
+  if(!box)return;
+  box.textContent=text;
+  box.style.display='block';
+  clearTimeout(RT_NOTICE_TIMER);
+  RT_NOTICE_TIMER=setTimeout(()=>{box.style.display='none'},10000);
+}
+async function rtCall(url,opt){
+  let res;
+  try{res=await j(url,opt)}catch(e){return null}
+  if(res&&res.status&&res.status>=400&&res.code){
+    const text=(res.title||'Ошибка')+(res.detail&&res.detail!==res.title?'. '+res.detail:'');
+    if(RT_SOFT[res.code])rtNotice('⚠️ '+text);
+    else alert('⚠️ '+text);
+    return null;
+  }
+  return res;
+}
+/* Кнопки роутера, который только что опрашивали, неактивны до конца минимального интервала. */
+function rtCooldown(r,buttons,already){
+  if(already||!r.last_attempt_at)return;
+  const left=RT_COOLDOWN_MS-(Date.now()-new Date(r.last_attempt_at).getTime());
+  if(left<=0||left>RT_COOLDOWN_MS)return;
+  const saved=buttons.map(b=>b.title);
+  buttons.forEach(b=>{b.disabled=true;b.title='Роутер опрашивали недавно: повторите через минуту'});
+  setTimeout(()=>buttons.forEach((b,i)=>{b.disabled=false;b.title=saved[i]}),left+500);
+}
+
 async function rtLoad(silent){
   if(RT_LOADING)return;
   RT_LOADING=true;
@@ -4499,6 +4534,7 @@ function rtRender(){
     actBox.appendChild(rtButton('Изменить',()=>rtOpenForm(r.id)));
     const bCol=rtButton('Собрать устройства',b=>rtCollectOne(b,r),'sec sm',noCheck?'Роутер на паузе или без пароля: сначала задайте пароль':'Один вход по SSH, только команды чтения');
     bCol.disabled=noCheck;
+    rtCooldown(r,[bCheck,bCol],noCheck);
     actBox.appendChild(bCol);
     actBox.appendChild(rtButton('Устройства',()=>rtOpenDevices(r),'sec sm','Показать сохранённый снимок'));
     if(r.host_key_pending)actBox.appendChild(rtButton('Принять ключ',()=>rtOpenAcceptKey(r)));
@@ -4518,7 +4554,7 @@ function rtCheckFailText(res){
 }
 
 async function rtCheckOne(btn,r){
-  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/check',{method:'POST'},false));
+  const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/check',{method:'POST'}));
   await rtLoad(true);
   if(res&&res.outcome!=='ok')alert(rtCheckFailText(res));
 }
@@ -4545,7 +4581,7 @@ function rtCheckSelected(){
   rtEl('pc-rt-m-ok').addEventListener('change',e=>{rtEl('pc-rt-m-go').disabled=!e.target.checked});
   rtEl('pc-rt-m-go').addEventListener('click',async b=>{
     const btn=rtEl('pc-rt-m-go');
-    const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/check',
+    const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/check',
       {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})},false));
     if(!res)return;
     rtCloseModal();
@@ -4830,7 +4866,7 @@ function rtCollectCell(r){
 }
 
 async function rtCollectOne(btn,r){
-  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/collect',{method:'POST'},false));
+  const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/collect',{method:'POST'}));
   await rtLoad(true);
   if(!res)return;
   if(res.result!=='ok')alert(rtCollectFailText(res));
@@ -4873,7 +4909,7 @@ function rtCollectSelected(){
   rtEl('pc-rt-m-ok').addEventListener('change',e=>{rtEl('pc-rt-m-go').disabled=!e.target.checked});
   rtEl('pc-rt-m-go').addEventListener('click',async()=>{
     const btn=rtEl('pc-rt-m-go');
-    const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/collect',
+    const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/collect',
       {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})},false));
     if(!res)return;
     rtCloseModal();

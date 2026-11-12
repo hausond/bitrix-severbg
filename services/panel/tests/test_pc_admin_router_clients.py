@@ -338,3 +338,14 @@ def test_ui_devices_are_rendered_as_text_only() -> None:
 def test_ui_device_search_requires_min_length_before_request() -> None:
     block = _block()
     assert "fragmentTooShort" in block or "pcRtQueryOk" in block
+
+
+def test_ui_soft_refusals_do_not_use_blocking_alert() -> None:
+    """Ожидаемые отказы (слишком рано, пачка идёт, пауза) — строка над таблицей, а не окно alert."""
+    ui = _ui()
+    block = _block()
+    assert 'id="pc-rt-notice"' in ui
+    assert "async function rtCall(" in block and "too_soon" in block and "rtCooldown(" in block
+    # одиночные и пакетные действия идут через rtCall, а не через pcCall с окном
+    for url in ("/check'", "/collect'", "routers/check'", "routers/collect'"):
+        assert f"pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'{url}" not in block
