@@ -314,6 +314,13 @@ const (
 	Winget SoftwareInstallSpecSource = "winget"
 )
 
+// Defines values for ClientSource.
+const (
+	ClientSourceArp    ClientSource = "arp"
+	ClientSourceBridge ClientSource = "bridge"
+	ClientSourceDhcp   ClientSource = "dhcp"
+)
+
 // Defines values for ListFirewallRulesParamsDirection.
 const (
 	Inbound  ListFirewallRulesParamsDirection = "inbound"
@@ -343,6 +350,20 @@ const (
 const (
 	Tcp SearchPortsParamsProto = "tcp"
 	Udp SearchPortsParamsProto = "udp"
+)
+
+// Defines values for SearchRouterClientsParamsSource.
+const (
+	SearchRouterClientsParamsSourceArp    SearchRouterClientsParamsSource = "arp"
+	SearchRouterClientsParamsSourceBridge SearchRouterClientsParamsSource = "bridge"
+	SearchRouterClientsParamsSourceDhcp   SearchRouterClientsParamsSource = "dhcp"
+)
+
+// Defines values for ListRouterClientsParamsSource.
+const (
+	Arp    ListRouterClientsParamsSource = "arp"
+	Bridge ListRouterClientsParamsSource = "bridge"
+	Dhcp   ListRouterClientsParamsSource = "dhcp"
 )
 
 // AuditEntry defines model for AuditEntry.
@@ -1672,7 +1693,14 @@ type RefreshStarted struct {
 
 // Router defines model for Router.
 type Router struct {
-	BoardName            *string   `json:"board_name"`
+	ActiveClientsCount int     `json:"active_clients_count"`
+	BoardName          *string `json:"board_name"`
+
+	// ClientsCount Устройств в последнем снимке (шаг 10.18b; без собственных интерфейсов роутера). 0 — сборов не было.
+	ClientsCount int `json:"clients_count"`
+
+	// CollectResult Итог последнего прогона сбора — `ok`, `partial`, `failed`; `null` — сборов не было.
+	CollectResult        *string   `json:"collect_result"`
 	CreatedAt            time.Time `json:"created_at"`
 	CredentialsUpdatedAt *string   `json:"credentials_updated_at"`
 
@@ -1687,7 +1715,10 @@ type Router struct {
 	Id             openapi_types.UUID `json:"id"`
 	Identity       *string            `json:"identity"`
 	LastAttemptAt  *string            `json:"last_attempt_at"`
-	LastErrorCode  *string            `json:"last_error_code"`
+
+	// LastCollectedAt Когда закончился последний прогон сбора (любой результат); `null` — сборов не было.
+	LastCollectedAt *string `json:"last_collected_at"`
+	LastErrorCode   *string `json:"last_error_code"`
 
 	// LastErrorDetail Причина ошибки рукопожатия из библиотеки SSH (перечень алгоритмов), только для `handshake`; адреса и секретов в
 	// тексте нет.
@@ -1699,7 +1730,8 @@ type Router struct {
 	Model     *string `json:"model"`
 
 	// Name Название или адрес объекта (не имя человека).
-	Name string `json:"name"`
+	Name           string `json:"name"`
+	NeighborsCount int    `json:"neighbors_count"`
 
 	// PasswordState Задан ли пароль (`none` или `set`). Самого пароля API не отдаёт никогда.
 	PasswordState string  `json:"password_state"`
@@ -1735,8 +1767,11 @@ type RouterBatchStatus struct {
 	Checked    int     `json:"checked"`
 	Failed     int     `json:"failed"`
 	FinishedAt *string `json:"finished_at"`
-	Ok         int     `json:"ok"`
-	Running    bool    `json:"running"`
+
+	// Kind Вид пачки — `check` (проверка связи) или `collect` (сбор устройств).
+	Kind    *string `json:"kind,omitempty"`
+	Ok      int     `json:"ok"`
+	Running bool    `json:"running"`
 
 	// Skipped Не проверено после остановки пачки (ничего не отправлялось).
 	Skipped       int     `json:"skipped"`
@@ -1764,6 +1799,182 @@ type RouterCheckResult struct {
 	// пароля нет, роутер не опрашивается никогда.
 	State         RouterState `json:"state"`
 	UptimeSeconds *int        `json:"uptime_seconds"`
+}
+
+// RouterClient Устройство за роутером, объединённое по MAC из DHCP-аренд, ARP и хостов моста. **Активность — эвристика:**
+// `active = true`, если выполняется любое из условий (отключённые записи не считаются): ARP-запись complete и
+// не failed/incomplete/invalid; MAC виден в хостах моста и это не собственный интерфейс роутера; DHCP-аренда
+// `bound`, а `last-seen` свежее `PC_ADMIN_ROUTER_ACTIVE_WINDOW` (15 минут по умолчанию).
+type RouterClient struct {
+	Active bool `json:"active"`
+
+	// ArpAddress IP из ARP (показывается в первую очередь).
+	ArpAddress  *string `json:"arp_address"`
+	ArpStatus   *string `json:"arp_status"`
+	DhcpDynamic bool    `json:"dhcp_dynamic"`
+	DhcpStatus  *string `json:"dhcp_status"`
+
+	// FirstSeenAt Когда мы впервые увидели этот MAC на этом роутере.
+	FirstSeenAt time.Time `json:"first_seen_at"`
+
+	// Hostname Имя хоста из DHCP (недоверенная строка из сети; бывают ФИО). `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
+	Hostname *string `json:"hostname"`
+
+	// Interface Порт или интерфейс — из хоста моста, иначе из ARP.
+	Interface *string `json:"interface"`
+
+	// IpMismatch Адрес аренды и адрес ARP различаются.
+	IpMismatch bool `json:"ip_mismatch"`
+
+	// IsRouterInterface Собственный интерфейс роутера (хост моста с флагом local).
+	IsRouterInterface bool      `json:"is_router_interface"`
+	LastCollectedAt   time.Time `json:"last_collected_at"`
+
+	// LastSeenRouter Поле `last-seen` аренды как вернул роутер (`3s`, `never`, …).
+	LastSeenRouter *string `json:"last_seen_router"`
+
+	// LeaseAddress IP из DHCP-аренды.
+	LeaseAddress *string `json:"lease_address"`
+
+	// Mac MAC в виде `AA:BB:CC:DD:EE:FF`.
+	Mac string `json:"mac"`
+
+	// Sources В каких источниках устройство видно (`dhcp`, `arp`, `bridge`).
+	Sources []string `json:"sources"`
+	Vid     *int     `json:"vid"`
+}
+
+// RouterClientHit defines model for RouterClientHit.
+type RouterClientHit struct {
+	Active bool `json:"active"`
+
+	// ArpAddress IP из ARP (показывается в первую очередь).
+	ArpAddress  *string `json:"arp_address"`
+	ArpStatus   *string `json:"arp_status"`
+	DhcpDynamic bool    `json:"dhcp_dynamic"`
+	DhcpStatus  *string `json:"dhcp_status"`
+
+	// FirstSeenAt Когда мы впервые увидели этот MAC на этом роутере.
+	FirstSeenAt time.Time `json:"first_seen_at"`
+
+	// Hostname Имя хоста из DHCP (недоверенная строка из сети; бывают ФИО). `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
+	Hostname *string `json:"hostname"`
+
+	// Interface Порт или интерфейс — из хоста моста, иначе из ARP.
+	Interface *string `json:"interface"`
+
+	// IpMismatch Адрес аренды и адрес ARP различаются.
+	IpMismatch bool `json:"ip_mismatch"`
+
+	// IsRouterInterface Собственный интерфейс роутера (хост моста с флагом local).
+	IsRouterInterface bool      `json:"is_router_interface"`
+	LastCollectedAt   time.Time `json:"last_collected_at"`
+
+	// LastSeenRouter Поле `last-seen` аренды как вернул роутер (`3s`, `never`, …).
+	LastSeenRouter *string `json:"last_seen_router"`
+
+	// LeaseAddress IP из DHCP-аренды.
+	LeaseAddress *string `json:"lease_address"`
+
+	// Mac MAC в виде `AA:BB:CC:DD:EE:FF`.
+	Mac      string             `json:"mac"`
+	RouterId openapi_types.UUID `json:"router_id"`
+
+	// RouterName Название объекта роутера.
+	RouterName string `json:"router_name"`
+
+	// Sources В каких источниках устройство видно (`dhcp`, `arp`, `bridge`).
+	Sources []string `json:"sources"`
+	Vid     *int     `json:"vid"`
+}
+
+// RouterClientHitList defines model for RouterClientHitList.
+type RouterClientHitList struct {
+	Items      []RouterClientHit `json:"items"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+}
+
+// RouterClientList defines model for RouterClientList.
+type RouterClientList struct {
+	Items      []RouterClient `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
+// RouterCollectResult defines model for RouterCollectResult.
+type RouterCollectResult struct {
+	ActiveClients int `json:"active_clients"`
+
+	// Clients Устройств в снимке (без собственных интерфейсов роутера).
+	Clients     int       `json:"clients"`
+	CollectedAt time.Time `json:"collected_at"`
+
+	// ErrorCode Код ошибки подключения (`RouterErrorCode`) при `failed`.
+	ErrorCode   *string `json:"error_code"`
+	ErrorDetail *string `json:"error_detail"`
+
+	// Fingerprint Отпечаток ключа хоста, если он запомнен этим сбором (TOFU) или не совпал с запомненным.
+	Fingerprint  *string `json:"fingerprint"`
+	Identity     *string `json:"identity"`
+	Model        *string `json:"model"`
+	Neighbors    int     `json:"neighbors"`
+	ParseSkipped int     `json:"parse_skipped"`
+
+	// Result `ok` — все источники отработали, снимок заменён; `partial` — часть источников упала, прежний снимок цел;
+	// `failed` — подключение или вход не удались, либо не отработал ни один источник; прежний снимок цел.
+	Result           string                `json:"result"`
+	RosVersion       *string               `json:"ros_version"`
+	SnapshotReplaced bool                  `json:"snapshot_replaced"`
+	Sources          []RouterCollectSource `json:"sources"`
+
+	// State Одно из: `unchecked`, `ok`, `unreachable`, `paused`, `no_password`. `unchecked` — не проверялся; `ok` — последняя проверка удалась; `unreachable` — последняя проверка не удалась
+	// (нет связи, рукопожатие, команда); `paused` — роутер не опрашивается (см. `paused_reason`); `no_password` —
+	// пароля нет, роутер не опрашивается никогда.
+	State RouterState `json:"state"`
+
+	// Truncated Устройств больше `PC_ADMIN_ROUTER_MAX_CLIENTS` — лишние отброшены.
+	Truncated     bool `json:"truncated"`
+	UptimeSeconds *int `json:"uptime_seconds"`
+}
+
+// RouterCollectSource defines model for RouterCollectSource.
+type RouterCollectSource struct {
+	// ErrorCode Для `failed` — `timeout`, `command_failed`, `output_too_large`.
+	ErrorCode *string `json:"error_code"`
+
+	// ParseSkipped Сколько строк не удалось разобрать (содержимое нигде не сохраняется).
+	ParseSkipped int `json:"parse_skipped"`
+
+	// Records Сколько записей разобрано.
+	Records int `json:"records"`
+
+	// Source Источник — `dhcp`, `arp`, `bridge` или `neighbor`.
+	Source string `json:"source"`
+
+	// Status `ok` — отработал (пустой ответ — тоже `ok`); `unavailable` — роутер не знает такой команды, источник пуст, это
+	// не ошибка; `failed` — настоящая ошибка (таймаут, обрыв, слишком большой вывод, отказ в правах).
+	Status string `json:"status"`
+}
+
+// RouterCollectStatus defines model for RouterCollectStatus.
+type RouterCollectStatus struct {
+	ActiveClients int `json:"active_clients"`
+
+	// Clients Устройств в снимке (без собственных интерфейсов роутера).
+	Clients      int     `json:"clients"`
+	ErrorCode    *string `json:"error_code"`
+	FinishedAt   *string `json:"finished_at"`
+	Neighbors    int     `json:"neighbors"`
+	ParseSkipped int     `json:"parse_skipped"`
+
+	// Result Итог последнего прогона (`ok`, `partial`, `failed`); `null` — сборов не было.
+	Result   *string            `json:"result"`
+	RouterId openapi_types.UUID `json:"router_id"`
+
+	// SnapshotAt Время снимка, который сейчас лежит в базе (последнего удачного сбора).
+	SnapshotAt *string               `json:"snapshot_at"`
+	Sources    []RouterCollectSource `json:"sources"`
+	StartedAt  *string               `json:"started_at"`
+	Truncated  bool                  `json:"truncated"`
 }
 
 // RouterCreate defines model for RouterCreate.
@@ -1825,6 +2036,22 @@ type RouterImportResult struct {
 type RouterList struct {
 	Items      []Router `json:"items"`
 	NextCursor *string  `json:"next_cursor,omitempty"`
+}
+
+// RouterNeighbor defines model for RouterNeighbor.
+type RouterNeighbor struct {
+	Address   *string `json:"address"`
+	Board     *string `json:"board"`
+	Identity  *string `json:"identity"`
+	Interface *string `json:"interface"`
+	Mac       string  `json:"mac"`
+	Platform  *string `json:"platform"`
+	Version   *string `json:"version"`
+}
+
+// RouterNeighborList defines model for RouterNeighborList.
+type RouterNeighborList struct {
+	Items []RouterNeighbor `json:"items"`
 }
 
 // RouterPatch defines model for RouterPatch.
@@ -2055,6 +2282,15 @@ type SystemInfo struct {
 // Actor defines model for Actor.
 type Actor = string
 
+// ClientActive defines model for ClientActive.
+type ClientActive = bool
+
+// ClientQuery defines model for ClientQuery.
+type ClientQuery = string
+
+// ClientSource defines model for ClientSource.
+type ClientSource string
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -2069,6 +2305,9 @@ type RequestID = openapi_types.UUID
 
 // RouterID defines model for RouterID.
 type RouterID = openapi_types.UUID
+
+// ClientQueryRejected Ошибка по RFC 9457.
+type ClientQueryRejected = ProblemDetails
 
 // Conflict Ошибка по RFC 9457.
 type Conflict = ProblemDetails
@@ -2826,6 +3065,33 @@ type SearchPortsParams struct {
 // SearchPortsParamsProto defines parameters for SearchPorts.
 type SearchPortsParamsProto string
 
+// SearchRouterClientsParams defines parameters for SearchRouterClients.
+type SearchRouterClientsParams struct {
+	// Q Что искать (MAC, начало IP или часть имени хоста).
+	Q string `form:"q" json:"q"`
+
+	// RouterId Только этот роутер.
+	RouterId *openapi_types.UUID `form:"router_id,omitempty" json:"router_id,omitempty"`
+
+	// Source Только устройства, которые видны в этом источнике (`dhcp`, `arp`, `bridge`).
+	Source *SearchRouterClientsParamsSource `form:"source,omitempty" json:"source,omitempty"`
+
+	// Active Только активные (`true`) или только неактивные (`false`). Правило активности — эвристическое (см. описание схемы `RouterClient`).
+	Active *ClientActive `form:"active,omitempty" json:"active,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// SearchRouterClientsParamsSource defines parameters for SearchRouterClients.
+type SearchRouterClientsParamsSource string
+
 // ListRoutersParams defines parameters for ListRouters.
 type ListRoutersParams struct {
 	// State Только роутеры в этом состоянии.
@@ -2867,6 +3133,27 @@ type GetRoutersCheckBatchParams struct {
 
 // CheckRoutersBatchParams defines parameters for CheckRoutersBatch.
 type CheckRoutersBatchParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// GetRoutersCollectBatchParams defines parameters for GetRoutersCollectBatch.
+type GetRoutersCollectBatchParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// CollectRoutersBatchParams defines parameters for CollectRoutersBatch.
+type CollectRoutersBatchParams struct {
 	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
 	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
 	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
@@ -2952,6 +3239,58 @@ type CheckRouterParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// ListRouterClientsParams defines parameters for ListRouterClients.
+type ListRouterClientsParams struct {
+	// Q Поиск: фрагмент MAC (от 4 шестнадцатеричных символов, любой регистр, с разделителями или без), начало
+	// IP-адреса или подстрока имени хоста (от 3 символов). Иначе `422`.
+	Q *ClientQuery `form:"q,omitempty" json:"q,omitempty"`
+
+	// Source Только устройства, которые видны в этом источнике (`dhcp`, `arp`, `bridge`).
+	Source *ListRouterClientsParamsSource `form:"source,omitempty" json:"source,omitempty"`
+
+	// Active Только активные (`true`) или только неактивные (`false`). Правило активности — эвристическое (см. описание схемы `RouterClient`).
+	Active *ClientActive `form:"active,omitempty" json:"active,omitempty"`
+
+	// Interface Только устройства на этом интерфейсе (точное совпадение).
+	Interface *string `form:"interface,omitempty" json:"interface,omitempty"`
+
+	// IncludeRouterInterfaces Показывать и собственные интерфейсы роутера (по умолчанию скрыты).
+	IncludeRouterInterfaces *bool `form:"include_router_interfaces,omitempty" json:"include_router_interfaces,omitempty"`
+
+	// Limit Размер страницы (по умолчанию 50, не больше 500).
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor Непрозрачный курсор из `next_cursor` предыдущей страницы.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// ListRouterClientsParamsSource defines parameters for ListRouterClients.
+type ListRouterClientsParamsSource string
+
+// CollectRouterParams defines parameters for CollectRouter.
+type CollectRouterParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// GetRouterCollectStatusParams defines parameters for GetRouterCollectStatus.
+type GetRouterCollectStatusParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // PutRouterCredentialsParams defines parameters for PutRouterCredentials.
 type PutRouterCredentialsParams struct {
 	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
@@ -2978,6 +3317,12 @@ type AcceptRouterHostKeyParams struct {
 	// вход и роль `pc_admin`; сервис записывает имя в аудит.
 	XActor Actor `json:"X-Actor"`
 
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
+// ListRouterNeighborsParams defines parameters for ListRouterNeighbors.
+type ListRouterNeighborsParams struct {
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
@@ -3099,6 +3444,9 @@ type CreateRouterJSONRequestBody = RouterCreate
 
 // CheckRoutersBatchJSONRequestBody defines body for CheckRoutersBatch for application/json ContentType.
 type CheckRoutersBatchJSONRequestBody = RouterBatchRequest
+
+// CollectRoutersBatchJSONRequestBody defines body for CollectRoutersBatch for application/json ContentType.
+type CollectRoutersBatchJSONRequestBody = RouterBatchRequest
 
 // UpdateRouterJSONRequestBody defines body for UpdateRouter for application/json ContentType.
 type UpdateRouterJSONRequestBody = RouterPatch
@@ -3285,6 +3633,9 @@ type ServerInterface interface {
 	// На каких машинах слушается порт
 	// (GET /v1/ports/search)
 	SearchPorts(w http.ResponseWriter, r *http.Request, params SearchPortsParams)
+	// Сквозной поиск устройства по всем роутерам
+	// (GET /v1/router-clients)
+	SearchRouterClients(w http.ResponseWriter, r *http.Request, params SearchRouterClientsParams)
 	// Список роутеров MikroTik
 	// (GET /v1/routers)
 	ListRouters(w http.ResponseWriter, r *http.Request, params ListRoutersParams)
@@ -3297,6 +3648,12 @@ type ServerInterface interface {
 	// Проверить связь с несколькими роутерами (пачка)
 	// (POST /v1/routers/check)
 	CheckRoutersBatch(w http.ResponseWriter, r *http.Request, params CheckRoutersBatchParams)
+	// Состояние последней пачки сбора
+	// (GET /v1/routers/collect)
+	GetRoutersCollectBatch(w http.ResponseWriter, r *http.Request, params GetRoutersCollectBatchParams)
+	// Собрать подключённые устройства с нескольких роутеров (пачка)
+	// (POST /v1/routers/collect)
+	CollectRoutersBatch(w http.ResponseWriter, r *http.Request, params CollectRoutersBatchParams)
 	// Импорт роутеров из CSV
 	// (POST /v1/routers/import)
 	ImportRouters(w http.ResponseWriter, r *http.Request, params ImportRoutersParams)
@@ -3312,12 +3669,24 @@ type ServerInterface interface {
 	// Проверить связь с роутером (только чтение)
 	// (POST /v1/routers/{router_id}/check)
 	CheckRouter(w http.ResponseWriter, r *http.Request, routerId RouterID, params CheckRouterParams)
+	// Устройства, подключённые к роутеру (последний снимок)
+	// (GET /v1/routers/{router_id}/clients)
+	ListRouterClients(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterClientsParams)
+	// Собрать подключённые устройства с роутера (только чтение)
+	// (POST /v1/routers/{router_id}/collect)
+	CollectRouter(w http.ResponseWriter, r *http.Request, routerId RouterID, params CollectRouterParams)
+	// Последний сбор с роутера
+	// (GET /v1/routers/{router_id}/collect-status)
+	GetRouterCollectStatus(w http.ResponseWriter, r *http.Request, routerId RouterID, params GetRouterCollectStatusParams)
 	// Задать учётные данные роутера
 	// (PUT /v1/routers/{router_id}/credentials)
 	PutRouterCredentials(w http.ResponseWriter, r *http.Request, routerId RouterID, params PutRouterCredentialsParams)
 	// Принять новый отпечаток ключа роутера
 	// (POST /v1/routers/{router_id}/host-key/accept)
 	AcceptRouterHostKey(w http.ResponseWriter, r *http.Request, routerId RouterID, params AcceptRouterHostKeyParams)
+	// Соседи роутера (последний снимок)
+	// (GET /v1/routers/{router_id}/neighbors)
+	ListRouterNeighbors(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterNeighborsParams)
 	// Сканирования сети (этап д)
 	// (GET /v1/scans)
 	ListScans(w http.ResponseWriter, r *http.Request, params ListScansParams)
@@ -7785,6 +8154,107 @@ func (siw *ServerInterfaceWrapper) SearchPorts(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// SearchRouterClients operation middleware
+func (siw *ServerInterfaceWrapper) SearchRouterClients(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchRouterClientsParams
+
+	// ------------- Required query parameter "q" -------------
+
+	if paramValue := r.URL.Query().Get("q"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "router_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "router_id", r.URL.Query(), &params.RouterId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "source", r.URL.Query(), &params.Source)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "active" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "active", r.URL.Query(), &params.Active)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "active", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchRouterClients(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRouters operation middleware
 func (siw *ServerInterfaceWrapper) ListRouters(w http.ResponseWriter, r *http.Request) {
 
@@ -8084,6 +8554,144 @@ func (siw *ServerInterfaceWrapper) CheckRoutersBatch(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CheckRoutersBatch(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRoutersCollectBatch operation middleware
+func (siw *ServerInterfaceWrapper) GetRoutersCollectBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRoutersCollectBatchParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRoutersCollectBatch(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CollectRoutersBatch operation middleware
+func (siw *ServerInterfaceWrapper) CollectRoutersBatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CollectRoutersBatchParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CollectRoutersBatch(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8559,6 +9167,273 @@ func (siw *ServerInterfaceWrapper) CheckRouter(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListRouterClients operation middleware
+func (siw *ServerInterfaceWrapper) ListRouterClients(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "router_id" -------------
+	var routerId RouterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "router_id", r.PathValue("router_id"), &routerId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRouterClientsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "source", r.URL.Query(), &params.Source)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "active" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "active", r.URL.Query(), &params.Active)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "active", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "interface" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "interface", r.URL.Query(), &params.Interface)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "interface", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "include_router_interfaces" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "include_router_interfaces", r.URL.Query(), &params.IncludeRouterInterfaces)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "include_router_interfaces", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "limit", r.URL.Query(), &params.Limit)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "cursor", r.URL.Query(), &params.Cursor)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRouterClients(w, r, routerId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CollectRouter operation middleware
+func (siw *ServerInterfaceWrapper) CollectRouter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "router_id" -------------
+	var routerId RouterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "router_id", r.PathValue("router_id"), &routerId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CollectRouterParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CollectRouter(w, r, routerId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRouterCollectStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetRouterCollectStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "router_id" -------------
+	var routerId RouterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "router_id", r.PathValue("router_id"), &routerId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRouterCollectStatusParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRouterCollectStatus(w, r, routerId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutRouterCredentials operation middleware
 func (siw *ServerInterfaceWrapper) PutRouterCredentials(w http.ResponseWriter, r *http.Request) {
 
@@ -8752,6 +9627,61 @@ func (siw *ServerInterfaceWrapper) AcceptRouterHostKey(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AcceptRouterHostKey(w, r, routerId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRouterNeighbors operation middleware
+func (siw *ServerInterfaceWrapper) ListRouterNeighbors(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "router_id" -------------
+	var routerId RouterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "router_id", r.PathValue("router_id"), &routerId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRouterNeighborsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRouterNeighbors(w, r, routerId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9346,17 +10276,24 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PUT "+options.BaseURL+"/v1/poll", wrapper.SetPolling)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/ports/refresh", wrapper.RefreshAllPorts)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/ports/search", wrapper.SearchPorts)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/router-clients", wrapper.SearchRouterClients)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers", wrapper.ListRouters)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers", wrapper.CreateRouter)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/check", wrapper.GetRoutersCheckBatch)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/check", wrapper.CheckRoutersBatch)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/collect", wrapper.GetRoutersCollectBatch)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/collect", wrapper.CollectRoutersBatch)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/import", wrapper.ImportRouters)
 	m.HandleFunc("DELETE "+options.BaseURL+"/v1/routers/{router_id}", wrapper.DeleteRouter)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}", wrapper.GetRouter)
 	m.HandleFunc("PATCH "+options.BaseURL+"/v1/routers/{router_id}", wrapper.UpdateRouter)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/check", wrapper.CheckRouter)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/clients", wrapper.ListRouterClients)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/collect", wrapper.CollectRouter)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/collect-status", wrapper.GetRouterCollectStatus)
 	m.HandleFunc("PUT "+options.BaseURL+"/v1/routers/{router_id}/credentials", wrapper.PutRouterCredentials)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/host-key/accept", wrapper.AcceptRouterHostKey)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/neighbors", wrapper.ListRouterNeighbors)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/scans", wrapper.ListScans)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/scans", wrapper.StartScan)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/software", wrapper.SearchSoftware)
@@ -9365,6 +10302,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/v1/ssh/public-key", wrapper.GetSSHPublicKey)
 
 	return m
+}
+
+type ClientQueryRejectedResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+type ClientQueryRejectedApplicationProblemPlusJSONResponse struct {
+	Body ProblemDetails
+
+	Headers ClientQueryRejectedResponseHeaders
 }
 
 type ConflictResponseHeaders struct {
@@ -13860,6 +14806,79 @@ func (response SearchPorts500ApplicationProblemPlusJSONResponse) VisitSearchPort
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type SearchRouterClientsRequestObject struct {
+	Params SearchRouterClientsParams
+}
+
+type SearchRouterClientsResponseObject interface {
+	VisitSearchRouterClientsResponse(w http.ResponseWriter) error
+}
+
+type SearchRouterClients200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type SearchRouterClients200JSONResponse struct {
+	Body    RouterClientHitList
+	Headers SearchRouterClients200ResponseHeaders
+}
+
+func (response SearchRouterClients200JSONResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchRouterClients400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchRouterClients400ApplicationProblemPlusJSONResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchRouterClients401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchRouterClients401ApplicationProblemPlusJSONResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchRouterClients422ApplicationProblemPlusJSONResponse struct {
+	ClientQueryRejectedApplicationProblemPlusJSONResponse
+}
+
+func (response SearchRouterClients422ApplicationProblemPlusJSONResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(422)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type SearchRouterClients500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response SearchRouterClients500ApplicationProblemPlusJSONResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListRoutersRequestObject struct {
 	Params ListRoutersParams
 }
@@ -14147,6 +15166,141 @@ type CheckRoutersBatch500ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CheckRoutersBatch500ApplicationProblemPlusJSONResponse) VisitCheckRoutersBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRoutersCollectBatchRequestObject struct {
+	Params GetRoutersCollectBatchParams
+}
+
+type GetRoutersCollectBatchResponseObject interface {
+	VisitGetRoutersCollectBatchResponse(w http.ResponseWriter) error
+}
+
+type GetRoutersCollectBatch200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetRoutersCollectBatch200JSONResponse struct {
+	Body    RouterBatchStatus
+	Headers GetRoutersCollectBatch200ResponseHeaders
+}
+
+func (response GetRoutersCollectBatch200JSONResponse) VisitGetRoutersCollectBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRoutersCollectBatch401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetRoutersCollectBatch401ApplicationProblemPlusJSONResponse) VisitGetRoutersCollectBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRoutersCollectBatch500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetRoutersCollectBatch500ApplicationProblemPlusJSONResponse) VisitGetRoutersCollectBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRoutersBatchRequestObject struct {
+	Params CollectRoutersBatchParams
+	Body   *CollectRoutersBatchJSONRequestBody
+}
+
+type CollectRoutersBatchResponseObject interface {
+	VisitCollectRoutersBatchResponse(w http.ResponseWriter) error
+}
+
+type CollectRoutersBatch202ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type CollectRoutersBatch202JSONResponse struct {
+	Body    RouterBatchAccepted
+	Headers CollectRoutersBatch202ResponseHeaders
+}
+
+func (response CollectRoutersBatch202JSONResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(202)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRoutersBatch400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRoutersBatch400ApplicationProblemPlusJSONResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRoutersBatch401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRoutersBatch401ApplicationProblemPlusJSONResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRoutersBatch404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRoutersBatch404ApplicationProblemPlusJSONResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRoutersBatch409ApplicationProblemPlusJSONResponse struct {
+	RouterConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRoutersBatch409ApplicationProblemPlusJSONResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRoutersBatch500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRoutersBatch500ApplicationProblemPlusJSONResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(500)
@@ -14619,6 +15773,277 @@ func (response CheckRouter504ApplicationProblemPlusJSONResponse) VisitCheckRoute
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ListRouterClientsRequestObject struct {
+	RouterId RouterID `json:"router_id"`
+	Params   ListRouterClientsParams
+}
+
+type ListRouterClientsResponseObject interface {
+	VisitListRouterClientsResponse(w http.ResponseWriter) error
+}
+
+type ListRouterClients200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ListRouterClients200JSONResponse struct {
+	Body    RouterClientList
+	Headers ListRouterClients200ResponseHeaders
+}
+
+func (response ListRouterClients200JSONResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterClients400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterClients400ApplicationProblemPlusJSONResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterClients401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterClients401ApplicationProblemPlusJSONResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterClients404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterClients404ApplicationProblemPlusJSONResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterClients422ApplicationProblemPlusJSONResponse struct {
+	ClientQueryRejectedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterClients422ApplicationProblemPlusJSONResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(422)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterClients500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterClients500ApplicationProblemPlusJSONResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouterRequestObject struct {
+	RouterId RouterID `json:"router_id"`
+	Params   CollectRouterParams
+}
+
+type CollectRouterResponseObject interface {
+	VisitCollectRouterResponse(w http.ResponseWriter) error
+}
+
+type CollectRouter200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type CollectRouter200JSONResponse struct {
+	Body    RouterCollectResult
+	Headers CollectRouter200ResponseHeaders
+}
+
+func (response CollectRouter200JSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter400ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter401ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter404ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter409ApplicationProblemPlusJSONResponse struct {
+	RouterConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter409ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter429ApplicationProblemPlusJSONResponse struct {
+	TooSoonApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter429ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter500ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter503ApplicationProblemPlusJSONResponse struct {
+	SecretsNotConfiguredApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter503ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type CollectRouter504ApplicationProblemPlusJSONResponse struct {
+	SSHTimeoutApplicationProblemPlusJSONResponse
+}
+
+func (response CollectRouter504ApplicationProblemPlusJSONResponse) VisitCollectRouterResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRouterCollectStatusRequestObject struct {
+	RouterId RouterID `json:"router_id"`
+	Params   GetRouterCollectStatusParams
+}
+
+type GetRouterCollectStatusResponseObject interface {
+	VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error
+}
+
+type GetRouterCollectStatus200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetRouterCollectStatus200JSONResponse struct {
+	Body    RouterCollectStatus
+	Headers GetRouterCollectStatus200ResponseHeaders
+}
+
+func (response GetRouterCollectStatus200JSONResponse) VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRouterCollectStatus401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetRouterCollectStatus401ApplicationProblemPlusJSONResponse) VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRouterCollectStatus404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetRouterCollectStatus404ApplicationProblemPlusJSONResponse) VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetRouterCollectStatus500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetRouterCollectStatus500ApplicationProblemPlusJSONResponse) VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type PutRouterCredentialsRequestObject struct {
 	RouterId RouterID `json:"router_id"`
 	Params   PutRouterCredentialsParams
@@ -14798,6 +16223,68 @@ type AcceptRouterHostKey500ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response AcceptRouterHostKey500ApplicationProblemPlusJSONResponse) VisitAcceptRouterHostKeyResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterNeighborsRequestObject struct {
+	RouterId RouterID `json:"router_id"`
+	Params   ListRouterNeighborsParams
+}
+
+type ListRouterNeighborsResponseObject interface {
+	VisitListRouterNeighborsResponse(w http.ResponseWriter) error
+}
+
+type ListRouterNeighbors200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ListRouterNeighbors200JSONResponse struct {
+	Body    RouterNeighborList
+	Headers ListRouterNeighbors200ResponseHeaders
+}
+
+func (response ListRouterNeighbors200JSONResponse) VisitListRouterNeighborsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterNeighbors401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterNeighbors401ApplicationProblemPlusJSONResponse) VisitListRouterNeighborsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterNeighbors404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterNeighbors404ApplicationProblemPlusJSONResponse) VisitListRouterNeighborsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterNeighbors500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterNeighbors500ApplicationProblemPlusJSONResponse) VisitListRouterNeighborsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(500)
@@ -15338,6 +16825,9 @@ type StrictServerInterface interface {
 	// На каких машинах слушается порт
 	// (GET /v1/ports/search)
 	SearchPorts(ctx context.Context, request SearchPortsRequestObject) (SearchPortsResponseObject, error)
+	// Сквозной поиск устройства по всем роутерам
+	// (GET /v1/router-clients)
+	SearchRouterClients(ctx context.Context, request SearchRouterClientsRequestObject) (SearchRouterClientsResponseObject, error)
 	// Список роутеров MikroTik
 	// (GET /v1/routers)
 	ListRouters(ctx context.Context, request ListRoutersRequestObject) (ListRoutersResponseObject, error)
@@ -15350,6 +16840,12 @@ type StrictServerInterface interface {
 	// Проверить связь с несколькими роутерами (пачка)
 	// (POST /v1/routers/check)
 	CheckRoutersBatch(ctx context.Context, request CheckRoutersBatchRequestObject) (CheckRoutersBatchResponseObject, error)
+	// Состояние последней пачки сбора
+	// (GET /v1/routers/collect)
+	GetRoutersCollectBatch(ctx context.Context, request GetRoutersCollectBatchRequestObject) (GetRoutersCollectBatchResponseObject, error)
+	// Собрать подключённые устройства с нескольких роутеров (пачка)
+	// (POST /v1/routers/collect)
+	CollectRoutersBatch(ctx context.Context, request CollectRoutersBatchRequestObject) (CollectRoutersBatchResponseObject, error)
 	// Импорт роутеров из CSV
 	// (POST /v1/routers/import)
 	ImportRouters(ctx context.Context, request ImportRoutersRequestObject) (ImportRoutersResponseObject, error)
@@ -15365,12 +16861,24 @@ type StrictServerInterface interface {
 	// Проверить связь с роутером (только чтение)
 	// (POST /v1/routers/{router_id}/check)
 	CheckRouter(ctx context.Context, request CheckRouterRequestObject) (CheckRouterResponseObject, error)
+	// Устройства, подключённые к роутеру (последний снимок)
+	// (GET /v1/routers/{router_id}/clients)
+	ListRouterClients(ctx context.Context, request ListRouterClientsRequestObject) (ListRouterClientsResponseObject, error)
+	// Собрать подключённые устройства с роутера (только чтение)
+	// (POST /v1/routers/{router_id}/collect)
+	CollectRouter(ctx context.Context, request CollectRouterRequestObject) (CollectRouterResponseObject, error)
+	// Последний сбор с роутера
+	// (GET /v1/routers/{router_id}/collect-status)
+	GetRouterCollectStatus(ctx context.Context, request GetRouterCollectStatusRequestObject) (GetRouterCollectStatusResponseObject, error)
 	// Задать учётные данные роутера
 	// (PUT /v1/routers/{router_id}/credentials)
 	PutRouterCredentials(ctx context.Context, request PutRouterCredentialsRequestObject) (PutRouterCredentialsResponseObject, error)
 	// Принять новый отпечаток ключа роутера
 	// (POST /v1/routers/{router_id}/host-key/accept)
 	AcceptRouterHostKey(ctx context.Context, request AcceptRouterHostKeyRequestObject) (AcceptRouterHostKeyResponseObject, error)
+	// Соседи роутера (последний снимок)
+	// (GET /v1/routers/{router_id}/neighbors)
+	ListRouterNeighbors(ctx context.Context, request ListRouterNeighborsRequestObject) (ListRouterNeighborsResponseObject, error)
 	// Сканирования сети (этап д)
 	// (GET /v1/scans)
 	ListScans(ctx context.Context, request ListScansRequestObject) (ListScansResponseObject, error)
@@ -17027,6 +18535,32 @@ func (sh *strictHandler) SearchPorts(w http.ResponseWriter, r *http.Request, par
 	}
 }
 
+// SearchRouterClients operation middleware
+func (sh *strictHandler) SearchRouterClients(w http.ResponseWriter, r *http.Request, params SearchRouterClientsParams) {
+	var request SearchRouterClientsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SearchRouterClients(ctx, request.(SearchRouterClientsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchRouterClients")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchRouterClientsResponseObject); ok {
+		if err := validResponse.VisitSearchRouterClientsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListRouters operation middleware
 func (sh *strictHandler) ListRouters(w http.ResponseWriter, r *http.Request, params ListRoutersParams) {
 	var request ListRoutersRequestObject
@@ -17138,6 +18672,65 @@ func (sh *strictHandler) CheckRoutersBatch(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CheckRoutersBatchResponseObject); ok {
 		if err := validResponse.VisitCheckRoutersBatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRoutersCollectBatch operation middleware
+func (sh *strictHandler) GetRoutersCollectBatch(w http.ResponseWriter, r *http.Request, params GetRoutersCollectBatchParams) {
+	var request GetRoutersCollectBatchRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRoutersCollectBatch(ctx, request.(GetRoutersCollectBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRoutersCollectBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRoutersCollectBatchResponseObject); ok {
+		if err := validResponse.VisitGetRoutersCollectBatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CollectRoutersBatch operation middleware
+func (sh *strictHandler) CollectRoutersBatch(w http.ResponseWriter, r *http.Request, params CollectRoutersBatchParams) {
+	var request CollectRoutersBatchRequestObject
+
+	request.Params = params
+
+	var body CollectRoutersBatchJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CollectRoutersBatch(ctx, request.(CollectRoutersBatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CollectRoutersBatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CollectRoutersBatchResponseObject); ok {
+		if err := validResponse.VisitCollectRoutersBatchResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -17288,6 +18881,87 @@ func (sh *strictHandler) CheckRouter(w http.ResponseWriter, r *http.Request, rou
 	}
 }
 
+// ListRouterClients operation middleware
+func (sh *strictHandler) ListRouterClients(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterClientsParams) {
+	var request ListRouterClientsRequestObject
+
+	request.RouterId = routerId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRouterClients(ctx, request.(ListRouterClientsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRouterClients")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRouterClientsResponseObject); ok {
+		if err := validResponse.VisitListRouterClientsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CollectRouter operation middleware
+func (sh *strictHandler) CollectRouter(w http.ResponseWriter, r *http.Request, routerId RouterID, params CollectRouterParams) {
+	var request CollectRouterRequestObject
+
+	request.RouterId = routerId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CollectRouter(ctx, request.(CollectRouterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CollectRouter")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CollectRouterResponseObject); ok {
+		if err := validResponse.VisitCollectRouterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRouterCollectStatus operation middleware
+func (sh *strictHandler) GetRouterCollectStatus(w http.ResponseWriter, r *http.Request, routerId RouterID, params GetRouterCollectStatusParams) {
+	var request GetRouterCollectStatusRequestObject
+
+	request.RouterId = routerId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRouterCollectStatus(ctx, request.(GetRouterCollectStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRouterCollectStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRouterCollectStatusResponseObject); ok {
+		if err := validResponse.VisitGetRouterCollectStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PutRouterCredentials operation middleware
 func (sh *strictHandler) PutRouterCredentials(w http.ResponseWriter, r *http.Request, routerId RouterID, params PutRouterCredentialsParams) {
 	var request PutRouterCredentialsRequestObject
@@ -17349,6 +19023,33 @@ func (sh *strictHandler) AcceptRouterHostKey(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AcceptRouterHostKeyResponseObject); ok {
 		if err := validResponse.VisitAcceptRouterHostKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRouterNeighbors operation middleware
+func (sh *strictHandler) ListRouterNeighbors(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterNeighborsParams) {
+	var request ListRouterNeighborsRequestObject
+
+	request.RouterId = routerId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRouterNeighbors(ctx, request.(ListRouterNeighborsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRouterNeighbors")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRouterNeighborsResponseObject); ok {
+		if err := validResponse.VisitListRouterNeighborsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -253,6 +253,39 @@ func (j jsonResponse) VisitUpdateRouterResponse(w http.ResponseWriter) error { r
 // VisitCheckRouterResponse пишет ответ.
 func (j jsonResponse) VisitCheckRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
 
+// Шаг 10.18b: сбор устройств с роутеров.
+
+// VisitCollectRouterResponse пишет ответ.
+func (j jsonResponse) VisitCollectRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCollectRoutersBatchResponse пишет ответ.
+func (j jsonResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRoutersCollectBatchResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersCollectBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRouterCollectStatusResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterClientsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitSearchRouterClientsResponse пишет ответ.
+func (j jsonResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterNeighborsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterNeighborsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
 // VisitPutRouterCredentialsResponse пишет ответ.
 func (j jsonResponse) VisitPutRouterCredentialsResponse(w http.ResponseWriter) error {
 	return j.visit(w)

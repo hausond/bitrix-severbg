@@ -48,7 +48,14 @@ info:
     Пароль хранится только шифрованно (тот же ключ, что у паролей машин), API его не отдаёт никогда. Типовая настройка
     MikroTik блокирует адрес после нескольких неверных входов, поэтому: роутеры без пароля не опрашиваются никогда, первая
     же ошибка входа ставит роутер на паузу без повторов, минимальный интервал между попытками, один сеанс на роутер,
-    пачка останавливается после двух ошибок входа подряд. Сбор подключённых устройств и автоопрос — следующие шаги.
+    пачка останавливается после двух ошибок входа подряд.
+
+    **Сбор устройств с роутеров (шаг 10.18b).** `POST /v1/routers/{id}/collect` и пачка `POST /v1/routers/collect`: в одном
+    SSH-сеансе — команды чтения (`print`) для DHCP-аренд, ARP, хостов моста и соседей с явным списком колонок (поле
+    `comment` не запрашивается). Устройства объединяются по MAC; снимок роутера заменяется целиком, только если все
+    источники отработали. Списки (`/v1/routers/{id}/clients`, `/neighbors`, `/v1/router-clients`) содержат MAC, IP и
+    имена хостов — данные о сети заказчика и возможные ПДн: только ролям `admin` и `pc_admin`; в журналы, аудит, метрики
+    и тексты ошибок они не попадают. Автоопрос по расписанию, журнал изменений и выгрузка — следующие шаги (10.18c).
 
     **SSH.** Аутентификация — по ключу, если у машины `ssh_key_installed = true`, иначе по паролю машины
     (`password` при добавлении или изменении), если он задан, а нет — по эталонному паролю из окружения сервиса;
@@ -104,7 +111,7 @@ tags:
   - name: files
     description: Этап е — индекс файлов (пока 501).
   - name: routers
-    description: Шаг 10.18a — реестр роутеров MikroTik, учётные данные и проверка связи (только чтение с роутеров).
+    description: Шаги 10.18a–b — реестр роутеров MikroTik, учётные данные, проверка связи и сбор подключённых устройств (только чтение с роутеров).
 
 paths:
   /healthz:
@@ -2685,7 +2692,7 @@ paths:
       operationId: getRoutersCheckBatch
       summary: Состояние последней пачки проверок
       description: |
-        Идёт ли пачка и чем закончилась последняя (число проверенных, пропущенных, причина остановки). Прогресс по
+        Идёт ли пачка проверок и чем закончилась последняя (число проверенных, пропущенных, причина остановки). Прогресс по
         каждому роутеру — в `state` и `last_attempt_at` списка. Пачек с запуска сервиса не было — `running=false`
         и нули.
       responses:
@@ -2710,7 +2717,70 @@ paths:
         До 50 `ids`. `202`: пачка идёт в фоне, роутеры — по одному, по порядку. Роутеры в паузе и без пароля
         пропускаются, как и те, которые опрашивали позже, чем `PC_ADMIN_ROUTER_MIN_INTERVAL` назад. Пачка
         останавливается после **двух** ошибок входа (`auth_failed`) подряд: остальным ничего не отправляется.
-        Пока пачка идёт, повторный запуск — `409 batch_in_progress`.
+        Пока идёт любая пачка (проверок или сбора), повторный запуск — `409 batch_in_progress`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterBatchRequest"
+      responses:
+        "202":
+          description: Пачка принята.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/collect:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: getRoutersCollectBatch
+      summary: Состояние последней пачки сбора
+      description: |
+        Идёт ли пачка сбора устройств и чем закончилась последняя. Пачек сбора с запуска сервиса не было —
+        `running=false` и нули. Прогресс по каждому роутеру — в `collect_result` и `last_collected_at` списка.
+      responses:
+        "200":
+          description: Состояние пачки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [routers]
+      operationId: collectRoutersBatch
+      summary: Собрать подключённые устройства с нескольких роутеров (пачка)
+      description: |
+        До 50 `ids`. `202`: пачка идёт в фоне, роутеры — по одному, по порядку, на каждый — один SSH-сеанс. Роутеры в
+        паузе, без пароля и опрошенные (проверкой или сбором) позже, чем `PC_ADMIN_ROUTER_MIN_INTERVAL` назад,
+        пропускаются. Пачка останавливается после **двух** ошибок входа (`auth_failed`) подряд: остальным ничего не
+        отправляется. Пока идёт любая пачка (проверки или сбора), повторный запуск — `409 batch_in_progress`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Actor"
@@ -2961,6 +3031,216 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /v1/routers/{router_id}/collect:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: collectRouter
+      summary: Собрать подключённые устройства с роутера (только чтение)
+      description: |
+        Один SSH-сеанс (один вход, без pty) и команды **только чтения** (`print`) из жёсткого списка: три команды
+        проверки связи и четыре источника — DHCP-аренды (`/ip dhcp-server lease`), ARP (`/ip arp`), хосты моста
+        (`/interface bridge host`), соседи (`/ip neighbor`). Колонки перечислены явно (`proplist=`), поле `comment`
+        не запрашивается. Те же защиты от блокировки адреса, что у проверки связи: без пароля — не подключается;
+        пауза — `409 router_paused`; чаще раза в `PC_ADMIN_ROUTER_MIN_INTERVAL` (проверка и сбор считаются вместе) —
+        `429 too_soon` с `Retry-After`; один сеанс на роутер — `409 collect_in_progress` или `409 check_in_progress`.
+
+        Снимок роутера заменяется целиком, только если все четыре источника отработали (пустой ответ — норма;
+        «команда не поддерживается» — источник недоступен, не ошибка). При ошибке источника (таймаут, обрыв, слишком
+        большой вывод) прежний снимок остаётся, итог — `partial` или `failed`. Итог сбора — `200`; таймаут подключения —
+        `504 ssh_timeout`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Итог сбора.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterCollectResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/collect-status:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: getRouterCollectStatus
+      summary: Последний сбор с роутера
+      description: |
+        Хранится только последний прогон. `result` — итог прогона; `snapshot_at` — время снимка, который сейчас
+        лежит в базе (прежний, если последний прогон не заменил снимок). Сборов не было — `result=null`.
+      responses:
+        "200":
+          description: Последний прогон.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterCollectStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/clients:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterClients
+      summary: Устройства, подключённые к роутеру (последний снимок)
+      description: |
+        Устройства по возрастанию MAC. Содержит данные о сети заказчика (MAC, IP, имена хостов) — отдавать только
+        ролям `admin` и `pc_admin`. Имя хоста есть, только если включено `PC_ADMIN_ROUTER_STORE_HOSTNAMES`. Собственные
+        интерфейсы роутера (`is_router_interface`) скрыты, пока не задано `include_router_interfaces=true`. Поиск `q`:
+        фрагмент MAC (от 4 шестнадцатеричных символов, любой регистр, с разделителями или без), начало IP-адреса или
+        подстрока имени хоста (от 3 символов); иначе `422`.
+      parameters:
+        - $ref: "#/components/parameters/ClientQuery"
+        - $ref: "#/components/parameters/ClientSource"
+        - $ref: "#/components/parameters/ClientActive"
+        - name: interface
+          in: query
+          description: Только устройства на этом интерфейсе (точное совпадение).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
+        - name: include_router_interfaces
+          in: query
+          description: Показывать и собственные интерфейсы роутера (по умолчанию скрыты).
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница списка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterClientList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "422":
+          $ref: "#/components/responses/ClientQueryRejected"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/neighbors:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterNeighbors
+      summary: Соседи роутера (последний снимок)
+      description: |
+        Соседи из `/ip neighbor` по возрастанию MAC (коммутаторы, точки доступа и другие устройства MikroTik/CDP/LLDP).
+        Это не клиенты: в список клиентов они не смешиваются.
+      responses:
+        "200":
+          description: Список соседей.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterNeighborList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/router-clients:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: searchRouterClients
+      summary: Сквозной поиск устройства по всем роутерам
+      description: |
+        «Где это устройство»: поиск по последним снимкам всех роутеров. `q` обязателен: фрагмент MAC (от 4
+        шестнадцатеричных символов, любой регистр, с разделителями или без), начало IP-адреса (аренда или ARP) или
+        подстрока имени хоста (от 3 символов); иначе `422`. В ответе — идентификатор и название объекта роутера.
+        Собственные интерфейсы роутера не ищутся. Данные о сети заказчика — только ролям `admin` и `pc_admin`.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Что искать (MAC, начало IP или часть имени хоста).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - name: router_id
+          in: query
+          description: Только этот роутер.
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ClientSource"
+        - $ref: "#/components/parameters/ClientActive"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница совпадений.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterClientHitList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ClientQueryRejected"
+        "500":
+          $ref: "#/components/responses/Internal"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3038,6 +3318,33 @@ components:
       schema:
         type: string
         format: uuid
+
+    ClientQuery:
+      name: q
+      in: query
+      required: false
+      description: |
+        Поиск: фрагмент MAC (от 4 шестнадцатеричных символов, любой регистр, с разделителями или без), начало
+        IP-адреса или подстрока имени хоста (от 3 символов). Иначе `422`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    ClientSource:
+      name: source
+      in: query
+      required: false
+      description: Только устройства, которые видны в этом источнике (`dhcp`, `arp`, `bridge`).
+      schema:
+        type: string
+        enum: [dhcp, arp, bridge]
+    ClientActive:
+      name: active
+      in: query
+      required: false
+      description: Только активные (`true`) или только неактивные (`false`). Правило активности — эвристическое (см. описание схемы `RouterClient`).
+      schema:
+        type: boolean
 
   headers:
     RequestID:
@@ -3228,7 +3535,7 @@ components:
       description: |
         Конфликт состояния. Код `code`: `router_paused` (роутер на паузе — снимается сменой учётных данных или принятием
         отпечатка), `duplicate_router` (такая пара адрес+порт уже есть), `check_in_progress` (проверка этого роутера
-        уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
+        уже идёт), `collect_in_progress` (сбор с этого роутера уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
         другим телом, нет ожидающего отпечатка).
       headers:
         X-Request-ID:
@@ -3243,6 +3550,24 @@ components:
             status: 409
             code: router_paused
             detail: "роутер не опрашивается: обновите пароль или примите ключ"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    ClientQueryRejected:
+      description: |
+        Строка поиска не годится (`validation_failed`): нужен фрагмент MAC от 4 шестнадцатеричных символов, начало
+        IP-адреса или часть имени хоста от 3 символов.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Запрос не обработан
+            status: 422
+            code: validation_failed
+            detail: "q: слишком короткая строка поиска"
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     SecretsNotConfigured:
       description: "Ключ шифрования паролей не задан (`secrets_not_configured`): операции с учётными данными недоступны."
@@ -5478,7 +5803,8 @@ components:
       type: object
       required: [id, name, host, port, username, password_state, credentials_updated_at, legacy_ssh, state, paused_reason,
         host_key_fingerprint, host_key_pending, last_attempt_at, last_ok_at, last_error_code, last_error_detail, identity,
-        board_name, model, ros_version, uptime_seconds, created_at, updated_at]
+        board_name, model, ros_version, uptime_seconds, clients_count, active_clients_count, neighbors_count,
+        last_collected_at, collect_result, created_at, updated_at]
       properties:
         id:
           type: string
@@ -5551,6 +5877,25 @@ components:
           type: [integer, "null"]
           x-go-type: "*int"
           minimum: 0
+        clients_count:
+          type: integer
+          minimum: 0
+          description: Устройств в последнем снимке (шаг 10.18b; без собственных интерфейсов роутера). 0 — сборов не было.
+        active_clients_count:
+          type: integer
+          minimum: 0
+        neighbors_count:
+          type: integer
+          minimum: 0
+        last_collected_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда закончился последний прогон сбора (любой результат); `null` — сборов не было.
+        collect_result:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Итог последнего прогона сбора — `ok`, `partial`, `failed`; `null` — сборов не было.
         created_at:
           type: string
           format: date-time
@@ -5700,6 +6045,9 @@ components:
       type: object
       required: [running, total, checked, ok, failed, skipped, stopped_reason, started_at, finished_at]
       properties:
+        kind:
+          type: string
+          description: Вид пачки — `check` (проверка связи) или `collect` (сбор устройств).
         running:
           type: boolean
         total:
@@ -5761,3 +6109,264 @@ components:
           type: [string, "null"]
           x-go-type: "*string"
           description: Отпечаток ключа хоста, если он запомнен этой проверкой (TOFU) или не совпал с запомненным.
+    RouterCollectSource:
+      type: object
+      required: [source, status, error_code, records, parse_skipped]
+      properties:
+        source:
+          type: string
+          description: Источник — `dhcp`, `arp`, `bridge` или `neighbor`.
+        status:
+          type: string
+          description: |
+            `ok` — отработал (пустой ответ — тоже `ok`); `unavailable` — роутер не знает такой команды, источник пуст, это
+            не ошибка; `failed` — настоящая ошибка (таймаут, обрыв, слишком большой вывод, отказ в правах).
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Для `failed` — `timeout`, `command_failed`, `output_too_large`.
+        records:
+          type: integer
+          minimum: 0
+          description: Сколько записей разобрано.
+        parse_skipped:
+          type: integer
+          minimum: 0
+          description: Сколько строк не удалось разобрать (содержимое нигде не сохраняется).
+    RouterCollectResult:
+      type: object
+      required: [result, error_code, error_detail, state, sources, clients, active_clients, neighbors, parse_skipped,
+        truncated, snapshot_replaced, collected_at, identity, model, ros_version, uptime_seconds, fingerprint]
+      properties:
+        result:
+          type: string
+          description: |
+            `ok` — все источники отработали, снимок заменён; `partial` — часть источников упала, прежний снимок цел;
+            `failed` — подключение или вход не удались, либо не отработал ни один источник; прежний снимок цел.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код ошибки подключения (`RouterErrorCode`) при `failed`.
+        error_detail:
+          type: [string, "null"]
+          x-go-type: "*string"
+        state:
+          $ref: "#/components/schemas/RouterState"
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterCollectSource"
+        clients:
+          type: integer
+          minimum: 0
+          description: Устройств в снимке (без собственных интерфейсов роутера).
+        active_clients:
+          type: integer
+          minimum: 0
+        neighbors:
+          type: integer
+          minimum: 0
+        parse_skipped:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+          description: Устройств больше `PC_ADMIN_ROUTER_MAX_CLIENTS` — лишние отброшены.
+        snapshot_replaced:
+          type: boolean
+        collected_at:
+          type: string
+          format: date-time
+        identity:
+          type: [string, "null"]
+          x-go-type: "*string"
+        model:
+          type: [string, "null"]
+          x-go-type: "*string"
+        ros_version:
+          type: [string, "null"]
+          x-go-type: "*string"
+        uptime_seconds:
+          type: [integer, "null"]
+          x-go-type: "*int"
+          minimum: 0
+        fingerprint:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Отпечаток ключа хоста, если он запомнен этим сбором (TOFU) или не совпал с запомненным.
+    RouterCollectStatus:
+      type: object
+      required: [router_id, result, error_code, started_at, finished_at, snapshot_at, sources, clients, active_clients,
+        neighbors, parse_skipped, truncated]
+      properties:
+        router_id:
+          type: string
+          format: uuid
+        result:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Итог последнего прогона (`ok`, `partial`, `failed`); `null` — сборов не было.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        started_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        finished_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        snapshot_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Время снимка, который сейчас лежит в базе (последнего удачного сбора).
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterCollectSource"
+        clients:
+          type: integer
+          minimum: 0
+          description: Устройств в снимке (без собственных интерфейсов роутера).
+        active_clients:
+          type: integer
+          minimum: 0
+        neighbors:
+          type: integer
+          minimum: 0
+        parse_skipped:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+    RouterClient:
+      type: object
+      description: |
+        Устройство за роутером, объединённое по MAC из DHCP-аренд, ARP и хостов моста. **Активность — эвристика:**
+        `active = true`, если выполняется любое из условий (отключённые записи не считаются): ARP-запись complete и
+        не failed/incomplete/invalid; MAC виден в хостах моста и это не собственный интерфейс роутера; DHCP-аренда
+        `bound`, а `last-seen` свежее `PC_ADMIN_ROUTER_ACTIVE_WINDOW` (15 минут по умолчанию).
+      required: [mac, lease_address, arp_address, ip_mismatch, hostname, dhcp_status, dhcp_dynamic, arp_status, interface,
+        vid, sources, active, last_seen_router, is_router_interface, first_seen_at, last_collected_at]
+      properties:
+        mac:
+          type: string
+          description: MAC в виде `AA:BB:CC:DD:EE:FF`.
+        lease_address:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: IP из DHCP-аренды.
+        arp_address:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: IP из ARP (показывается в первую очередь).
+        ip_mismatch:
+          type: boolean
+          description: Адрес аренды и адрес ARP различаются.
+        hostname:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Имя хоста из DHCP (недоверенная строка из сети; бывают ФИО). `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
+        dhcp_status:
+          type: [string, "null"]
+          x-go-type: "*string"
+        dhcp_dynamic:
+          type: boolean
+        arp_status:
+          type: [string, "null"]
+          x-go-type: "*string"
+        interface:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Порт или интерфейс — из хоста моста, иначе из ARP.
+        vid:
+          type: [integer, "null"]
+          x-go-type: "*int"
+          minimum: 0
+        sources:
+          type: array
+          items:
+            type: string
+          description: В каких источниках устройство видно (`dhcp`, `arp`, `bridge`).
+        active:
+          type: boolean
+        last_seen_router:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Поле `last-seen` аренды как вернул роутер (`3s`, `never`, …).
+        is_router_interface:
+          type: boolean
+          description: Собственный интерфейс роутера (хост моста с флагом local).
+        first_seen_at:
+          type: string
+          format: date-time
+          description: Когда мы впервые увидели этот MAC на этом роутере.
+        last_collected_at:
+          type: string
+          format: date-time
+    RouterClientList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterClient"
+        next_cursor:
+          type: string
+    RouterClientHit:
+      allOf:
+        - $ref: "#/components/schemas/RouterClient"
+        - type: object
+          required: [router_id, router_name]
+          properties:
+            router_id:
+              type: string
+              format: uuid
+            router_name:
+              type: string
+              description: Название объекта роутера.
+    RouterClientHitList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterClientHit"
+        next_cursor:
+          type: string
+    RouterNeighbor:
+      type: object
+      required: [mac, address, identity, platform, board, version, interface]
+      properties:
+        mac:
+          type: string
+        address:
+          type: [string, "null"]
+          x-go-type: "*string"
+        identity:
+          type: [string, "null"]
+          x-go-type: "*string"
+        platform:
+          type: [string, "null"]
+          x-go-type: "*string"
+        board:
+          type: [string, "null"]
+          x-go-type: "*string"
+        version:
+          type: [string, "null"]
+          x-go-type: "*string"
+        interface:
+          type: [string, "null"]
+          x-go-type: "*string"
+    RouterNeighborList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterNeighbor"

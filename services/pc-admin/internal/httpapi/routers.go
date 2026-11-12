@@ -23,6 +23,10 @@ type Routers interface {
 	Check(ctx context.Context, who routers.Who, id string) (routers.Result, error)
 	StartBatch(ctx context.Context, who routers.Who, ids []string) (routers.BatchAccepted, error)
 	BatchStatus() routers.BatchStatus
+	// Сбор устройств (шаг 10.18b).
+	Collect(ctx context.Context, who routers.Who, id string) (routers.CollectOutcome, error)
+	StartCollectBatch(ctx context.Context, who routers.Who, ids []string) (routers.BatchAccepted, error)
+	CollectBatchStatus() routers.BatchStatus
 }
 
 // disabledRouters — проверка роутеров не подключена: реестр работает, проверки отвечают 501.
@@ -37,6 +41,16 @@ func (disabledRouters) StartBatch(context.Context, routers.Who, []string) (route
 }
 
 func (disabledRouters) BatchStatus() routers.BatchStatus { return routers.BatchStatus{} }
+
+func (disabledRouters) Collect(context.Context, routers.Who, string) (routers.CollectOutcome, error) {
+	return routers.CollectOutcome{}, notImplemented("сбор с роутеров не подключён")
+}
+
+func (disabledRouters) StartCollectBatch(context.Context, routers.Who, []string) (routers.BatchAccepted, error) {
+	return routers.BatchAccepted{}, notImplemented("сбор с роутеров не подключён")
+}
+
+func (disabledRouters) CollectBatchStatus() routers.BatchStatus { return routers.BatchStatus{} }
 
 // defaultRouterCheckTimeout — срок одной проверки роутера вместе с очередью: сеанс SSH до 30 с, запас на ожидание
 // общего предела параллельности.
@@ -355,19 +369,9 @@ func (s *Server) CheckRoutersBatch(ctx context.Context, req gen.CheckRoutersBatc
 	if req.Body == nil {
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
-	n := len(req.Body.Ids)
-	if n == 0 || n > domain.MaxRouterBatch {
-		return nil, &domain.FieldError{Field: "ids", Reason: "ожидается от 1 до " + strconv.Itoa(domain.MaxRouterBatch) + " идентификаторов"}
-	}
-	ids := make([]string, 0, n)
-	seen := make(map[string]struct{}, n)
-	for _, u := range req.Body.Ids {
-		id := u.String()
-		if _, dup := seen[id]; dup {
-			return nil, &domain.FieldError{Field: "ids", Reason: "идентификаторы не должны повторяться"}
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
+	ids, err := parseBatchIDs(req.Body.Ids)
+	if err != nil {
+		return nil, err
 	}
 	m := mutation{op: domain.OpCheckRoutersBatch, key: req.Params.IdempotencyKey, target: "batch", body: ids,
 		audit: domain.AuditRecord{Actor: req.Params.XActor, Action: domain.ActionRouterCheckBulk, Result: domain.ResultOK}}
@@ -388,14 +392,7 @@ func (s *Server) CheckRoutersBatch(ctx context.Context, req gen.CheckRoutersBatc
 
 // GetRoutersCheckBatch — состояние последней пачки проверок.
 func (s *Server) GetRoutersCheckBatch(_ context.Context, _ gen.GetRoutersCheckBatchRequestObject) (gen.GetRoutersCheckBatchResponseObject, error) {
-	b := s.o.Routers.BatchStatus()
-	out := gen.RouterBatchStatus{Running: b.Running, Total: b.Total, Checked: b.Checked, Ok: b.OK, Failed: b.Failed,
-		Skipped: b.Skipped, StartedAt: formatOptTime(b.StartedAt), FinishedAt: formatOptTime(b.FinishedAt)}
-	if b.StoppedReason != "" {
-		reason := b.StoppedReason
-		out.StoppedReason = &reason
-	}
-	return newJSON(http.StatusOK, out)
+	return newJSON(http.StatusOK, toBatchStatus(s.o.Routers.BatchStatus()))
 }
 
 // ImportRouters добавляет роутеры из CSV (адрес, название, пароль, логин). Значений из файла в ответе нет — только
@@ -487,6 +484,8 @@ func toRouter(r domain.Router) gen.Router {
 		Identity: optString(r.Identity), BoardName: optString(r.BoardName), Model: optString(r.Model),
 		RosVersion: optString(r.ROSVersion),
 		CreatedAt:  r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
+		ClientsCount: r.ClientsCount, ActiveClientsCount: r.ActiveClientsCount, NeighborsCount: r.NeighborsCount,
+		LastCollectedAt: formatOptTime(r.LastCollectedAt), CollectResult: optString(r.CollectResult),
 	}
 	if r.PasswordSet {
 		out.PasswordState = pwStateSet

@@ -32,8 +32,12 @@ var (
 	ErrPaused = errors.New("роутер на паузе")
 	// ErrCheckInProgress — проверка этого роутера уже идёт.
 	ErrCheckInProgress = errors.New("проверка этого роутера уже идёт")
-	// ErrBatchRunning — пачка проверок уже идёт.
-	ErrBatchRunning = errors.New("пачка проверок уже идёт")
+	// ErrCollectInProgress — сеанс сбора с этого роутера уже идёт.
+	ErrCollectInProgress = errors.New("сбор с этого роутера уже идёт")
+	// ErrBatchRunning — пачка (проверок или сбора) уже идёт.
+	ErrBatchRunning = errors.New("пачка уже идёт")
+	// ErrCollectDisabled — сбор не настроен (нет исполнителя).
+	ErrCollectDisabled = errors.New("сбор устройств не настроен")
 )
 
 // TooSoonError — роутер опрашивали слишком недавно.
@@ -68,6 +72,7 @@ type Store interface {
 	RouterPassword(ctx context.Context, id string) (domain.Secret, error)
 	MarkRouterAttempt(ctx context.Context, id string, now time.Time) error
 	SaveRouterCheck(ctx context.Context, id string, o domain.RouterCheckOutcome, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	SaveRouterCollect(ctx context.Context, id string, c domain.RouterCollectSave, now time.Time, a domain.AuditRecord) (domain.Router, domain.CollectRun, error)
 }
 
 // Who — кто запросил проверку (для аудита).
@@ -77,6 +82,14 @@ type Who struct{ Actor, Caller, RequestID string }
 type Options struct {
 	Store   Store
 	Checker routeros.Checker
+	// Collector — сбор устройств (шаг 10.18b); nil — сбор недоступен (Collect и пачка сбора отказывают).
+	Collector routeros.Collector
+	// StoreHostnames — хранить имена хостов из DHCP; false — имя не сохраняется и не отдаётся.
+	StoreHostnames bool
+	// MaxClients — предел устройств на роутер (0 — domain.DefaultMaxRouterClients).
+	MaxClients int
+	// ActiveWindow — как недавно DHCP-клиент должен быть виден, чтобы считаться активным (0 — 15 минут).
+	ActiveWindow time.Duration
 	// MinInterval — минимальный интервал между попытками на один роутер.
 	MinInterval time.Duration
 	// Concurrency — сколько проверок идёт одновременно (на все роутеры вместе).
@@ -98,8 +111,10 @@ type Service struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu    sync.Mutex
-	batch BatchStatus
+	mu sync.Mutex
+	// running — идёт пачка (любого вида; одновременно не больше одной); batches — последняя пачка каждого вида.
+	running bool
+	batches map[string]BatchStatus
 }
 
 // New создаёт сервис.
@@ -116,6 +131,7 @@ func New(o Options) (*Service, error) {
 		o.Now = time.Now
 	}
 	o.Metrics.Counter(metricChecks, "Проверки связи с роутерами по коду результата.", "result")
+	o.Metrics.Counter(metricCollects, "Сборы устройств с роутеров по итогу (ok, partial) или коду ошибки.", "result")
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{o: o, sem: make(chan struct{}, o.Concurrency), ctx: ctx, cancel: cancel}, nil
 }
@@ -148,51 +164,18 @@ func (s *Service) Check(ctx context.Context, who Who, id string) (Result, error)
 	}
 	defer mu.Unlock()
 
-	r, err := s.o.Store.GetRouter(ctx, id)
+	p, err := s.prepare(ctx, who, id, domain.ActionRouterCheck)
 	if err != nil {
-		return Result{}, err
-	}
-	switch {
-	case r.State == domain.RouterNoPass || !r.PasswordSet:
-		return Result{}, ErrNoPassword
-	case r.State == domain.RouterPaused:
-		return Result{}, ErrPaused
-	}
-	now := s.o.Now()
-	if r.LastAttemptAt != nil {
-		if elapsed := now.Sub(*r.LastAttemptAt); elapsed < s.o.MinInterval {
-			return Result{}, &TooSoonError{RetryAfter: s.o.MinInterval - elapsed}
-		}
-	}
-	rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, RequestID: who.RequestID,
-		Action: domain.ActionRouterCheck, MachineID: id}
-
-	pw, err := s.o.Store.RouterPassword(ctx, id)
-	if err != nil {
-		if errors.Is(err, store.ErrRouterNotFound) {
-			return Result{}, err
-		}
-		out := domain.RouterCheckOutcome{ErrorCode: domain.RouterErrNoKey}
-		saved, serr := s.save(ctx, id, out, rec)
-		if serr != nil {
-			return Result{}, serr
-		}
-		_ = saved
-		return Result{}, &SecretsError{Err: err}
-	}
-	// Время попытки записывается до подключения: даже оборванная попытка учитывается интервалом.
-	if err := s.o.Store.MarkRouterAttempt(ctx, id, now); err != nil {
 		return Result{}, err
 	}
 	if err := s.acquire(ctx); err != nil {
 		return Result{}, err
 	}
-	res, cerr := s.o.Checker.Check(ctx, routeros.Target{Host: r.Host, Port: r.Port, Username: r.Username,
-		Password: pw.Reveal(), HostKeySHA256: r.HostKeyFingerprint, Legacy: r.LegacySSH})
+	res, cerr := s.o.Checker.Check(ctx, p.target())
 	s.release()
 
 	out := outcome(res, cerr)
-	saved, err := s.save(ctx, id, out, rec)
+	saved, err := s.save(ctx, id, out, p.rec)
 	if err != nil {
 		return Result{}, err
 	}
@@ -203,6 +186,59 @@ func (s *Service) Check(ctx context.Context, who Who, id string) (Result, error)
 		return result, &TimeoutError{Err: cerr}
 	}
 	return result, nil
+}
+
+// prepared — роутер, прошедший защиты до подключения, и всё нужное для входа.
+type prepared struct {
+	router domain.Router
+	pw     domain.Secret
+	rec    domain.AuditRecord
+	now    time.Time
+}
+
+func (p prepared) target() routeros.Target {
+	return routeros.Target{Host: p.router.Host, Port: p.router.Port, Username: p.router.Username,
+		Password: p.pw.Reveal(), HostKeySHA256: p.router.HostKeyFingerprint, Legacy: p.router.LegacySSH}
+}
+
+// prepare — защиты до подключения, общие для проверки связи и сбора: роутер есть, не без пароля, не на паузе, с
+// прошлой попытки (проверки или сбора) прошёл минимальный интервал, пароль расшифровывается. Время попытки
+// записывается до подключения: даже оборванная попытка учитывается интервалом. Вызывающий держит замок роутера.
+// Отказ — до подключения: к роутеру ничего не отправлялось.
+func (s *Service) prepare(ctx context.Context, who Who, id, action string) (prepared, error) {
+	r, err := s.o.Store.GetRouter(ctx, id)
+	if err != nil {
+		return prepared{}, err
+	}
+	switch {
+	case r.State == domain.RouterNoPass || !r.PasswordSet:
+		return prepared{}, ErrNoPassword
+	case r.State == domain.RouterPaused:
+		return prepared{}, ErrPaused
+	}
+	now := s.o.Now()
+	if r.LastAttemptAt != nil {
+		if elapsed := now.Sub(*r.LastAttemptAt); elapsed < s.o.MinInterval {
+			return prepared{}, &TooSoonError{RetryAfter: s.o.MinInterval - elapsed}
+		}
+	}
+	rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, RequestID: who.RequestID, Action: action, MachineID: id}
+
+	pw, err := s.o.Store.RouterPassword(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrRouterNotFound) {
+			return prepared{}, err
+		}
+		out := domain.RouterCheckOutcome{ErrorCode: domain.RouterErrNoKey}
+		if _, serr := s.save(ctx, id, out, rec); serr != nil {
+			return prepared{}, serr
+		}
+		return prepared{}, &SecretsError{Err: err}
+	}
+	if err := s.o.Store.MarkRouterAttempt(ctx, id, now); err != nil {
+		return prepared{}, err
+	}
+	return prepared{router: r, pw: pw, rec: rec, now: now}, nil
 }
 
 // save записывает итог и аудит; пишется независимо от отмены запроса.

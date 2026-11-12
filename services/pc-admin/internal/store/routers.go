@@ -31,8 +31,9 @@ var (
 
 const routerSelect = `SELECT id, name, host, port, username, password_enc IS NOT NULL, credentials_updated_at,
 	host_key_fingerprint, host_key_pending, legacy_ssh, state, paused_reason, last_attempt_at, last_ok_at,
-	last_error_code, last_error_detail, identity, board_name, model, ros_version, uptime_seconds, created_at, updated_at
-	FROM routers`
+	last_error_code, last_error_detail, identity, board_name, model, ros_version, uptime_seconds, created_at, updated_at,
+	COALESCE(c.clients, 0), COALESCE(c.active_clients, 0), COALESCE(c.neighbors, 0), c.finished_at, c.result
+	FROM routers LEFT JOIN router_collect_runs c ON c.router_id = routers.id`
 
 func scanRouter(row rowScanner) (domain.Router, error) {
 	var (
@@ -42,14 +43,17 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 		identity, board, model, ver                                sql.NullString
 		uptime                                                     sql.NullInt64
 		created, updated                                           string
+		collectedAt, collectResult                                 sql.NullString
 	)
 	if err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Port, &r.Username, &pwSet, &credAt, &fp, &pending, &legacy, &r.State,
-		&paused, &attempt, &okAt, &errCode, &errDt, &identity, &board, &model, &ver, &uptime, &created, &updated); err != nil {
+		&paused, &attempt, &okAt, &errCode, &errDt, &identity, &board, &model, &ver, &uptime, &created, &updated,
+		&r.ClientsCount, &r.ActiveClientsCount, &r.NeighborsCount, &collectedAt, &collectResult); err != nil {
 		return domain.Router{}, err
 	}
 	r.PasswordSet, r.LegacySSH = pwSet == 1, legacy == 1
 	r.HostKeyFingerprint, r.HostKeyPending, r.PausedReason = fp.String, pending.String, paused.String
 	r.LastErrorCode, r.LastErrorDetail = errCode.String, errDt.String
+	r.CollectResult = collectResult.String
 	r.Identity, r.BoardName, r.Model, r.ROSVersion = identity.String, board.String, model.String, ver.String
 	if uptime.Valid {
 		v := uptime.Int64
@@ -59,7 +63,7 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 	for _, f := range []struct {
 		src sql.NullString
 		dst **time.Time
-	}{{credAt, &r.CredentialsUpdatedAt}, {attempt, &r.LastAttemptAt}, {okAt, &r.LastOKAt}} {
+	}{{credAt, &r.CredentialsUpdatedAt}, {attempt, &r.LastAttemptAt}, {okAt, &r.LastOKAt}, {collectedAt, &r.LastCollectedAt}} {
 		if !f.src.Valid {
 			continue
 		}
@@ -156,7 +160,7 @@ type queryRower interface {
 }
 
 func getRouter(ctx context.Context, q queryRower, id string) (domain.Router, error) {
-	r, err := scanRouter(q.QueryRowContext(ctx, routerSelect+" WHERE id = ?", id))
+	r, err := scanRouter(q.QueryRowContext(ctx, routerSelect+" WHERE routers.id = ?", id))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.Router{}, ErrRouterNotFound
@@ -178,7 +182,7 @@ type RouterFilter struct {
 // ListRouters возвращает роутеры по возрастанию id (UUIDv7 — порядок добавления), не больше Limit.
 func (s *Store) ListRouters(ctx context.Context, f RouterFilter) ([]domain.Router, error) {
 	q := strings.ToLower(strings.TrimSpace(f.Query))
-	rows, err := s.db.QueryContext(ctx, routerSelect+` WHERE id > ? AND (? = '' OR state = ?) ORDER BY id`,
+	rows, err := s.db.QueryContext(ctx, routerSelect+` WHERE routers.id > ? AND (? = '' OR state = ?) ORDER BY routers.id`,
 		f.AfterID, f.State, f.State)
 	if err != nil {
 		return nil, fmt.Errorf("список роутеров: %w", err)
@@ -347,68 +351,78 @@ func (s *Store) MarkRouterAttempt(ctx context.Context, id string, now time.Time)
 func (s *Store) SaveRouterCheck(ctx context.Context, id string, o domain.RouterCheckOutcome, now time.Time, a domain.AuditRecord) (domain.Router, error) {
 	var out domain.Router
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		cur, err := getRouter(ctx, tx, id)
-		if err != nil {
+		if err := saveRouterOutcome(ctx, tx, id, o, now, a); err != nil {
 			return err
 		}
-		sets, args := []string{"updated_at = ?"}, []any{formatTime(now)}
-		add := func(expr string, v ...any) { sets, args = append(sets, expr), append(args, v...) }
-		pinned := false
-		if o.Authenticated && o.Fingerprint != "" && cur.HostKeyFingerprint == "" {
-			add("host_key_fingerprint = ?", o.Fingerprint)
-			pinned = true
-		}
-		switch {
-		case o.OK:
-			add("state = 'ok'")
-			add("paused_reason = NULL")
-			add("last_ok_at = ?", formatTime(now))
-			add("last_error_code = NULL")
-			add("last_error_detail = NULL")
-			add("host_key_pending = NULL")
-			add("identity = ?", nullString(o.Identity))
-			add("board_name = ?", nullString(o.BoardName))
-			add("model = ?", nullString(o.Model))
-			add("ros_version = ?", nullString(o.ROSVersion))
-			add("uptime_seconds = ?", nullInt(o.UptimeSeconds))
-		case o.ErrorCode == domain.RouterErrNoKey:
-			add("last_error_code = ?", o.ErrorCode)
-			add("last_error_detail = NULL")
-		case o.ErrorCode == domain.RouterErrAuthFailed:
-			add("state = 'paused'")
-			add("paused_reason = 'auth_failed'")
-			add("last_error_code = ?", o.ErrorCode)
-			add("last_error_detail = NULL")
-		case o.ErrorCode == domain.RouterErrHostKeyMismatch:
-			add("state = 'paused'")
-			add("paused_reason = 'host_key_mismatch'")
-			add("last_error_code = ?", o.ErrorCode)
-			add("last_error_detail = NULL")
-			add("host_key_pending = ?", nullString(o.Fingerprint))
-		default:
-			add("state = 'unreachable'")
-			add("paused_reason = NULL")
-			add("last_error_code = ?", o.ErrorCode)
-			add("last_error_detail = ?", nullString(o.ErrorDetail))
-		}
-		args = append(args, id)
-		if _, err := tx.ExecContext(ctx, "UPDATE routers SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
-			return fmt.Errorf("итог проверки роутера: %w", err)
-		}
-		if err := appendAudit(ctx, tx, a, id, now); err != nil {
-			return err
-		}
-		if pinned {
-			p := a
-			p.Action, p.Result, p.Detail = domain.ActionRouterHostKeyPinned, domain.ResultOK, ""
-			if err := appendAudit(ctx, tx, p, id, now); err != nil {
-				return err
-			}
-		}
+		var err error
 		out, err = getRouter(ctx, tx, id)
 		return err
 	})
 	return out, err
+}
+
+// saveRouterOutcome — общая часть записи итога проверки связи и сбора: состояние роутера, запоминание отпечатка и
+// аудит (одна запись a; плюс router_host_key_pinned при первом удачном входе). Работает в транзакции вызывающего.
+func saveRouterOutcome(ctx context.Context, tx *sql.Tx, id string, o domain.RouterCheckOutcome, now time.Time, a domain.AuditRecord) error {
+	cur, err := getRouter(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	sets, args := []string{"updated_at = ?"}, []any{formatTime(now)}
+	add := func(expr string, v ...any) { sets, args = append(sets, expr), append(args, v...) }
+	pinned := false
+	if o.Authenticated && o.Fingerprint != "" && cur.HostKeyFingerprint == "" {
+		add("host_key_fingerprint = ?", o.Fingerprint)
+		pinned = true
+	}
+	switch {
+	case o.OK:
+		add("state = 'ok'")
+		add("paused_reason = NULL")
+		add("last_ok_at = ?", formatTime(now))
+		add("last_error_code = NULL")
+		add("last_error_detail = NULL")
+		add("host_key_pending = NULL")
+		add("identity = ?", nullString(o.Identity))
+		add("board_name = ?", nullString(o.BoardName))
+		add("model = ?", nullString(o.Model))
+		add("ros_version = ?", nullString(o.ROSVersion))
+		add("uptime_seconds = ?", nullInt(o.UptimeSeconds))
+	case o.ErrorCode == domain.RouterErrNoKey:
+		add("last_error_code = ?", o.ErrorCode)
+		add("last_error_detail = NULL")
+	case o.ErrorCode == domain.RouterErrAuthFailed:
+		add("state = 'paused'")
+		add("paused_reason = 'auth_failed'")
+		add("last_error_code = ?", o.ErrorCode)
+		add("last_error_detail = NULL")
+	case o.ErrorCode == domain.RouterErrHostKeyMismatch:
+		add("state = 'paused'")
+		add("paused_reason = 'host_key_mismatch'")
+		add("last_error_code = ?", o.ErrorCode)
+		add("last_error_detail = NULL")
+		add("host_key_pending = ?", nullString(o.Fingerprint))
+	default:
+		add("state = 'unreachable'")
+		add("paused_reason = NULL")
+		add("last_error_code = ?", o.ErrorCode)
+		add("last_error_detail = ?", nullString(o.ErrorDetail))
+	}
+	args = append(args, id)
+	if _, err := tx.ExecContext(ctx, "UPDATE routers SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
+		return fmt.Errorf("итог проверки роутера: %w", err)
+	}
+	if err := appendAudit(ctx, tx, a, id, now); err != nil {
+		return err
+	}
+	if pinned {
+		p := a
+		p.Action, p.Result, p.Detail = domain.ActionRouterHostKeyPinned, domain.ResultOK, ""
+		if err := appendAudit(ctx, tx, p, id, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nullInt(v *int64) any {

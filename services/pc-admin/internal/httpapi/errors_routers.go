@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"bitrix-auto/libs/go/problem"
+	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/routers"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
@@ -16,6 +17,7 @@ const (
 	CodeRouterNoPass      problem.Code = "router_no_password"
 	CodeDuplicateRouter   problem.Code = "duplicate_router"
 	CodeCheckInProgress   problem.Code = "check_in_progress"
+	CodeCollectInProgress problem.Code = "collect_in_progress"
 	CodeBatchInProgress   problem.Code = "batch_in_progress"
 	CodeTooSoon           problem.Code = "too_soon"
 	CodeNoEncryptionKey   problem.Code = "secrets_not_configured"
@@ -35,6 +37,7 @@ func classifyRouter(err error) (spec, bool) {
 		timeout *routers.TimeoutError
 		secrets *routers.SecretsError
 		notConf secretsNotConfiguredError
+		query   *domain.ClientQueryError
 	)
 	conflict := func(code problem.Code, detail string) (spec, bool) {
 		return spec{status: http.StatusConflict, code: code, title: "Конфликт состояния", detail: detail}, true
@@ -51,8 +54,15 @@ func classifyRouter(err error) (spec, bool) {
 		return conflict(CodeRouterNoPass, "у роутера нет пароля: он не опрашивается")
 	case errors.Is(err, routers.ErrCheckInProgress):
 		return conflict(CodeCheckInProgress, "проверка этого роутера уже идёт")
+	case errors.Is(err, routers.ErrCollectInProgress):
+		return conflict(CodeCollectInProgress, "сбор с этого роутера уже идёт")
+	case errors.Is(err, routers.ErrCollectDisabled):
+		return spec{status: http.StatusNotImplemented, code: CodeNotImplemented, title: "Не реализовано", detail: "сбор с роутеров не подключён"}, true
 	case errors.Is(err, routers.ErrBatchRunning):
-		return conflict(CodeBatchInProgress, "пачка проверок уже идёт")
+		return conflict(CodeBatchInProgress, "пачка проверок или сбора уже идёт")
+	case errors.As(err, &query):
+		return spec{status: http.StatusUnprocessableEntity, code: problem.CodeValidationFailed, title: "Запрос не обработан",
+			detail: query.Error()}, true
 	case errors.Is(err, store.ErrNoPendingHostKey):
 		return conflict(problem.CodeConflict, "у роутера нет отпечатка ключа, ожидающего принятия")
 	case errors.Is(err, store.ErrFingerprintMismatch):

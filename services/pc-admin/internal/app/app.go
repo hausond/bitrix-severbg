@@ -101,9 +101,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer stopUpdater()
 
 	// Проверка роутеров MikroTik (шаг 10.18a): только чтение, один вход и три команды print на роутер.
-	rtr, err := routers.New(routers.Options{Store: st,
-		Checker: routeros.New(routeros.Config{DialTimeout: cfg.Routers.DialTimeout, CmdTimeout: cfg.Routers.CmdTimeout,
-			SessionTimeout: cfg.Routers.SessionTimeout}),
+	rosClient := routeros.New(routeros.Config{DialTimeout: cfg.Routers.DialTimeout, CmdTimeout: cfg.Routers.CmdTimeout,
+		SessionTimeout: cfg.Routers.SessionTimeout, CollectTimeout: cfg.Routers.CollectTimeout})
+	rtr, err := routers.New(routers.Options{Store: st, Checker: rosClient, Collector: rosClient,
+		StoreHostnames: cfg.Routers.StoreHostnames, MaxClients: cfg.Routers.MaxClients, ActiveWindow: cfg.Routers.ActiveWindow,
 		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log})
 	if err != nil {
 		return err
@@ -113,8 +114,9 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
 		Routers: rtr, RouterDefaultUser: cfg.Routers.DefaultUser,
-		RouterCheckTimeout: cfg.Routers.SessionTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
-		LastTick:           lastTick, Metrics: reg, Logger: log,
+		RouterCheckTimeout:   cfg.Routers.SessionTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
+		RouterCollectTimeout: cfg.Routers.CollectTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
+		LastTick:             lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
 		return err

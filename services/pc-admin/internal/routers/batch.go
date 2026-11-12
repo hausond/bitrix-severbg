@@ -16,8 +16,16 @@ const authFailedLimit = 2
 // StopAuthFailedTwice — причина остановки пачки.
 const StopAuthFailedTwice = "auth_failed_twice"
 
-// BatchStatus — состояние последней пачки.
+// Виды пачек.
+const (
+	BatchCheck   = "check"
+	BatchCollect = "collect"
+)
+
+// BatchStatus — состояние последней пачки своего вида.
 type BatchStatus struct {
+	// Kind — вид пачки: BatchCheck или BatchCollect (пусто — таких пачек с запуска сервиса не было).
+	Kind          string
 	Running       bool
 	Total         int
 	Checked       int
@@ -29,7 +37,7 @@ type BatchStatus struct {
 	FinishedAt    *time.Time
 }
 
-// BatchAccepted — итог приёма пачки: сколько роутеров будет проверено и сколько пропущено сразу.
+// BatchAccepted — итог приёма пачки: сколько роутеров будет опрошено и сколько пропущено сразу.
 type BatchAccepted struct {
 	Accepted          int
 	SkippedPaused     int
@@ -37,20 +45,42 @@ type BatchAccepted struct {
 	SkippedTooSoon    int
 }
 
-// BatchStatus возвращает состояние последней пачки (с запуска сервиса пачек не было — нули).
-func (s *Service) BatchStatus() BatchStatus {
+// BatchStatus возвращает состояние последней пачки проверок (с запуска сервиса пачек не было — нули).
+func (s *Service) BatchStatus() BatchStatus { return s.batchStatus(BatchCheck) }
+
+// CollectBatchStatus возвращает состояние последней пачки сбора.
+func (s *Service) CollectBatchStatus() BatchStatus { return s.batchStatus(BatchCollect) }
+
+func (s *Service) batchStatus(kind string) BatchStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.batch
+	st := s.batches[kind]
+	if st.Kind == "" {
+		st.Kind = kind
+	}
+	return st
 }
 
 // StartBatch принимает пачку проверок и запускает её в фоне: роутеры проверяются по одному, по порядку. Роутеры в
-// паузе, без пароля и опрошенные слишком недавно пропускаются сразу. Пока пачка идёт — ErrBatchRunning. Неизвестный id —
-// store.ErrRouterNotFound (пачка не запускается). ids уже проверены вызывающим (до 50, без повторов).
+// паузе, без пароля и опрошенные слишком недавно пропускаются сразу. Пока идёт любая пачка — ErrBatchRunning.
+// Неизвестный id — store.ErrRouterNotFound (пачка не запускается). ids уже проверены вызывающим (до 50, без повторов).
 func (s *Service) StartBatch(ctx context.Context, who Who, ids []string) (BatchAccepted, error) {
+	return s.startBatch(ctx, who, BatchCheck, ids)
+}
+
+// StartCollectBatch — то же для сбора устройств: роутеры опрашиваются по одному, на каждый — один сеанс. Остановка
+// после двух ошибок входа подряд. Без исполнителя сбора — ErrCollectDisabled.
+func (s *Service) StartCollectBatch(ctx context.Context, who Who, ids []string) (BatchAccepted, error) {
+	if s.o.Collector == nil {
+		return BatchAccepted{}, ErrCollectDisabled
+	}
+	return s.startBatch(ctx, who, BatchCollect, ids)
+}
+
+func (s *Service) startBatch(ctx context.Context, who Who, kind string, ids []string) (BatchAccepted, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.batch.Running {
+	if s.running {
 		return BatchAccepted{}, ErrBatchRunning
 	}
 	now := s.o.Now()
@@ -76,68 +106,99 @@ func (s *Service) StartBatch(ctx context.Context, who Who, ids []string) (BatchA
 	}
 	acc.Accepted = len(queued)
 	started := now
-	s.batch = BatchStatus{Running: true, Total: len(queued), StartedAt: &started}
+	if s.batches == nil {
+		s.batches = map[string]BatchStatus{}
+	}
+	s.batches[kind] = BatchStatus{Kind: kind, Running: true, Total: len(queued), StartedAt: &started}
+	s.running = true
 	s.wg.Add(1)
-	go s.runBatch(who, queued)
+	go s.runBatch(who, kind, queued)
 	return acc, nil
 }
 
-func (s *Service) runBatch(who Who, ids []string) {
+// stepResult — итог одного роутера в пачке.
+type stepResult struct {
+	failed     bool
+	authFailed bool
+}
+
+// step опрашивает один роутер своим способом пачки. err — отказ до подключения или сбой записи.
+func (s *Service) step(kind string, who Who, id string) (stepResult, error) {
+	if kind == BatchCollect {
+		res, err := s.Collect(s.ctx, who, id)
+		var timeout *TimeoutError
+		if err != nil && !errors.As(err, &timeout) {
+			return stepResult{}, err
+		}
+		return stepResult{failed: res.Run.Result != domain.CollectOK, authFailed: res.Outcome.ErrorCode == domain.RouterErrAuthFailed}, nil
+	}
+	res, err := s.Check(s.ctx, who, id)
+	var timeout *TimeoutError
+	if err != nil && !errors.As(err, &timeout) {
+		return stepResult{}, err
+	}
+	return stepResult{failed: !res.Outcome.OK, authFailed: res.Outcome.ErrorCode == domain.RouterErrAuthFailed}, nil
+}
+
+func (s *Service) runBatch(who Who, kind string, ids []string) {
 	defer s.wg.Done()
 	authFailed := 0
 	stopped := ""
 	for i, id := range ids {
 		if s.ctx.Err() != nil {
-			s.update(func(b *BatchStatus) { b.Skipped += len(ids) - i })
+			s.update(kind, func(b *BatchStatus) { b.Skipped += len(ids) - i })
 			break
 		}
-		res, err := s.Check(s.ctx, who, id)
-		var timeout *TimeoutError
+		res, err := s.step(kind, who, id)
 		var secrets *SecretsError
 		switch {
-		case err == nil, errors.As(err, &timeout):
-			failed := !res.Outcome.OK
-			s.update(func(b *BatchStatus) {
+		case err == nil:
+			s.update(kind, func(b *BatchStatus) {
 				b.Checked++
-				if failed {
+				if res.failed {
 					b.Failed++
 				} else {
 					b.OK++
 				}
 			})
-			if res.Outcome.ErrorCode == domain.RouterErrAuthFailed {
+			if res.authFailed {
 				authFailed++
 			} else {
 				authFailed = 0
 			}
 		case errors.As(err, &secrets):
-			s.update(func(b *BatchStatus) { b.Failed++ })
+			s.update(kind, func(b *BatchStatus) { b.Failed++ })
 		default:
 			// Отказ до подключения (пауза, нет пароля, слишком рано, занят, удалён): ничего не отправлялось.
-			s.update(func(b *BatchStatus) { b.Skipped++ })
+			s.update(kind, func(b *BatchStatus) { b.Skipped++ })
 			if !errors.Is(err, ErrPaused) && !errors.Is(err, ErrNoPassword) && !errors.Is(err, ErrCheckInProgress) &&
-				!errors.Is(err, store.ErrRouterNotFound) {
+				!errors.Is(err, ErrCollectInProgress) && !errors.Is(err, store.ErrRouterNotFound) {
 				var soon *TooSoonError
 				if !errors.As(err, &soon) {
-					s.o.Logger.Warn("проверка роутера в пачке не выполнена", "router_id", id, "err", err.Error())
+					s.o.Logger.Warn("опрос роутера в пачке не выполнен", "router_id", id, "kind", kind, "err", err.Error())
 				}
 			}
 		}
 		if authFailed >= authFailedLimit {
 			stopped = StopAuthFailedTwice
 			rest := len(ids) - i - 1
-			s.update(func(b *BatchStatus) { b.Skipped += rest })
+			s.update(kind, func(b *BatchStatus) { b.Skipped += rest })
 			break
 		}
 	}
 	end := s.o.Now()
-	s.update(func(b *BatchStatus) {
-		b.Running, b.StoppedReason, b.FinishedAt = false, stopped, &end
-	})
-}
-
-func (s *Service) update(f func(*BatchStatus)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f(&s.batch)
+	b := s.batches[kind]
+	b.Running, b.StoppedReason, b.FinishedAt = false, stopped, &end
+	s.batches[kind] = b
+	s.running = false
+}
+
+func (s *Service) update(kind string, f func(*BatchStatus)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.batches[kind]
+	f(&b)
+	s.batches[kind] = b
 }

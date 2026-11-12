@@ -91,6 +91,10 @@ type Config struct {
 	SessionTimeout time.Duration
 	// MaxOutput — предел вывода одной команды в байтах (по умолчанию 1 МиБ).
 	MaxOutput int
+	// CollectTimeout — весь сеанс сбора устройств (по умолчанию 60 с).
+	CollectTimeout time.Duration
+	// CollectMaxOutput — общий предел вывода всех команд одного сбора (по умолчанию 4 МиБ).
+	CollectMaxOutput int
 	// Dial — подмена установки соединения (тесты); nil — net.Dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -120,6 +124,12 @@ func New(cfg Config) *Client {
 	if cfg.MaxOutput <= 0 {
 		cfg.MaxOutput = DefaultMaxOutput
 	}
+	if cfg.CollectTimeout <= 0 {
+		cfg.CollectTimeout = DefaultCollectTimeout
+	}
+	if cfg.CollectMaxOutput <= 0 {
+		cfg.CollectMaxOutput = DefaultCollectMaxOutput
+	}
 	return &Client{cfg: cfg}
 }
 
@@ -143,21 +153,29 @@ func (c *Client) Check(ctx context.Context, t Target) (Result, error) {
 	stop := context.AfterFunc(sctx, func() { _ = client.Close() })
 	defer stop()
 
+	if err := c.identify(sctx, client, &res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// identify выполняет три команды сведений о роутере (имя, ресурсы, плата) и записывает их в res.Info.
+func (c *Client) identify(sctx context.Context, client *ssh.Client, res *Result) error {
 	ident, err := c.run(sctx, client, CmdIdentity)
 	if err != nil {
-		return res, err
+		return err
 	}
 	name, ok := ParseIdentity(CleanOutput(ident))
 	if !ok {
-		return res, &Error{Code: CodeCommandFailed}
+		return &Error{Code: CodeCommandFailed}
 	}
 	resource, err := c.run(sctx, client, CmdResource)
 	if err != nil {
-		return res, err
+		return err
 	}
 	info, ok := ParseResource(CleanOutput(resource))
 	if !ok {
-		return res, &Error{Code: CodeCommandFailed}
+		return &Error{Code: CodeCommandFailed}
 	}
 	info.Identity = name
 
@@ -172,13 +190,13 @@ func (c *Client) Check(ctx context.Context, t Target) (Result, error) {
 		}
 	case errors.As(err, &se) && (se.Code == CodeCommandFailed):
 	default:
-		return res, err
+		return err
 	}
 	if info.Model == "" {
 		info.Model = info.BoardName
 	}
 	res.Info = info
-	return res, nil
+	return nil
 }
 
 // connect устанавливает соединение и выполняет вход: одна попытка пароля. В res пишется отпечаток ключа хоста, как
@@ -328,21 +346,28 @@ func HandshakeDetail(err error) string {
 // run выполняет константную команду в новом канале без pty. Срок — CmdTimeout и остаток срока сеанса; вывод — до
 // MaxOutput байт. Ненулевой код выхода — command_failed.
 func (c *Client) run(ctx context.Context, client *ssh.Client, cmd string) ([]byte, error) {
+	out, _, err := c.exec(ctx, client, cmd, c.cfg.MaxOutput)
+	return out, err
+}
+
+// exec — выполнение константной команды с заданным пределом вывода. Помимо вывода возвращает и вывод ошибок (stderr):
+// по нему сбор отличает «роутер не знает такой команды» от настоящего отказа.
+func (c *Client) exec(ctx context.Context, client *ssh.Client, cmd string, maxOut int) (outBytes, errBytes []byte, _ error) {
 	sess, err := client.NewSession()
 	if err != nil {
-		return nil, c.sessionError(ctx, err)
+		return nil, nil, c.sessionError(ctx, err)
 	}
 	defer sess.Close()
 
 	cctx, cancel := context.WithTimeout(ctx, c.cfg.CmdTimeout)
 	defer cancel()
 	var tooLarge atomic.Bool
-	out := &capBuffer{max: c.cfg.MaxOutput, onFull: func() { tooLarge.Store(true); cancel() }}
+	out := &capBuffer{max: maxOut, onFull: func() { tooLarge.Store(true); cancel() }}
 	errBuf := &capBuffer{max: 16 << 10, onFull: func() {}}
 	sess.Stdout, sess.Stderr = out, errBuf
 
 	if err := sess.Start(cmd); err != nil {
-		return nil, c.sessionError(ctx, err)
+		return nil, nil, c.sessionError(ctx, err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- sess.Wait() }()
@@ -354,19 +379,16 @@ func (c *Client) run(ctx context.Context, client *ssh.Client, cmd string) ([]byt
 		<-done
 		waitErr = cctx.Err()
 	}
+	o, e := out.Bytes(), errBuf.Bytes()
 	switch {
 	case tooLarge.Load():
-		return nil, &Error{Code: CodeOutputTooLarge, Err: waitErr}
+		return nil, nil, &Error{Code: CodeOutputTooLarge, Err: waitErr}
 	case waitErr == nil:
-		return out.Bytes(), nil
+		return o, e, nil
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(cctx.Err(), context.DeadlineExceeded):
-		return nil, &Error{Code: CodeTimeout, Err: waitErr}
+		return nil, nil, &Error{Code: CodeTimeout, Err: waitErr}
 	}
-	var exit *ssh.ExitError
-	if errors.As(waitErr, &exit) {
-		return nil, &Error{Code: CodeCommandFailed, Err: waitErr}
-	}
-	return nil, &Error{Code: CodeCommandFailed, Err: waitErr}
+	return o, e, &Error{Code: CodeCommandFailed, Err: waitErr}
 }
 
 func (c *Client) sessionError(ctx context.Context, err error) *Error {

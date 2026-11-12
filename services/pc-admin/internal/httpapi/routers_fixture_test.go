@@ -53,14 +53,15 @@ func newRouterFixture(t *testing.T, st *store.Store, reg *metrics.Registry, log 
 		routeros.CmdResource:    {Stdout: []byte(rtResourceOut)},
 		routeros.CmdRouterboard: {Stdout: []byte(rtBoardOut)},
 	}}
+	rf.setCollectDefaults()
 	rf.now.Store(time.Date(2026, 11, 11, 10, 0, 0, 0, time.UTC).UnixNano())
 	rf.srv = rf.newServer(nil)
 	checker := routeros.New(routeros.Config{DialTimeout: 2 * time.Second, CmdTimeout: time.Second, SessionTimeout: 5 * time.Second,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return rf.server().Dial(ctx, network, "")
 		}})
-	svc, err := routers.New(routers.Options{Store: st, Checker: checker, MinInterval: time.Minute, Concurrency: 3, Metrics: reg,
-		Logger: log, Now: rf.clock})
+	svc, err := routers.New(routers.Options{Store: st, Checker: checker, Collector: checker, StoreHostnames: true,
+		MinInterval: time.Minute, Concurrency: 3, Metrics: reg, Logger: log, Now: rf.clock})
 	if err != nil {
 		t.Fatal(err)
 	}

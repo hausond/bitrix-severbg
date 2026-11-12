@@ -83,6 +83,10 @@ type Store interface {
 	AcceptRouterHostKey(ctx context.Context, id, fingerprint string, now time.Time, a domain.AuditRecord) (domain.Router, error)
 	ImportRouters(ctx context.Context, rows []domain.RouterImportRow, defaultUser string, dryRun, update bool, now time.Time,
 		newID func() string, audit func(domain.RouterImportOutcome) domain.AuditRecord) (domain.RouterImportOutcome, error)
+	// Устройства за роутерами (шаг 10.18b): чтение последних снимков.
+	GetCollectRun(ctx context.Context, id string) (domain.CollectRun, error)
+	ListRouterClients(ctx context.Context, f store.ClientFilter) ([]store.ClientHit, error)
+	ListRouterNeighbors(ctx context.Context, id string) ([]domain.RouterNeighbor, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).
@@ -150,8 +154,10 @@ type Options struct {
 	RouterDefaultUser string
 	// RouterCheckTimeout — срок одной проверки роутера целиком; 0 — 90 с.
 	RouterCheckTimeout time.Duration
-	Info               Info
-	Auth               *bearer.Authenticator
+	// RouterCollectTimeout — срок одного сбора с роутера целиком; 0 — 150 с.
+	RouterCollectTimeout time.Duration
+	Info                 Info
+	Auth                 *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64

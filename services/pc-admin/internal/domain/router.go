@@ -107,6 +107,14 @@ type Router struct {
 	ROSVersion    string
 	UptimeSeconds *int64
 
+	// Итоги сбора устройств (шаг 10.18b): размеры снимка, лежащего в базе, и последний прогон. Устройства считаются
+	// без собственных интерфейсов роутера.
+	ClientsCount       int
+	ActiveClientsCount int
+	NeighborsCount     int
+	LastCollectedAt    *time.Time
+	CollectResult      string
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
