@@ -1079,6 +1079,77 @@ def check_routers_batch(body: RouterBatchBody, req: Request, session: Session, p
     return answer
 
 
+# --- устройства за роутерами (шаг 10.18b): сбор (только чтение на роутере) и просмотр снимков ---------------------
+# В ответах списков — MAC, IP и имена хостов (данные о сети заказчика, возможные ПДн): только роли pc_admin и admin
+# (зависимость раздела). В аудит панели — действие, id роутера и итог, без данных устройств; строка поиска в аудит и
+# журнал не попадает.
+MAX_CLIENT_QUERY = 64
+CLIENT_SOURCES = {"dhcp", "arp", "bridge"}
+
+
+def _bool_param(value: bool | None) -> str | None:
+    return None if value is None else ("true" if value else "false")
+
+
+def _client_params(
+    q: str | None, source: str | None, active: bool | None, limit: int, cursor: str | None
+) -> dict[str, Any]:
+    if source is not None and source not in CLIENT_SOURCES:
+        raise APIProblem(400, "validation_failed", "Неизвестный источник: ожидается dhcp, arp или bridge")
+    params: dict[str, Any] = {"limit": max(1, min(limit, 500))}
+    if q:
+        params["q"] = q[:MAX_CLIENT_QUERY]
+    if source:
+        params["source"] = source
+    if (flag := _bool_param(active)) is not None:
+        params["active"] = flag
+    if cursor:
+        params["cursor"] = cursor
+    return params
+
+
+@router.get("/routers/collect")
+def routers_collect_batch_status(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/routers/collect")
+
+
+@router.post("/routers/collect", status_code=202)
+def collect_routers_batch(body: RouterBatchBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    try:
+        answer = _call(
+            pc,
+            session,
+            "POST",
+            "/v1/routers/collect",
+            json={"ids": body.ids},
+            idempotency_action="routers-collect-bulk",
+        )
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_routers_collect_bulk", details=f"отказ {exc.code}")
+        raise
+    accepted = answer.get("accepted", 0) if isinstance(answer, dict) else 0
+    _audit(store, session, req, "pcadmin_routers_collect_bulk", details=f"выбрано {len(body.ids)}, принято {accepted}")
+    return answer
+
+
+@router.get("/router-clients")
+def search_router_clients(
+    session: Session,
+    pc: Pc,
+    q: str,
+    router_id: str | None = None,
+    source: str | None = None,
+    active: bool | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> Any:
+    params = _client_params(q, source, active, limit, cursor)
+    params["q"] = q[:MAX_CLIENT_QUERY]
+    if router_id:
+        params["router_id"] = _router_id(router_id)
+    return _call(pc, session, "GET", "/v1/router-clients", params=params)
+
+
 @router.get("/routers/{router_id}")
 def get_router(router_id: str, session: Session, pc: Pc) -> Any:
     return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}")
@@ -1182,3 +1253,58 @@ def check_router(router_id: str, req: Request, session: Session, pc: Pc, store: 
     outcome = (answer.get("error_code") if isinstance(answer, dict) else None) or "ok"
     _audit(store, session, req, "pcadmin_router_check", rid, f"итог {outcome}")
     return answer
+
+
+@router.post("/routers/{router_id}/collect")
+def collect_router(router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    # Один SSH-вход и семь команд чтения; сбор мог занять до минуты. Итог (в том числе неудачный) — 200.
+    rid = _router_id(router_id)
+    try:
+        answer = _call(
+            pc,
+            session,
+            "POST",
+            f"/v1/routers/{rid}/collect",
+            idempotency_action="router-collect",
+            timeout=SLOW_TIMEOUT + 60.0,
+        )
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_router_collect", rid, f"отказ {exc.code}")
+        raise
+    result = answer.get("result", "") if isinstance(answer, dict) else ""
+    detail = f"итог {result}"
+    if isinstance(answer, dict) and answer.get("error_code"):
+        detail += f" ({answer['error_code']})"
+    _audit(store, session, req, "pcadmin_router_collect", rid, detail)
+    return answer
+
+
+@router.get("/routers/{router_id}/collect-status")
+def router_collect_status(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/collect-status")
+
+
+@router.get("/routers/{router_id}/clients")
+def list_router_clients(
+    router_id: str,
+    session: Session,
+    pc: Pc,
+    q: str | None = None,
+    source: str | None = None,
+    active: bool | None = None,
+    interface: str | None = None,
+    include_router_interfaces: bool = False,
+    limit: int = 500,
+    cursor: str | None = None,
+) -> Any:
+    params = _client_params(q, source, active, limit, cursor)
+    if interface:
+        params["interface"] = interface[:120]
+    if include_router_interfaces:
+        params["include_router_interfaces"] = "true"
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/clients", params=params)
+
+
+@router.get("/routers/{router_id}/neighbors")
+def list_router_neighbors(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/neighbors")

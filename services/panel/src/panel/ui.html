@@ -1752,9 +1752,11 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <button class="sec sm" onclick="document.getElementById('pc-rt-file').click()">Импорт CSV</button>
         <input type="file" id="pc-rt-file" accept=".csv,text/csv" style="display:none" onchange="rtImportFile(this)">
         <button class="sec sm" id="pc-rt-check-sel" onclick="rtCheckSelected()">Проверить выбранные</button>
+        <button class="sec sm" id="pc-rt-collect-sel">Собрать с выбранных</button>
         <button class="sec sm" onclick="rtLoad()"><svg class="i"><use href="#i-refresh"/></svg>Обновить список</button>
       </div>
       <div class="hint" id="pc-rt-batch" style="display:none"></div>
+      <div class="hint" id="pc-rt-cbatch" style="display:none"></div>
       <div class="tablebox">
         <table>
           <thead>
@@ -1764,15 +1766,52 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
               <th style="width:150px">Адрес</th>
               <th style="width:210px">Состояние</th>
               <th style="width:190px">Проверка</th>
+              <th style="width:230px">Подключено</th>
               <th style="width:200px">Устройство</th>
-              <th style="width:230px">Действия</th>
+              <th style="width:300px">Действия</th>
             </tr>
           </thead>
-          <tbody id="pc-rt-rows"><tr><td colspan="7" class="empty">Загрузка…</td></tr></tbody>
+          <tbody id="pc-rt-rows"><tr><td colspan="8" class="empty">Загрузка…</td></tr></tbody>
         </table>
       </div>
       <div class="hint" data-no-collapse="1">Проверка связи — один вход по SSH и три команды только на чтение (идентификатор, ресурсы, плата); ничего на роутере не меняется. Пароль хранится зашифрованным, показать его нельзя — только задать новый. Ключ хоста запоминается при первой удачной проверке; при смене ключа роутер встаёт на паузу до вашего подтверждения.</div>
     </div>
+    <div class="panel" id="pc-rt-devpanel" style="margin-top:18px">
+        <h2 class="sec" id="pc-rt-dev-title">Подключённые устройства</h2>
+        <div class="toolbar">
+          <input type="search" id="pc-rt-devq" maxlength="64" placeholder="MAC (от 4 символов), начало IP или имя хоста" style="max-width:340px">
+          <button class="sm" id="pc-rt-devfind">Найти устройство</button>
+          <button class="sec sm" id="pc-rt-devclear">Сбросить</button>
+          <select id="pc-rt-devsrc" title="Источник">
+            <option value="">все источники</option>
+            <option value="dhcp">DHCP</option>
+            <option value="arp">ARP</option>
+            <option value="bridge">хосты моста</option>
+          </select>
+          <select id="pc-rt-devact" title="Активность">
+            <option value="">любая активность</option>
+            <option value="true">только активные</option>
+            <option value="false">только неактивные</option>
+          </select>
+          <input type="search" id="pc-rt-devif" maxlength="120" placeholder="Интерфейс (порт)" style="max-width:170px">
+          <label class="check"><input type="checkbox" id="pc-rt-devlocal"> собственные интерфейсы роутера</label>
+          <span class="sp"></span>
+          <span class="mut" id="pc-rt-devinfo"></span>
+        </div>
+        <div class="toolbar">
+          <button class="sec sm" id="pc-rt-tab-dev">Устройства</button>
+          <button class="sec sm" id="pc-rt-tab-nb">Соседи</button>
+        </div>
+        <div class="hint" id="pc-rt-devrun" style="display:none"></div>
+        <div class="tablebox">
+          <table>
+            <thead id="pc-rt-dev-head"></thead>
+            <tbody id="pc-rt-dev-body"><tr><td class="empty">Нажмите «Устройства» у роутера или найдите устройство по MAC, IP или имени хоста среди всех роутеров.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="toolbar"><button class="sec sm" id="pc-rt-devmore" style="display:none">Показать ещё</button></div>
+        <div class="hint" data-no-collapse="1">Данные — последний успешный сбор: DHCP-аренды, ARP и хосты моста, объединённые по MAC. Активность — эвристика: устройство считается активным, если ARP-запись рабочая, или MAC виден в хостах моста, или DHCP-аренда выдана и клиент был виден недавно (по умолчанию 15 минут). Имена хостов приходят из сети и могут содержать личные данные; список доступен только администраторам.</div>
+      </div>
   </section>
 
   <section id="v-paudit" class="view">
@@ -4416,7 +4455,7 @@ function rtRender(){
   if(!RT_ITEMS.length){
     const tr=document.createElement('tr');
     const td=rtText('td','Роутеров нет. Добавьте вручную или импортируйте CSV.','empty');
-    td.colSpan=7;
+    td.colSpan=8;
     tr.appendChild(td);
     tb.appendChild(tr);
     return;
@@ -4442,6 +4481,7 @@ function rtRender(){
       chk.title='последняя попытка: '+pcTime(r.last_attempt_at)+(r.last_ok_at?'\nпоследний успех: '+pcTime(r.last_ok_at):'');
     }else chk.appendChild(rtText('span','—','mut'));
     tr.appendChild(chk);
+    tr.appendChild(rtCollectCell(r));
     const dev=document.createElement('td');
     const parts=[r.identity,r.model,r.ros_version?('RouterOS '+r.ros_version):null,
       (r.uptime_seconds!=null)?('работает '+pcUptime(r.uptime_seconds)):null].filter(Boolean);
@@ -4457,6 +4497,10 @@ function rtRender(){
     actBox.appendChild(bCheck);
     actBox.appendChild(rtButton('Пароль',()=>rtOpenPassword(r)));
     actBox.appendChild(rtButton('Изменить',()=>rtOpenForm(r.id)));
+    const bCol=rtButton('Собрать устройства',b=>rtCollectOne(b,r),'sec sm',noCheck?'Роутер на паузе или без пароля: сначала задайте пароль':'Один вход по SSH, только команды чтения');
+    bCol.disabled=noCheck;
+    actBox.appendChild(bCol);
+    actBox.appendChild(rtButton('Устройства',()=>rtOpenDevices(r),'sec sm','Показать сохранённый снимок'));
     if(r.host_key_pending)actBox.appendChild(rtButton('Принять ключ',()=>rtOpenAcceptKey(r)));
     actBox.appendChild(rtButton('Удалить',()=>rtDelete(r),'sec sm'));
     tr.appendChild(act);
@@ -4736,10 +4780,350 @@ function rtImportDialog(name,chk,update){
   });
 }
 
+let RT_DEV_READY=false;
 function rtOpen(){
+  if(!RT_DEV_READY){
+    RT_DEV_READY=true;
+    rtDevInit();
+    rtEl('pc-rt-collect-sel').addEventListener('click',rtCollectSelected);
+  }
   rtLoad();
   rtBatchPoll();
+  rtCollectPoll();
 }
+/* ---- устройства за роутерами (шаг 10.18b): сбор и просмотр снимков ---- */
+const RT_COLLECT={
+  ok:['b-ok','собрано полностью'],
+  partial:['b-rev','собрано частично'],
+  failed:['b-err','сбор не удался']
+};
+const RT_SRC={dhcp:'DHCP',arp:'ARP',bridge:'мост',neighbor:'соседи'};
+const RT_SRC_ST={ok:'ок',unavailable:'не поддерживается',failed:'ошибка'};
+let RT_CPOLL_TIMER=null;
+let DEV={mode:'',router:null,cursor:'',count:0,loading:false,tab:'dev'};
+
+/* Строка поиска: начало IP, фрагмент MAC (от 4 шестнадцатеричных символов) или часть имени (от 3 символов).
+   Короткие строки не отправляются: сервис ответил бы отказом. */
+function pcRtQueryOk(q){
+  const s=(q||'').trim();
+  if(!s)return false;
+  if(/^[0-9]{1,3}(\.[0-9]{0,3}){1,3}$/.test(s))return true;
+  const hex=s.replace(/[:-]/g,'');
+  if(hex.length>=4&&hex.length<=12&&/^[0-9a-fA-F]+$/.test(hex))return true;
+  return s.length>=3;
+}
+
+function rtCollectCell(r){
+  const td=document.createElement('td');
+  if(!r.last_collected_at){
+    td.appendChild(rtText('span','—','mut'));
+    return td;
+  }
+  td.appendChild(rtText('span',r.clients_count+' (активных '+r.active_clients_count+')'));
+  td.appendChild(document.createTextNode(' '));
+  const m=RT_COLLECT[r.collect_result]||['b-mut',r.collect_result||''];
+  td.appendChild(rtBadge(m[0],m[1]));
+  td.appendChild(document.createTextNode(' '));
+  td.appendChild(rtText('span',pcAgo(r.last_collected_at),'mut'));
+  td.title='последний сбор: '+pcTime(r.last_collected_at)+'\nсоседей: '+r.neighbors_count;
+  return td;
+}
+
+async function rtCollectOne(btn,r){
+  const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/collect',{method:'POST'},false));
+  await rtLoad(true);
+  if(!res)return;
+  if(res.result!=='ok')alert(rtCollectFailText(res));
+  if(DEV.mode==='router'&&DEV.router&&DEV.router.id===r.id)rtDevLoad(true);
+}
+
+function rtCollectFailText(res){
+  const parts=[];
+  if(res.result==='failed'){
+    parts.push('Сбор не удался: '+(RT_ERR[res.error_code]||res.error_code||'ни один источник не ответил')+'. Прежние данные сохранены.');
+    if(res.state==='paused'&&res.error_code==='auth_failed')parts.push('Роутер поставлен на паузу и больше не опрашивается: сначала задайте новый пароль.');
+    else if(res.state==='paused'&&res.error_code==='host_key_mismatch')parts.push('Роутер поставлен на паузу: сверьте отпечатки кнопкой «Принять ключ».');
+  }else{
+    parts.push('Часть источников не ответила, прежние данные сохранены.');
+  }
+  const bad=(res.sources||[]).filter(s=>s.status==='failed').map(s=>(RT_SRC[s.source]||s.source)+': '+(RT_ERR[s.error_code]||s.error_code||'ошибка'));
+  if(bad.length)parts.push(bad.join('; '));
+  return parts.join(String.fromCharCode(10,10));
+}
+
+/* ---- сбор с выбранных: предупреждение и подтверждение галочкой ---- */
+function rtCollectSelected(){
+  const ids=RT_ITEMS.filter(r=>RT_SEL.has(r.id)).map(r=>r.id);
+  if(!ids.length){alert('Отметьте роутеры в списке');return}
+  if(ids.length>RT_MAX_BATCH){alert('За один раз можно собрать данные не больше чем с '+RT_MAX_BATCH+' роутеров. Отмечено: '+ids.length);return}
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec">Собрать устройства с выбранных роутеров</h2>
+      <button class="sm ghost icon-btn" id="pc-rt-m-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="alert err" style="display:block;margin-top:10px" id="pc-rt-m-warn"></div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="pc-rt-m-ok"> Понимаю, что неверный пароль может заблокировать адрес на роутере</label>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-m-go" disabled>Собрать</button>
+      <button class="sm sec" id="pc-rt-m-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-m-warn').textContent='Будет выполнен вход по SSH на роутеры: '+ids.length+' и прочитаны списки подключённых устройств (только чтение, ничего не меняется). Роутеры без пароля и на паузе пропускаются. После двух отказов пароля подряд сбор останавливается. Роутер, не принявший пароль, ставится на паузу.';
+  rtEl('pc-rt-m-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-m-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-m-ok').addEventListener('change',e=>{rtEl('pc-rt-m-go').disabled=!e.target.checked});
+  rtEl('pc-rt-m-go').addEventListener('click',async()=>{
+    const btn=rtEl('pc-rt-m-go');
+    const res=await btnLoad(btn,()=>pcCall('/api/v1/pcadmin/routers/collect',
+      {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})},false));
+    if(!res)return;
+    rtCloseModal();
+    RT_SEL.clear();
+    const skipped=res.skipped_paused+res.skipped_no_password+res.skipped_too_soon;
+    if(skipped)alert('Принято к сбору: '+res.accepted+String.fromCharCode(10)+'пропущено: '+skipped+' (на паузе: '+res.skipped_paused+', без пароля: '+res.skipped_no_password+', слишком рано: '+res.skipped_too_soon+')');
+    rtCollectPoll();
+  });
+}
+
+/* Пока идёт пакетный сбор, список и сводка обновляются каждые 5 с. */
+async function rtCollectPoll(){
+  clearTimeout(RT_CPOLL_TIMER);
+  RT_CPOLL_TIMER=null;
+  const box=rtEl('pc-rt-cbatch');
+  if(!box)return;
+  const st=await pcCall('/api/v1/pcadmin/routers/collect',null,true);
+  if(!st){box.style.display='none';return}
+  if(st.total>0&&(st.running||st.finished_at)){
+    let t='Пакетный сбор: обработано '+st.checked+' из '+st.total+' (успешно '+st.ok+', с ошибками '+st.failed+(st.skipped?', пропущено '+st.skipped:'')+')';
+    if(st.stopped_reason)t+=' — '+(RT_STOP[st.stopped_reason]||st.stopped_reason);
+    else if(st.running)t+=' — идёт…';
+    box.textContent=t;
+    box.style.display='block';
+  }else box.style.display='none';
+  await rtLoad(true);
+  if(st.running&&MODULE==='pcadmin'&&rtEl('v-prouters').classList.contains('active')){
+    RT_CPOLL_TIMER=setTimeout(rtCollectPoll,5000);
+  }
+}
+
+/* ---- просмотр снимка: устройства роутера, соседи и сквозной поиск ---- */
+function devCells(head,names){
+  head.textContent='';
+  const tr=document.createElement('tr');
+  names.forEach(n=>tr.appendChild(rtText('th',n)));
+  head.appendChild(tr);
+}
+function devEmpty(text,cols){
+  const tb=rtEl('pc-rt-dev-body');
+  tb.textContent='';
+  const tr=document.createElement('tr');
+  const td=rtText('td',text,'empty');
+  td.colSpan=cols||8;
+  tr.appendChild(td);
+  tb.appendChild(tr);
+}
+
+function devIpCell(c){
+  const td=document.createElement('td');
+  const ip=c.arp_address||c.lease_address||'—';
+  td.appendChild(rtText('span',ip));
+  if(c.ip_mismatch){
+    td.appendChild(document.createTextNode(' '));
+    const b=rtBadge('b-rev','≠ аренда');
+    b.title='Адрес в аренде DHCP: '+(c.lease_address||'—')+'; адрес в ARP: '+(c.arp_address||'—');
+    td.appendChild(b);
+  }
+  return td;
+}
+
+function devRow(c,withRouter){
+  const tr=document.createElement('tr');
+  if(withRouter)tr.appendChild(rtText('td',c.router_name));
+  tr.appendChild(rtText('td',c.mac));
+  tr.appendChild(devIpCell(c));
+  tr.appendChild(rtText('td',c.hostname||'—',c.hostname?'':'mut'));
+  const port=(c.interface||'—')+(c.vid!=null?' / VLAN '+c.vid:'');
+  tr.appendChild(rtText('td',port));
+  tr.appendChild(rtText('td',(c.sources||[]).map(s=>RT_SRC[s]||s).join(', ')));
+  const act=document.createElement('td');
+  act.appendChild(c.is_router_interface?rtBadge('b-mut','интерфейс роутера'):(c.active?rtBadge('b-ok','активно'):rtBadge('b-mut','не активно')));
+  tr.appendChild(act);
+  const seen=rtText('td',c.last_seen_router||'—',c.last_seen_router?'':'mut');
+  if(c.dhcp_status)seen.title='статус аренды: '+c.dhcp_status;
+  tr.appendChild(seen);
+  const first=rtText('td',pcAgo(c.first_seen_at));
+  first.title='впервые замечено: '+pcTime(c.first_seen_at)+'\nобновлено: '+pcTime(c.last_collected_at);
+  tr.appendChild(first);
+  return tr;
+}
+
+function devHeadClients(withRouter){
+  const names=(withRouter?['Роутер']:[]).concat(['MAC','IP','Имя хоста','Порт','Источники','Активность','Видели','Впервые']);
+  devCells(rtEl('pc-rt-dev-head'),names);
+  return names.length;
+}
+
+function devRunInfo(st){
+  const box=rtEl('pc-rt-devrun');
+  if(!st||!st.result){
+    box.textContent='Сборов с этого роутера ещё не было.';
+    box.style.display='block';
+    return;
+  }
+  const lines=[];
+  const m=RT_COLLECT[st.result]||['b-mut',st.result];
+  let t='Последний сбор: '+m[1]+(st.finished_at?', '+pcAgo(st.finished_at):'');
+  if(st.snapshot_at)t+='. Данные от '+pcTime(st.snapshot_at);
+  else t+='. Данных пока нет';
+  lines.push(t);
+  const src=(st.sources||[]).map(s=>(RT_SRC[s.source]||s.source)+' — '+(RT_SRC_ST[s.status]||s.status)+(s.status==='failed'&&s.error_code?' ('+(RT_ERR[s.error_code]||s.error_code)+')':'')+(s.parse_skipped?', не разобрано строк: '+s.parse_skipped:''));
+  if(src.length)lines.push(src.join('; '));
+  if(st.truncated)lines.push('Устройств больше предела — лишние отброшены.');
+  if(st.result!=='ok')lines.push('Показан прежний снимок: последний сбор его не заменил.');
+  box.textContent=lines.join(String.fromCharCode(10));
+  box.style.whiteSpace='pre-line';
+  box.style.display='block';
+}
+
+function devParams(reset){
+  const q=new URLSearchParams({limit:'200'});
+  const text=rtEl('pc-rt-devq').value.trim();
+  if(text)q.set('q',text);
+  const src=rtEl('pc-rt-devsrc').value;
+  if(src)q.set('source',src);
+  const act=rtEl('pc-rt-devact').value;
+  if(act)q.set('active',act);
+  if(DEV.mode==='router'){
+    const itf=rtEl('pc-rt-devif').value.trim();
+    if(itf)q.set('interface',itf);
+    if(rtEl('pc-rt-devlocal').checked)q.set('include_router_interfaces','true');
+  }
+  if(!reset&&DEV.cursor)q.set('cursor',DEV.cursor);
+  return q;
+}
+
+/* Список устройств выбранного роутера или результаты сквозного поиска; reset — с первой страницы. */
+async function rtDevLoad(reset){
+  if(DEV.loading)return;
+  if(DEV.mode!=='router'&&DEV.mode!=='search')return;
+  const text=rtEl('pc-rt-devq').value.trim();
+  if(text&&!pcRtQueryOk(text)){
+    rtEl('pc-rt-devinfo').textContent='Слишком короткий запрос: нужен фрагмент MAC от 4 символов, начало IP-адреса или часть имени от 3 символов.';
+    return;
+  }
+  if(DEV.mode==='search'&&!text)return;
+  DEV.loading=true;
+  try{
+    const withRouter=DEV.mode==='search';
+    const cols=devHeadClients(withRouter);
+    if(reset){DEV.cursor='';DEV.count=0;rtEl('pc-rt-dev-body').textContent=''}
+    const q=devParams(reset);
+    const url=withRouter?'/api/v1/pcadmin/router-clients?'+q.toString()
+      :'/api/v1/pcadmin/routers/'+encodeURIComponent(DEV.router.id)+'/clients?'+q.toString();
+    const res=await pcCall(url,null,false);
+    if(!res)return;
+    const items=res.items||[];
+    const tb=rtEl('pc-rt-dev-body');
+    items.forEach(c=>tb.appendChild(devRow(c,withRouter)));
+    DEV.count+=items.length;
+    DEV.cursor=res.next_cursor||'';
+    if(!DEV.count)devEmpty(withRouter?'Ничего не найдено среди последних снимков роутеров.':'Устройств нет: сбор ещё не проводился или фильтры ничего не оставили.',cols);
+    rtEl('pc-rt-devinfo').textContent='показано: '+DEV.count+(DEV.cursor?' (есть ещё)':'');
+    rtEl('pc-rt-devmore').style.display=DEV.cursor?'':'none';
+  }finally{DEV.loading=false}
+}
+
+async function rtNeighborsLoad(){
+  if(!DEV.router)return;
+  devCells(rtEl('pc-rt-dev-head'),['MAC','IP','Имя (identity)','Платформа','Плата','Версия','Порт']);
+  const res=await pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(DEV.router.id)+'/neighbors',null,false);
+  if(!res)return;
+  const tb=rtEl('pc-rt-dev-body');
+  tb.textContent='';
+  const items=res.items||[];
+  items.forEach(n=>{
+    const tr=document.createElement('tr');
+    [n.mac,n.address,n.identity,n.platform,n.board,n.version,n.interface].forEach(v=>tr.appendChild(rtText('td',v||'—',v?'':'mut')));
+    tb.appendChild(tr);
+  });
+  if(!items.length)devEmpty('Соседей нет: сбор ещё не проводился или роутер никого не видит.',7);
+  rtEl('pc-rt-devinfo').textContent='соседей: '+items.length;
+  rtEl('pc-rt-devmore').style.display='none';
+}
+
+function rtDevShowTab(tab){
+  DEV.tab=tab;
+  rtEl('pc-rt-tab-dev').classList.toggle('sec',tab!=='dev');
+  rtEl('pc-rt-tab-nb').classList.toggle('sec',tab!=='nb');
+  if(tab==='nb'){
+    if(DEV.mode!=='router'){devEmpty('Соседи показываются для выбранного роутера: нажмите «Устройства» в его строке.',7);return}
+    rtNeighborsLoad();
+  }else if(DEV.mode==='router')rtDevLoad(true);
+  else if(DEV.mode==='search')rtDevLoad(true);
+}
+
+/* Открыть снимок роутера: заголовок, сведения о последнем сборе, список устройств. */
+async function rtOpenDevices(r){
+  DEV.mode='router';
+  DEV.router=r;
+  DEV.tab='dev';
+  rtEl('pc-rt-dev-title').textContent='Подключённые устройства: '+r.name;
+  rtEl('pc-rt-devq').value='';
+  rtEl('pc-rt-devsrc').value='';
+  rtEl('pc-rt-devact').value='';
+  rtEl('pc-rt-devif').value='';
+  rtEl('pc-rt-devlocal').checked=false;
+  rtEl('pc-rt-devif').style.display='';
+  rtEl('pc-rt-devlocal').parentNode.style.display='';
+  rtEl('pc-rt-devpanel').scrollIntoView({block:'start'});
+  rtDevShowTab('dev');
+  const st=await pcCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/collect-status',null,true);
+  devRunInfo(st);
+}
+
+/* Сквозной поиск по снимкам всех роутеров. */
+function rtDevSearch(){
+  const text=rtEl('pc-rt-devq').value.trim();
+  if(!pcRtQueryOk(text)){
+    rtEl('pc-rt-devinfo').textContent='Слишком короткий запрос: нужен фрагмент MAC от 4 символов, начало IP-адреса или часть имени от 3 символов.';
+    return;
+  }
+  DEV.mode='search';
+  DEV.router=null;
+  DEV.tab='dev';
+  rtEl('pc-rt-dev-title').textContent='Поиск устройства по всем роутерам';
+  rtEl('pc-rt-devrun').style.display='none';
+  rtEl('pc-rt-devif').style.display='none';
+  rtEl('pc-rt-devlocal').parentNode.style.display='none';
+  rtDevShowTab('dev');
+}
+
+function rtDevInit(){
+  rtEl('pc-rt-devfind').addEventListener('click',()=>{
+    /* Строка поиска в режиме роутера — фильтр этого роутера; кнопка «Найти устройство» ищет по всем роутерам. */
+    rtDevSearch();
+  });
+  rtEl('pc-rt-devq').addEventListener('keydown',e=>{
+    if(e.key!=='Enter')return;
+    if(DEV.mode==='router')rtDevShowTab('dev');else rtDevSearch();
+  });
+  rtEl('pc-rt-devclear').addEventListener('click',()=>{
+    rtEl('pc-rt-devq').value='';
+    rtEl('pc-rt-devinfo').textContent='';
+    if(DEV.mode==='router')rtDevShowTab('dev');
+    else{
+      DEV.mode='';
+      rtEl('pc-rt-dev-title').textContent='Подключённые устройства';
+      devCells(rtEl('pc-rt-dev-head'),[]);
+      devEmpty('Нажмите «Устройства» у роутера или найдите устройство по MAC, IP или имени хоста среди всех роутеров.',8);
+    }
+  });
+  ['pc-rt-devsrc','pc-rt-devact','pc-rt-devlocal'].forEach(id=>rtEl(id).addEventListener('change',()=>rtDevShowTab(DEV.tab)));
+  rtEl('pc-rt-devif').addEventListener('keydown',e=>{if(e.key==='Enter')rtDevShowTab('dev')});
+  rtEl('pc-rt-devmore').addEventListener('click',()=>rtDevLoad(false));
+  rtEl('pc-rt-tab-dev').addEventListener('click',()=>rtDevShowTab('dev'));
+  rtEl('pc-rt-tab-nb').addEventListener('click',()=>rtDevShowTab('nb'));
+}
+
 // --- конец Микротики ---
 
 /* ---- журнал ---- */

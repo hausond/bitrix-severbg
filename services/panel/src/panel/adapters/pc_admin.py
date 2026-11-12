@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from typing import Any
@@ -15,6 +16,11 @@ from typing import Any
 import httpx
 
 _ACTOR_UNSAFE = re.compile(r"[^A-Za-z0-9_.@-]")
+
+# httpx на уровне INFO пишет в журнал полный адрес запроса вместе со строкой запроса. В строке поиска устройств
+# бывают MAC, IP и имена хостов (ПДн), в журнал они попадать не должны.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class PcAdminError(Exception):

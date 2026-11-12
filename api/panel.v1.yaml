@@ -2713,6 +2713,87 @@ paths:
         '503':
           $ref: '#/components/responses/PcAdminUnavailable'
 
+  /pcadmin/routers/collect:
+    get:
+      tags: [PcAdmin]
+      summary: Ход пакетного сбора устройств с роутеров
+      description: Проксирует GET /v1/routers/collect. Только чтение из памяти pc-admin; на роутеры не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Собрать список подключённых устройств с выбранных роутеров (до 50)
+      description: >
+        Проксирует POST /v1/routers/collect: 202, сбор идёт в фоне, по одному роутеру. На каждом роутере один вход
+        по SSH и только команды чтения (DHCP-аренды, ARP, хосты моста, соседи). Роутеры без пароля, на паузе и
+        опрошенные меньше минуты назад пропускаются (счётчики в ответе). После двух отказов пароля подряд пакет
+        останавливается. Одновременно идёт одна пачка (проверка или сбор), иначе 409 batch_in_progress. Запись в
+        аудит панели — `pcadmin_routers_collect_bulk` (только числа).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterBatchRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-clients:
+    get:
+      tags: [PcAdmin]
+      summary: Найти устройство по MAC, IP или имени хоста среди снимков всех роутеров
+      description: >
+        Проксирует GET /v1/router-clients. Читает только сохранённые снимки, на роутеры не ходит. Запрос `q`
+        обязателен: начало IPv4-адреса, фрагмент MAC от 4 шестнадцатеричных символов или часть имени хоста от
+        3 символов (короче — 422 validation_failed). Доступно только ролям admin и pc_admin; значения запроса
+        и найденных устройств в журнал и аудит панели не попадают. Страницы — по курсору `next_cursor`.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 64}
+        - name: router_id
+          in: query
+          required: false
+          schema: {type: string, format: uuid}
+        - $ref: '#/components/parameters/PcAdminClientSource'
+        - $ref: '#/components/parameters/PcAdminClientActive'
+        - $ref: '#/components/parameters/PcAdminClientLimit'
+        - $ref: '#/components/parameters/PcAdminClientCursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
   /pcadmin/routers/{router_id}:
     get:
       tags: [PcAdmin]
@@ -2844,6 +2925,130 @@ paths:
         '504':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/routers/{router_id}/collect:
+    post:
+      tags: [PcAdmin]
+      summary: Собрать устройства с роутера (один вход по SSH, только команды чтения)
+      description: >
+        Проксирует POST /v1/routers/{id}/collect; ожидание до 2 минут. Итог (`result` — ok, partial или failed,
+        отчёт по источникам) приходит с кодом 200. При `partial` и `failed` прежний снимок остаётся. Отказы: 404
+        router_not_found, 409 router_paused, router_no_password, collect_in_progress, 429 too_soon (с заголовком
+        Retry-After), 501 not_implemented, 503 secrets_not_configured. Первый же отказ пароля ставит роутер на
+        паузу без повторов. Аудит панели — `pcadmin_router_collect` (id роутера и итог, без данных устройств).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/collect-status:
+    get:
+      tags: [PcAdmin]
+      summary: Итог последнего сбора устройств с роутера
+      description: >
+        Проксирует GET /v1/routers/{id}/collect-status. Из базы pc-admin; на роутер не ходит. `result: null` —
+        сборов ещё не было. Показывает время снимка, который лежит в базе, отчёт по источникам и счётчики.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/clients:
+    get:
+      tags: [PcAdmin]
+      summary: Устройства за роутером (последний снимок)
+      description: >
+        Проксирует GET /v1/routers/{id}/clients. Читает сохранённый снимок, на роутер не ходит. Устройства
+        объединены по MAC из DHCP, ARP и хостов моста; собственные интерфейсы роутера скрыты, пока не задан
+        `include_router_interfaces=true`. Активность — эвристика (см. контракт pc-admin). Доступно только ролям
+        admin и pc_admin; значения в журнал и аудит панели не попадают.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: q
+          in: query
+          required: false
+          schema: {type: string, maxLength: 64}
+        - $ref: '#/components/parameters/PcAdminClientSource'
+        - $ref: '#/components/parameters/PcAdminClientActive'
+        - name: interface
+          in: query
+          required: false
+          schema: {type: string, maxLength: 120}
+          description: Точное имя порта или интерфейса.
+        - name: include_router_interfaces
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+        - $ref: '#/components/parameters/PcAdminClientLimit'
+        - $ref: '#/components/parameters/PcAdminClientCursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/neighbors:
+    get:
+      tags: [PcAdmin]
+      summary: Соседи роутера (последний снимок)
+      description: >
+        Проксирует GET /v1/routers/{id}/neighbors. Соседи, которых роутер видел по протоколу обнаружения
+        (MAC, адрес, имя, платформа, плата, версия, порт). Читает сохранённый снимок.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
   /pcadmin/routers/{router_id}/host-key/accept:
     post:
       tags: [PcAdmin]
@@ -2955,6 +3160,37 @@ components:
       schema:
         type: string
 
+    PcAdminClientSource:
+      name: source
+      in: query
+      required: false
+      description: Источник, в котором устройство видно.
+      schema:
+        type: string
+        enum: [dhcp, arp, bridge]
+    PcAdminClientActive:
+      name: active
+      in: query
+      required: false
+      description: Только активные (`true`) или только неактивные (`false`) — по эвристике активности.
+      schema:
+        type: boolean
+    PcAdminClientLimit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 500
+    PcAdminClientCursor:
+      name: cursor
+      in: query
+      required: false
+      description: Значение `next_cursor` из предыдущего ответа.
+      schema:
+        type: string
   responses:
     PcAdminObject:
       description: Ответ сервиса pc-admin без изменений (схемы — api/pc-admin.v1.yaml)
