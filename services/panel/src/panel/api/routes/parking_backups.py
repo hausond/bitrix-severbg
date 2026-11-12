@@ -52,8 +52,14 @@ async def parking_backup_upload(
     if not data:
         raise APIProblem(400, "validation_failed", "нужен файл бэкапа")
     res = parking.upload_backup((file.filename if file else "") or "", data)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "backup_upload",
-                    resource_id=str(res.get("file") or ""), request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "backup_upload",
+        resource_id=str(res.get("file") or ""),
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -132,8 +138,9 @@ def parking_backup_restore_groups(
     client_ip = get_client_ip(req)
     req_id = get_current_request_id()
     res = parking.restore_backup_groups(file_name=file, camera_id=camera, dry_run=dry_run == "1")
-    store.add_audit(session.user_login, session.role, client_ip, "backup_restore_groups",
-                    resource_id=file, request_id=req_id)
+    store.add_audit(
+        session.user_login, session.role, client_ip, "backup_restore_groups", resource_id=file, request_id=req_id
+    )
     return res
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -122,7 +123,9 @@ def main() -> None:
     ktotam = None
     if settings.ktotam_login and settings.ktotam_password:
         try:
-            from panel.intercom_service import ic_ktotam as _kt
+            from panel import intercom_service as _isvc
+
+            _kt = getattr(_isvc, "ic_ktotam", None)
             if _kt is not None:
                 ktotam = _kt.KtoTamClient(
                     base_url=settings.ktotam_url,
@@ -130,7 +133,7 @@ def main() -> None:
                     password=settings.ktotam_password,
                     timeout=settings.ktotam_timeout,
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             ktotam = None
     intercom = IntercomService(
         store=store,
@@ -139,10 +142,8 @@ def main() -> None:
         ktotam=ktotam,
     )
     # Постоянный мониторинг панелей: поднимаем, если был включён (по умолчанию — включён).
-    try:
+    with contextlib.suppress(Exception):
         intercom.monitor_autostart()
-    except Exception:  # noqa: BLE001
-        pass
 
     pc_admin = PcAdminAdapter(
         base_url=settings.pc_admin_url,

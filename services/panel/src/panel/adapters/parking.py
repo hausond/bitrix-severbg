@@ -90,8 +90,13 @@ class ParkingAdapter:
         req_timeout = timeout if timeout is not None else self.timeout
         try:
             resp = client.request(
-                method, path, params=params, json=json_body, content=content,
-                headers=headers, timeout=req_timeout,
+                method,
+                path,
+                params=params,
+                json=json_body,
+                content=content,
+                headers=headers,
+                timeout=req_timeout,
             )
         except httpx.HTTPError as exc:
             log_event("WARN", f"parking {op} недоступен: {exc}", subsystem="parking")
@@ -242,9 +247,12 @@ class ParkingAdapter:
         """Загружает свой файл бэкапа в сервис parking (сырое тело JSON) для восстановления."""
         return dict(
             self._request(
-                "POST", "/v1/backups/upload", "upload_backup",
+                "POST",
+                "/v1/backups/upload",
+                "upload_backup",
                 params={"filename": filename or "parking-backup-uploaded.json"},
-                content=data, timeout=120.0,
+                content=data,
+                timeout=120.0,
                 headers_extra={"Content-Type": "application/json"},
             )
         )
@@ -285,8 +293,11 @@ class ParkingAdapter:
         body = {"camera_id": camera_id, "remove_extra": False, "dry_run": dry_run}
         return dict(
             self._request(
-                "POST", f"/v1/backups/{file_name}/restore-groups", "restore_backup_groups",
-                json_body=body, idempotency_key=key,
+                "POST",
+                f"/v1/backups/{file_name}/restore-groups",
+                "restore_backup_groups",
+                json_body=body,
+                idempotency_key=key,
             )
         )
 

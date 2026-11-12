@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime
-import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -63,22 +62,30 @@ def intercom_journal(
     for r in audit:
         act = r.get("action") or ""
         if act in INTERCOM_AUDIT_ACTIONS:
-            actions.append({
-                "ts": r.get("ts"),
-                "user": r.get("user_login") or "",
-                "role": r.get("role") or "",
-                "ip": r.get("ip_address") or "",
-                "action": act,
-                "label": INTERCOM_AUDIT_ACTIONS[act],
-                "resource_id": r.get("resource_id") or "",
-                "details": r.get("details") or "",
-            })
+            actions.append(
+                {
+                    "ts": r.get("ts"),
+                    "user": r.get("user_login") or "",
+                    "role": r.get("role") or "",
+                    "ip": r.get("ip_address") or "",
+                    "action": act,
+                    "label": INTERCOM_AUDIT_ACTIONS[act],
+                    "resource_id": r.get("resource_id") or "",
+                    "details": r.get("details") or "",
+                }
+            )
     log = store.list_log(limit=limit)
-    tech = [{"ts": x.get("ts"), "level": x.get("level") or "",
-             "source": x.get("source") or "", "message": x.get("message") or ""}
-            for x in log if (x.get("source") or "") == "intercom"]
-    return {"actions": actions, "events": tech,
-            "actions_count": len(actions), "events_count": len(tech)}
+    tech = [
+        {
+            "ts": x.get("ts"),
+            "level": x.get("level") or "",
+            "source": x.get("source") or "",
+            "message": x.get("message") or "",
+        }
+        for x in log
+        if (x.get("source") or "") == "intercom"
+    ]
+    return {"actions": actions, "events": tech, "actions_count": len(actions), "events_count": len(tech)}
 
 
 @router.get("/api/v1/intercom/devices")
@@ -108,11 +115,23 @@ def intercom_device_add(
     store: Annotated[Store, Depends(store_dep)],
 ) -> dict[str, Any]:
     """Добавить домофон (панель) в систему — доступно администратору."""
-    res = intercom.device_add(site=body.site, entrance=body.entrance, host=body.host,
-                              user=body.user, password=body.password,
-                              ktotam_idi=body.ktotam_idi, kind=body.kind)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "intercom_device_add",
-                    resource_id=body.host, request_id=get_current_request_id())
+    res = intercom.device_add(
+        site=body.site,
+        entrance=body.entrance,
+        host=body.host,
+        user=body.user,
+        password=body.password,
+        ktotam_idi=body.ktotam_idi,
+        kind=body.kind,
+    )
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "intercom_device_add",
+        resource_id=body.host,
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -126,8 +145,14 @@ def intercom_device_remove(
 ) -> dict[str, Any]:
     """Удалить домофон, добавленный через панель (по host)."""
     res = intercom.device_remove(host)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "intercom_device_remove",
-                    resource_id=host, request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "intercom_device_remove",
+        resource_id=host,
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -150,8 +175,14 @@ def intercom_backup_make(
 ) -> dict[str, Any]:
     """Бэкап всех панелей одной кнопкой (конфиг + метки + коды)."""
     res = intercom.backup_make()
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "intercom_backup_make",
-                    resource_id=str(res.get("file") or ""), request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "intercom_backup_make",
+        resource_id=str(res.get("file") or ""),
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -184,8 +215,11 @@ def intercom_import_download(
     path = intercom.backup_import_path(file)
     if not path:
         raise APIProblem(404, "file_not_found", "Файл не найден")
-    return Response(content=open(path, "rb").read(), media_type="text/csv",
-                    headers={"Content-Disposition": f'attachment; filename="{os.path.basename(path)}"'})
+    return Response(
+        content=Path(path).read_bytes(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{Path(path).name}"'},
+    )
 
 
 @router.get("/api/v1/intercom/backup/download")
@@ -195,11 +229,15 @@ def intercom_backup_download(
 ) -> Response:
     """Скачать файл бэкапа домофонии."""
     import backup as ic_backup  # type: ignore[import-not-found]
-    path = os.path.join(ic_backup.DEFAULT_BACKUP_DIR, os.path.basename(file))
-    if not os.path.isfile(path):
+
+    path = Path(ic_backup.DEFAULT_BACKUP_DIR) / Path(file).name
+    if not path.is_file():
         raise APIProblem(404, "file_not_found", "Файл бэкапа не найден")
-    return Response(content=open(path, "rb").read(), media_type="application/json",
-                    headers={"Content-Disposition": f'attachment; filename="{os.path.basename(file)}"'})
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{path.name}"'},
+    )
 
 
 @router.post("/api/v1/intercom/backup/restore")
@@ -214,9 +252,15 @@ def intercom_backup_restore(
 ) -> dict[str, Any]:
     """Восстановление из бэкапа домофонии (по умолчанию теневой режим)."""
     res = intercom.backup_restore(file, panel_id=panel_id, dry_run=dry_run == "1")
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "intercom_backup_restore",
-                    resource_id=file, details=f"panel={panel_id} dry_run={dry_run}",
-                    request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "intercom_backup_restore",
+        resource_id=file,
+        details=f"panel={panel_id} dry_run={dry_run}",
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -232,14 +276,20 @@ async def intercom_backup_upload(
     data = await file.read() if file else b""
     if not data:
         raise APIProblem(400, "validation_failed", "нужен файл бэкапа")
-    import backup as ic_backup  # type: ignore[import-not-found]
-    os.makedirs(ic_backup.DEFAULT_BACKUP_DIR, exist_ok=True)
-    name = os.path.basename((file.filename if file else "") or "intercom-backup.json")
-    path = os.path.join(ic_backup.DEFAULT_BACKUP_DIR, name)
-    with open(path, "wb") as fh:
-        fh.write(data)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "intercom_backup_upload",
-                    resource_id=name, request_id=get_current_request_id())
+    import backup as ic_backup
+
+    backup_dir = Path(ic_backup.DEFAULT_BACKUP_DIR)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    name = Path((file.filename if file else "") or "intercom-backup.json").name
+    (backup_dir / name).write_bytes(data)
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "intercom_backup_upload",
+        resource_id=name,
+        request_id=get_current_request_id(),
+    )
     return {"ok": True, "file": name}
 
 
@@ -541,8 +591,14 @@ def intercom_service_codes_save(
 ) -> dict[str, Any]:
     """Сохраняет прочитанные коды в БД панели (без записи в устройства)."""
     res = intercom.service_codes_save(items, updated_by=session.user_login)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "service_codes_save",
-                    resource_id=str(res.get("saved", 0)), request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "service_codes_save",
+        resource_id=str(res.get("saved", 0)),
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -558,15 +614,20 @@ def intercom_service_codes_write(
     """Сохраняет коды в БД и (при write_to_panel) пишет их в саму панель."""
     codes = {k: v.model_dump() for k, v in body.codes.items()}
     intercom.service_codes_save(
-        [{"panel_id": body.panel_id, "codes": codes, "source": "manual",
-          "site": "", "entrance": "", "host": ""}],
+        [{"panel_id": body.panel_id, "codes": codes, "source": "manual", "site": "", "entrance": "", "host": ""}],
         updated_by=session.user_login,
     )
     result: dict[str, Any] = {"ok": True, "saved": True}
     if body.write_to_panel:
         result["write"] = intercom.service_codes_write(body.panel_id, codes)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "service_codes_write",
-                    resource_id=body.panel_id, request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "service_codes_write",
+        resource_id=body.panel_id,
+        request_id=get_current_request_id(),
+    )
     return result
 
 
@@ -583,8 +644,14 @@ def intercom_service_codes_generate(
     id задан — одна панель; пусто — все панели. В панели не пишет.
     """
     res = intercom.service_codes_generate(dev_id=id, updated_by=session.user_login)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "service_codes_generate",
-                    resource_id=id or "all", request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "service_codes_generate",
+        resource_id=id or "all",
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -598,8 +665,14 @@ def intercom_service_codes_write_all(
 ) -> dict[str, Any]:
     """Записывает сохранённые в БД коды в панели (по списку id или во все)."""
     res = intercom.service_codes_write_many(body.panel_ids or None, updated_by=session.user_login)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "service_codes_write_all",
-                    resource_id=str(len(body.panel_ids) or "all"), request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "service_codes_write_all",
+        resource_id=str(len(body.panel_ids) or "all"),
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -639,8 +712,14 @@ def intercom_mifare_save(
 ) -> dict[str, Any]:
     """Сохраняет прочитанные метки в БД панели (без записи в устройства)."""
     res = intercom.mifare_save(items, updated_by=session.user_login)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "mifare_save",
-                    resource_id=str(res.get("saved", 0)), request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "mifare_save",
+        resource_id=str(res.get("saved", 0)),
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -677,8 +756,14 @@ async def intercom_mifare_import(
         raise APIProblem(400, "validation_failed", "нужен CSV-файл меток")
     name = (file.filename if file else "") or "dks_mifare.csv"
     res = intercom.mifare_import_csv(id, data, filename=Path(name).name)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "mifare_import",
-                    resource_id=id, request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "mifare_import",
+        resource_id=id,
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -696,9 +781,14 @@ def intercom_mifare_scan(
     Пока режим включён, панель записывает поднесённый к ней ключ (по одному за включение).
     """
     res = intercom.mifare_scan(id, on == "1")
-    store.add_audit(session.user_login, session.role, get_client_ip(req),
-                    "mifare_scan_on" if on == "1" else "mifare_scan_off",
-                    resource_id=id, request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "mifare_scan_on" if on == "1" else "mifare_scan_off",
+        resource_id=id,
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -744,8 +834,9 @@ def intercom_ktotam_codes(
     limit: int = 200,
 ) -> dict[str, Any]:
     """Коды доступа КТО-ТАМ (просмотр) по устройству/дому/квартире/жильцу."""
-    return intercom.ktotam_codes(device_id=device_id, building_id=building_id,
-                                 apartment=apartment, fullname=fullname, limit=limit)
+    return intercom.ktotam_codes(
+        device_id=device_id, building_id=building_id, apartment=apartment, fullname=fullname, limit=limit
+    )
 
 
 @router.get("/api/v1/intercom/ktotam/residents")
@@ -791,11 +882,22 @@ def intercom_ktotam_resident_update(
 ) -> dict[str, Any]:
     """Правка ФИО/телефона собственника в КТО-ТАМ (только администратор)."""
     res = intercom.ktotam_update_resident(
-        apartment_id=body.apartment_id, user_id=body.user_id,
-        apartment_number=body.apartment_number, lastname=body.lastname,
-        firstname=body.firstname, patronymic=body.patronymic, phone=body.phone)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "ktotam_resident_update",
-                    resource_id=body.apartment_id, request_id=get_current_request_id())
+        apartment_id=body.apartment_id,
+        user_id=body.user_id,
+        apartment_number=body.apartment_number,
+        lastname=body.lastname,
+        firstname=body.firstname,
+        patronymic=body.patronymic,
+        phone=body.phone,
+    )
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "ktotam_resident_update",
+        resource_id=body.apartment_id,
+        request_id=get_current_request_id(),
+    )
     return res
 
 
@@ -811,6 +913,12 @@ def intercom_ktotam_resident_delete(
     if not apartment_id:
         raise APIProblem(400, "validation_failed", "нужен apartment_id")
     res = intercom.ktotam_deactivate_apartment(apartment_id=apartment_id)
-    store.add_audit(session.user_login, session.role, get_client_ip(req), "ktotam_resident_delete",
-                    resource_id=apartment_id, request_id=get_current_request_id())
+    store.add_audit(
+        session.user_login,
+        session.role,
+        get_client_ip(req),
+        "ktotam_resident_delete",
+        resource_id=apartment_id,
+        request_id=get_current_request_id(),
+    )
     return res

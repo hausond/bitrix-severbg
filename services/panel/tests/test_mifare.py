@@ -13,7 +13,7 @@ from panel.store.store import Store
 
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "intercom"))
-import mifare  # noqa: E402
+import mifare
 
 
 @pytest.fixture
@@ -23,16 +23,31 @@ def store(tmp_path: Path) -> Store:
 
 def _cards() -> list[dict]:
     return [
-        {"key": "0000007340E074", "type": "1", "apartment": "33", "sector": "1",
-         "owner": "", "code": "00000000", "index": "14"},
-        {"key": "0000004C64B511", "type": "1", "apartment": "0", "sector": "1",
-         "owner": "", "code": "00000000", "index": "15"},
+        {
+            "key": "0000007340E074",
+            "type": "1",
+            "apartment": "33",
+            "sector": "1",
+            "owner": "",
+            "code": "00000000",
+            "index": "14",
+        },
+        {
+            "key": "0000004C64B511",
+            "type": "1",
+            "apartment": "0",
+            "sector": "1",
+            "owner": "",
+            "code": "00000000",
+            "index": "15",
+        },
     ]
 
 
 def test_upsert_and_list(store: Store) -> None:
-    store.upsert_mifare_cards("iw-11-100-10-127", "Белый яр", "2 подъезд",
-                              "11.100.10.127", _cards(), source="panel", updated_by="admin")
+    store.upsert_mifare_cards(
+        "iw-11-100-10-127", "Белый яр", "2 подъезд", "11.100.10.127", _cards(), source="panel", updated_by="admin"
+    )
     items = store.list_mifare_cards()
     assert len(items) == 1
     assert items[0]["panel_id"] == "iw-11-100-10-127"
@@ -60,9 +75,11 @@ def test_get_and_delete(store: Store) -> None:
 
 
 def test_parse_list() -> None:
-    raw = (b"Key1=704E6F29DFD734\nType1=1\nProtectedMode1=off\nCipherIndex1=0\nCode1=00000000\n"
-           b"Sector1=1\nApartment1=33\nOwner1=\nAutoPersonalize1=off\nService1=off\nIndex1=14\n"
-           b"Key2=\nType2=1\nApartment2=0\nIndex2=15\n")
+    raw = (
+        b"Key1=704E6F29DFD734\nType1=1\nProtectedMode1=off\nCipherIndex1=0\nCode1=00000000\n"
+        b"Sector1=1\nApartment1=33\nOwner1=\nAutoPersonalize1=off\nService1=off\nIndex1=14\n"
+        b"Key2=\nType2=1\nApartment2=0\nIndex2=15\n"
+    )
     kv = {}
     for line in raw.decode().split("\n"):
         if "=" in line:
