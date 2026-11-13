@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Запись на роутеры MikroTik (шаг 10.19b/c). Каждое действие — узкая операция со строгой проверкой входных значений:
@@ -26,6 +28,8 @@ const (
 	ActionRouterRestrictSSH     = "router_restrict_ssh"
 	ActionRouterRestrictConfirm = "router_restrict_ssh_confirm"
 	ActionRouterDisableServices = "router_disable_services"
+	// ActionRouterClientComment — смена названия устройства (comment аренды DHCP) из списка устройств.
+	ActionRouterClientComment = "router_client_comment"
 )
 
 // Эндпоинты записи на роутеры (имя в метриках и отпечатке запроса).
@@ -37,6 +41,7 @@ const (
 	OpRestrictRouterSSH     Operation = "restrictRouterSsh"
 	OpConfirmRouterSSH      Operation = "confirmRouterSsh"
 	OpDisableRouterServices Operation = "disableRouterServices"
+	OpRouterClientComment   Operation = "routerClientComment"
 )
 
 // Итоги записи (поле status ответа).
@@ -396,3 +401,60 @@ func AddrInSources(addr string, sources []string) bool {
 
 // MaxInstallBatch — сколько роутеров принимает одна пачка install-access.
 const MaxInstallBatch = 10
+
+// ---- Название устройства (comment аренды DHCP) ----
+
+// MaxClientCommentRunes — предел длины названия устройства.
+const MaxClientCommentRunes = 120
+
+// ClientCommentRequest — смена комментария аренды DHCP устройства (в Winbox это «название»). Аренда ищется по MAC.
+// Пустой Comment снимает комментарий.
+type ClientCommentRequest struct {
+	MAC     string
+	Comment string
+	DryRun  bool
+}
+
+// clientCommentForbidden — символы, которым нет места в названии: кавычки, обратный слэш, «$», скобки RouterOS,
+// «;», «?» и обратный апостроф. Всё остальное (буквы, цифры, пробел, знаки препинания, «№», «#») допустимо:
+// значение подставляется в команду только в кавычках.
+const clientCommentForbidden = "\"\\$[]{};?`"
+
+// Validate проверяет и нормализует запрос: MAC в верхнем регистре через «:», название без краевых пробелов.
+func (r ClientCommentRequest) Validate() (ClientCommentRequest, error) {
+	mac, err := CheckMAC("mac", r.MAC)
+	if err != nil {
+		return r, err
+	}
+	r.MAC = mac
+	c, err := CheckClientComment(r.Comment)
+	if err != nil {
+		return r, err
+	}
+	r.Comment = c
+	return r, nil
+}
+
+// CheckClientComment проверяет название устройства: до MaxClientCommentRunes символов, без управляющих символов,
+// кавычек, обратного слэша, «$», «[ ] { }», «;», «?» и обратного апострофа; краевые пробелы и повторные пробелы
+// внутри схлопываются. Пустое название допустимо (комментарий снимается).
+func CheckClientComment(s string) (string, error) {
+	if !utf8.ValidString(s) {
+		return "", &FieldError{Field: "comment", Reason: "ожидается текст в кодировке UTF-8"}
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+			return "", &FieldError{Field: "comment", Reason: "управляющие символы недопустимы"}
+		}
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > MaxClientCommentRunes {
+		return "", &FieldError{Field: "comment", Reason: "не длиннее " + strconv.Itoa(MaxClientCommentRunes) + " символов"}
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || strings.ContainsRune(clientCommentForbidden, r) {
+			return "", &FieldError{Field: "comment", Reason: "недопустимый символ: нельзя кавычки, обратный слэш, $, [ ] { }, ;, ? и управляющие символы"}
+		}
+	}
+	return s, nil
+}

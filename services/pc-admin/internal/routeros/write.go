@@ -72,6 +72,8 @@ func (*VerifyError) Error() string {
 // Writer — действия записи на роутеры. Реализация — Client. Каждое — один SSH-сеанс.
 type Writer interface {
 	DHCPLease(ctx context.Context, t Target, req domain.DHCPLeaseRequest, h WriteHooks) (WriteResult, error)
+	// ClientComment — смена comment аренды DHCP по MAC (название устройства). Без снимка конфигурации «до».
+	ClientComment(ctx context.Context, t Target, req domain.ClientCommentRequest) (WriteResult, error)
 	NATForward(ctx context.Context, t Target, req domain.NATForwardRequest, h WriteHooks) (WriteResult, error)
 	DisableServices(ctx context.Context, t Target, req domain.DisableServicesRequest, h WriteHooks) (WriteResult, error)
 	// Установка доступа по ключу и ограничение SSH (access.go).
@@ -246,6 +248,14 @@ func (c *Client) DHCPLease(ctx context.Context, t Target, req domain.DHCPLeaseRe
 	return WriteResult{Result: res, WriteOutcome: out}, err
 }
 
+// ClientComment меняет comment аренды DHCP устройства (по MAC). Снимок конфигурации не снимается: меняется один
+// текстовый параметр одной аренды.
+func (c *Client) ClientComment(ctx context.Context, t Target, req domain.ClientCommentRequest) (WriteResult, error) {
+	var out WriteOutcome
+	res, err := c.writeSession(ctx, t, WriteHooks{}, func(x *wsession) (err error) { out, err = doClientComment(x, req); return })
+	return WriteResult{Result: res, WriteOutcome: out}, err
+}
+
 // NATForward выполняет действие над правилом проброса.
 func (c *Client) NATForward(ctx context.Context, t Target, req domain.NATForwardRequest, h WriteHooks) (WriteResult, error) {
 	var out WriteOutcome
@@ -278,6 +288,12 @@ func dhcpServerCmd(name string) string {
 }
 func leaseAddCmd(r domain.DHCPLeaseRequest) string {
 	return "/ip dhcp-server lease add address=" + r.Address + " mac-address=" + r.MAC + " server=" + r.Server
+}
+func leaseCommentByMACCmd(mac string) string {
+	return "/ip dhcp-server lease print terse without-paging proplist=.id,address,mac-address,comment,dynamic,disabled where mac-address=" + mac
+}
+func leaseSetCommentCmd(id, comment string) string {
+	return "/ip dhcp-server lease set numbers=" + id + " comment=\"" + comment + "\""
 }
 func leaseVerbCmd(verb, id string) string { return "/ip dhcp-server lease " + verb + " numbers=" + id }
 
@@ -571,4 +587,58 @@ func doDisableServices(x rw, req domain.DisableServicesRequest) (WriteOutcome, e
 		}
 	}
 	return WriteOutcome{Status: domain.WriteApplied, Items: items}, nil
+}
+
+// doClientComment — смена comment аренды DHCP: аренда ищется по MAC (одна), совпадающий комментарий — already_applied.
+// Название подставляется в команду только после проверки domain.CheckClientComment и только в кавычках.
+func doClientComment(x rw, req domain.ClientCommentRequest) (WriteOutcome, error) {
+	out, err := x.Read(leaseCommentByMACCmd(req.MAC))
+	if err != nil {
+		return WriteOutcome{}, err
+	}
+	rs := recs(out)
+	switch {
+	case len(rs) == 0:
+		return WriteOutcome{}, refuse(domain.RefuseNotFound, "у устройства нет аренды DHCP на этом роутере")
+	case len(rs) > 1:
+		return WriteOutcome{}, refuse(domain.RefuseConflict, "у устройства несколько аренд DHCP: название меняется в Winbox")
+	}
+	rec := rs[0]
+	id := rec.kv[".id"]
+	if err := domain.CheckRouterObjectID("lease_id", id); err != nil {
+		return WriteOutcome{}, &Error{Code: CodeCommandFailed}
+	}
+	if rec.kv["comment"] == req.Comment {
+		return WriteOutcome{Status: domain.WriteAlreadyApplied, ObjectID: id}, nil
+	}
+	return runWriteNoSnapshot(x, req.DryRun, leaseSetCommentCmd(id, req.Comment), func() (bool, error) {
+		o, err := x.Read(leaseCommentByMACCmd(req.MAC))
+		if err != nil {
+			return false, err
+		}
+		vs := recs(o)
+		return len(vs) == 1 && vs[0].kv["comment"] == req.Comment, nil
+	}, id)
+}
+
+// runWriteNoSnapshot — runWrite без снимка конфигурации «до» (для безобидных правок одного текстового поля).
+func runWriteNoSnapshot(x rw, dryRun bool, cmd string, verify func() (bool, error), objectID string) (WriteOutcome, error) {
+	if dryRun {
+		return WriteOutcome{Status: domain.WriteDryRun, ObjectID: objectID}, nil
+	}
+	if _, err := x.Write(cmd, false); err != nil {
+		return WriteOutcome{}, err
+	}
+	ok, err := verify()
+	if err != nil {
+		var re *Error
+		if errors.As(err, &re) && re.Code == CodeCommandFailed {
+			return WriteOutcome{}, &VerifyError{}
+		}
+		return WriteOutcome{}, err
+	}
+	if !ok {
+		return WriteOutcome{}, &VerifyError{}
+	}
+	return WriteOutcome{Status: domain.WriteApplied, ObjectID: objectID}, nil
 }

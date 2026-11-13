@@ -338,6 +338,11 @@ func (j jsonResponse) VisitGetRouterConfigSnapshotResponse(w http.ResponseWriter
 // VisitDiffRouterConfigResponse пишет ответ.
 func (j jsonResponse) VisitDiffRouterConfigResponse(w http.ResponseWriter) error { return j.visit(w) }
 
+// VisitRouterClientCommentResponse пишет ответ.
+func (j jsonResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
 // VisitRouterDhcpLeaseResponse пишет ответ.
 func (j jsonResponse) VisitRouterDhcpLeaseResponse(w http.ResponseWriter) error { return j.visit(w) }
 

@@ -3726,6 +3726,66 @@ paths:
         "504":
           $ref: "#/components/responses/OutcomeUnknown"
 
+  /v1/routers/{router_id}/clients/comment:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: routerClientComment
+      summary: Изменить название устройства — comment аренды DHCP на роутере (запись)
+      description: |
+        Меняет `comment` аренды DHCP устройства (в Winbox это название) на самом роутере. Аренда ищется по `mac`
+        (`409 write_refused_not_found` — аренды нет; `409 write_refused_conflict` — аренд несколько). Пустой `comment`
+        снимает комментарий. Название — до 120 символов, без кавычек, обратного слэша, `$`, `[ ] { }`, `;`, `?` и
+        управляющих символов (`400`); в команду оно подставляется только в кавычках.
+
+        **Защита записи** (`PC_ADMIN_ROUTER_WRITE_MODE`, `read_only` роутера) на это действие **не** распространяется
+        (решение владельца): остаются роль машины (на `dev` — `403 forbidden_by_guard`), пароль и пауза роутера, один
+        сеанс на роутер, проверка результата (`502 verify_failed`). Снимок конфигурации «до» не снимается. Интервал между
+        попытками не применяется, чтобы можно было подряд править несколько устройств. Обрыв после отправки команды —
+        `504 outcome_unknown`. После успеха название обновляется и в сохранённом списке устройств
+        (`PC_ADMIN_ROUTER_STORE_HOSTNAMES=true`). `dry_run=true` — только проверка. Нужен `Idempotency-Key`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterClientCommentRequest"
+      responses:
+        "200":
+          description: Итог действия (`applied`, `already_applied` или `dry_run`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
   /v1/routers/{router_id}/nat/forward:
     parameters:
       - $ref: "#/components/parameters/RequestID"
@@ -6829,6 +6889,21 @@ components:
           type: string
           maxLength: 32
           description: Имя DHCP-сервера на роутере (только `add`).
+        dry_run:
+          type: boolean
+          default: false
+          description: Только проверить на роутере, ничего не писать.
+    RouterClientCommentRequest:
+      type: object
+      required: [mac, comment]
+      properties:
+        mac:
+          type: string
+          description: MAC устройства вида `AA:BB:CC:DD:EE:FF` (аренда ищется по нему).
+        comment:
+          type: string
+          maxLength: 120
+          description: Новое название устройства; пустая строка снимает комментарий.
         dry_run:
           type: boolean
           default: false

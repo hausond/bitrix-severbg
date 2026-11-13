@@ -20,6 +20,7 @@ import (
 // RouterWriter — действия записи на роутеры (реализация — routers.Service).
 type RouterWriter interface {
 	DHCPLease(ctx context.Context, who routers.Who, id string, req domain.DHCPLeaseRequest) (routers.WriteOutcome, error)
+	SetClientComment(ctx context.Context, who routers.Who, id string, req domain.ClientCommentRequest) (routers.WriteOutcome, error)
 	NATForward(ctx context.Context, who routers.Who, id string, req domain.NATForwardRequest) (routers.WriteOutcome, error)
 	DisableServices(ctx context.Context, who routers.Who, id string, req domain.DisableServicesRequest) (routers.WriteOutcome, error)
 	InstallAccess(ctx context.Context, who routers.Who, id string) (routers.WriteOutcome, error)
@@ -33,6 +34,10 @@ type RouterWriter interface {
 type disabledRouterWriter struct{}
 
 func (disabledRouterWriter) DHCPLease(context.Context, routers.Who, string, domain.DHCPLeaseRequest) (routers.WriteOutcome, error) {
+	return routers.WriteOutcome{}, routers.ErrWriteDisabled
+}
+
+func (disabledRouterWriter) SetClientComment(context.Context, routers.Who, string, domain.ClientCommentRequest) (routers.WriteOutcome, error) {
 	return routers.WriteOutcome{}, routers.ErrWriteDisabled
 }
 
@@ -167,6 +172,27 @@ func (s *Server) RouterDhcpLease(ctx context.Context, req gen.RouterDhcpLeaseReq
 		audit: domain.AuditRecord{Actor: req.Params.XActor, Action: domain.ActionRouterDHCPLease, MachineID: id, Result: domain.ResultOK}}
 	return s.runRouterWrite(ctx, m, func(ctx context.Context, who routers.Who) (routers.WriteOutcome, error) {
 		return s.o.RouterWrite.DHCPLease(ctx, who, id, checked)
+	})
+}
+
+// RouterClientComment — смена названия устройства (comment аренды DHCP). Защита записи на него не распространяется.
+func (s *Server) RouterClientComment(ctx context.Context, req gen.RouterClientCommentRequestObject) (gen.RouterClientCommentResponseObject, error) {
+	if err := domain.CheckActor(req.Params.XActor); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
+	}
+	cr := domain.ClientCommentRequest{MAC: req.Body.Mac, Comment: req.Body.Comment, DryRun: boolOr(req.Body.DryRun)}
+	checked, err := cr.Validate()
+	if err != nil {
+		return nil, err
+	}
+	id := routerID(req.RouterId)
+	m := mutation{op: domain.OpRouterClientComment, key: req.Params.IdempotencyKey, target: id, body: checked,
+		audit: domain.AuditRecord{Actor: req.Params.XActor, Action: domain.ActionRouterClientComment, MachineID: id, Result: domain.ResultOK}}
+	return s.runRouterWrite(ctx, m, func(ctx context.Context, who routers.Who) (routers.WriteOutcome, error) {
+		return s.o.RouterWrite.SetClientComment(ctx, who, id, checked)
 	})
 }
 

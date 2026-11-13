@@ -1835,7 +1835,7 @@ type RouterClient struct {
 	// FirstSeenAt Когда мы впервые увидели этот MAC на этом роутере.
 	FirstSeenAt time.Time `json:"first_seen_at"`
 
-	// Hostname Имя хоста из DHCP (недоверенная строка из сети; бывают ФИО). `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
+	// Hostname Название устройства — комментарий аренды DHCP из Winbox (если задан и `PC_ADMIN_ROUTER_COLLECT_LEASE_COMMENTS` не выключен), иначе имя хоста из DHCP. Недоверенная строка из сети; бывают ФИО. `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
 	Hostname *string `json:"hostname"`
 
 	// Interface Порт или интерфейс — из хоста моста, иначе из ARP.
@@ -1862,6 +1862,18 @@ type RouterClient struct {
 	Vid     *int     `json:"vid"`
 }
 
+// RouterClientCommentRequest defines model for RouterClientCommentRequest.
+type RouterClientCommentRequest struct {
+	// Comment Новое название устройства; пустая строка снимает комментарий.
+	Comment string `json:"comment"`
+
+	// DryRun Только проверить на роутере, ничего не писать.
+	DryRun *bool `json:"dry_run,omitempty"`
+
+	// Mac MAC устройства вида `AA:BB:CC:DD:EE:FF` (аренда ищется по нему).
+	Mac string `json:"mac"`
+}
+
 // RouterClientHit defines model for RouterClientHit.
 type RouterClientHit struct {
 	Active bool `json:"active"`
@@ -1875,7 +1887,7 @@ type RouterClientHit struct {
 	// FirstSeenAt Когда мы впервые увидели этот MAC на этом роутере.
 	FirstSeenAt time.Time `json:"first_seen_at"`
 
-	// Hostname Имя хоста из DHCP (недоверенная строка из сети; бывают ФИО). `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
+	// Hostname Название устройства — комментарий аренды DHCP из Winbox (если задан и `PC_ADMIN_ROUTER_COLLECT_LEASE_COMMENTS` не выключен), иначе имя хоста из DHCP. Недоверенная строка из сети; бывают ФИО. `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
 	Hostname *string `json:"hostname"`
 
 	// Interface Порт или интерфейс — из хоста моста, иначе из ARP.
@@ -3663,6 +3675,21 @@ type ListRouterClientsParams struct {
 // ListRouterClientsParamsSource defines parameters for ListRouterClients.
 type ListRouterClientsParamsSource string
 
+// RouterClientCommentParams defines parameters for RouterClientComment.
+type RouterClientCommentParams struct {
+	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
+	// не меньше 24 ч: повтор с тем же ключом и тем же телом возвращает сохранённый ответ, не выполняя действие;
+	// тот же ключ с другим телом или пока первая попытка ещё выполняется — `409 conflict`.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // CollectRouterParams defines parameters for CollectRouter.
 type CollectRouterParams struct {
 	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Сервис хранит ключ и ответ
@@ -3987,6 +4014,9 @@ type UpdateRouterJSONRequestBody = RouterPatch
 // RestrictRouterSshJSONRequestBody defines body for RestrictRouterSsh for application/json ContentType.
 type RestrictRouterSshJSONRequestBody = RouterRestrictRequest
 
+// RouterClientCommentJSONRequestBody defines body for RouterClientComment for application/json ContentType.
+type RouterClientCommentJSONRequestBody = RouterClientCommentRequest
+
 // PutRouterCredentialsJSONRequestBody defines body for PutRouterCredentials for application/json ContentType.
 type PutRouterCredentialsJSONRequestBody = RouterCredentials
 
@@ -4238,6 +4268,9 @@ type ServerInterface interface {
 	// Устройства, подключённые к роутеру (последний снимок)
 	// (GET /v1/routers/{router_id}/clients)
 	ListRouterClients(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterClientsParams)
+	// Изменить название устройства — comment аренды DHCP на роутере (запись)
+	// (POST /v1/routers/{router_id}/clients/comment)
+	RouterClientComment(w http.ResponseWriter, r *http.Request, routerId RouterID, params RouterClientCommentParams)
 	// Собрать подключённые устройства с роутера (только чтение)
 	// (POST /v1/routers/{router_id}/collect)
 	CollectRouter(w http.ResponseWriter, r *http.Request, routerId RouterID, params CollectRouterParams)
@@ -10459,6 +10492,107 @@ func (siw *ServerInterfaceWrapper) ListRouterClients(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// RouterClientComment operation middleware
+func (siw *ServerInterfaceWrapper) RouterClientComment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "router_id" -------------
+	var routerId RouterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "router_id", r.PathValue("router_id"), &routerId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RouterClientCommentParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RouterClientComment(w, r, routerId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CollectRouter operation middleware
 func (siw *ServerInterfaceWrapper) CollectRouter(w http.ResponseWriter, r *http.Request) {
 
@@ -12486,6 +12620,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/access/restrict-ssh/confirm", wrapper.ConfirmRouterSsh)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/check", wrapper.CheckRouter)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/clients", wrapper.ListRouterClients)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/clients/comment", wrapper.RouterClientComment)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/collect", wrapper.CollectRouter)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/collect-status", wrapper.GetRouterCollectStatus)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/config/diff", wrapper.DiffRouterConfig)
@@ -18857,6 +18992,153 @@ func (response ListRouterClients500ApplicationProblemPlusJSONResponse) VisitList
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type RouterClientCommentRequestObject struct {
+	RouterId RouterID `json:"router_id"`
+	Params   RouterClientCommentParams
+	Body     *RouterClientCommentJSONRequestBody
+}
+
+type RouterClientCommentResponseObject interface {
+	VisitRouterClientCommentResponse(w http.ResponseWriter) error
+}
+
+type RouterClientComment200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type RouterClientComment200JSONResponse struct {
+	Body    RouterWriteResult
+	Headers RouterClientComment200ResponseHeaders
+}
+
+func (response RouterClientComment200JSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment400ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment401ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenByGuardApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment403ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment404ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment409ApplicationProblemPlusJSONResponse struct {
+	RouterConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment409ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment500ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment501ApplicationProblemPlusJSONResponse struct {
+	NotImplementedApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment501ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(501)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment502ApplicationProblemPlusJSONResponse struct {
+	RouterWriteFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment502ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment503ApplicationProblemPlusJSONResponse struct {
+	SecretsNotConfiguredApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment503ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type RouterClientComment504ApplicationProblemPlusJSONResponse struct {
+	OutcomeUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response RouterClientComment504ApplicationProblemPlusJSONResponse) VisitRouterClientCommentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type CollectRouterRequestObject struct {
 	RouterId RouterID `json:"router_id"`
 	Params   CollectRouterParams
@@ -21194,6 +21476,9 @@ type StrictServerInterface interface {
 	// Устройства, подключённые к роутеру (последний снимок)
 	// (GET /v1/routers/{router_id}/clients)
 	ListRouterClients(ctx context.Context, request ListRouterClientsRequestObject) (ListRouterClientsResponseObject, error)
+	// Изменить название устройства — comment аренды DHCP на роутере (запись)
+	// (POST /v1/routers/{router_id}/clients/comment)
+	RouterClientComment(ctx context.Context, request RouterClientCommentRequestObject) (RouterClientCommentResponseObject, error)
 	// Собрать подключённые устройства с роутера (только чтение)
 	// (POST /v1/routers/{router_id}/collect)
 	CollectRouter(ctx context.Context, request CollectRouterRequestObject) (CollectRouterResponseObject, error)
@@ -23473,6 +23758,40 @@ func (sh *strictHandler) ListRouterClients(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListRouterClientsResponseObject); ok {
 		if err := validResponse.VisitListRouterClientsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RouterClientComment operation middleware
+func (sh *strictHandler) RouterClientComment(w http.ResponseWriter, r *http.Request, routerId RouterID, params RouterClientCommentParams) {
+	var request RouterClientCommentRequestObject
+
+	request.RouterId = routerId
+	request.Params = params
+
+	var body RouterClientCommentJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RouterClientComment(ctx, request.(RouterClientCommentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RouterClientComment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RouterClientCommentResponseObject); ok {
+		if err := validResponse.VisitRouterClientCommentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

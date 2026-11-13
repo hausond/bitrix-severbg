@@ -618,3 +618,100 @@ func TestInstallBatchLimitAndPrerequisites(t *testing.T) {
 		t.Fatalf("без ключей: %v", err)
 	}
 }
+
+func (f *fakeWriter) ClientComment(_ context.Context, t routeros.Target, _ domain.ClientCommentRequest) (routeros.WriteResult, error) {
+	f.rec("comment", t)
+	return routeros.WriteResult{Result: f.res, WriteOutcome: f.outcome}, f.err
+}
+
+const commentMAC = "AA:BB:CC:00:00:01"
+
+// seedClient кладёт в сохранённый список роутера одно устройство с названием из host-name.
+func (e *wenv) seedClient(id string) {
+	e.t.Helper()
+	snap := &domain.RouterSnapshot{Clients: []domain.RouterClient{{MAC: commentMAC, LeaseAddress: "192.0.2.10", Hostname: "host-example",
+		DHCPStatus: "bound", Sources: []string{"dhcp"}, FirstSeenAt: e.clock(), LastCollectedAt: e.clock()}}}
+	run := domain.CollectRun{Result: domain.CollectOK, StartedAt: e.clock(), FinishedAt: e.clock(),
+		Sources: []domain.SourceReport{{Source: domain.SourceDHCP, Status: domain.SourceOK, Records: 1}}}
+	out := domain.RouterCheckOutcome{OK: true, Authenticated: true, Fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+	if _, _, err := e.st.SaveRouterCollect(context.Background(), id, domain.RouterCollectSave{Outcome: out, Run: run, Snapshot: snap}, e.clock(),
+		domain.AuditRecord{Actor: "t", Action: domain.ActionRouterCollect, Result: domain.ResultOK}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *wenv) clientName(id string) string {
+	e.t.Helper()
+	hits, err := e.st.ListRouterClients(context.Background(), store.ClientFilter{RouterID: id, Limit: 10})
+	if err != nil || len(hits) != 1 {
+		e.t.Fatalf("список устройств: %+v %v", hits, err)
+	}
+	return hits[0].Hostname
+}
+
+// Смена названия не зависит от защиты записи (режим off и read_only), не снимает конфигурацию и не упирается в
+// интервал между попытками; название обновляется и в сохранённом списке.
+func TestClientCommentBypassesWriteGuard(t *testing.T) {
+	off, _ := domain.NewGuard(domain.WriteOff)
+	e := newWEnv(t, func(o *Options) { o.Guard, o.CommentEditAllowed, o.StoreHostnames = off, true, true })
+	id := e.add(pwOne) // read_only по умолчанию
+	e.seedClient(id)
+	req := domain.ClientCommentRequest{MAC: "aa:bb:cc:00:00:01", Comment: "Кв. 15"}
+	out, err := e.svc.SetClientComment(context.Background(), who, id, req)
+	if err != nil || out.Status != domain.WriteApplied {
+		t.Fatalf("итог %+v, ошибка %v", out, err)
+	}
+	if e.w.names() != "comment" || e.w.targets[0].Password != pwOne {
+		t.Fatalf("вызовы %q", e.w.names())
+	}
+	if snaps, _ := e.st.ListConfigSnapshots(context.Background(), id); len(snaps) != 0 {
+		t.Fatalf("снимок конфигурации не нужен: %+v", snaps)
+	}
+	if got := e.clientName(id); got != "Кв. 15" {
+		t.Fatalf("название в списке: %q", got)
+	}
+	// Сразу вторая правка того же роутера: слишком рано не бывает.
+	req.Comment = "Кв. 16"
+	if _, err = e.svc.SetClientComment(context.Background(), who, id, req); err != nil {
+		t.Fatalf("повторная правка: %v", err)
+	}
+	if acts := strings.Join(e.auditActions(id), ","); !strings.Contains(acts, "router_client_comment:ok") {
+		t.Fatalf("аудит: %s", acts)
+	}
+	// Очистка названия убирает его из списка до следующего сбора.
+	req.Comment = ""
+	if _, err = e.svc.SetClientComment(context.Background(), who, id, req); err != nil || e.clientName(id) != "" {
+		t.Fatalf("очистка: %v, %q", err, e.clientName(id))
+	}
+}
+
+// На машине с ролью dev (CommentEditAllowed=false) на роутеры не пишем.
+func TestClientCommentDeniedOnDevRole(t *testing.T) {
+	e := newWEnv(t, nil)
+	id := e.add(pwOne)
+	_, err := e.svc.SetClientComment(context.Background(), who, id, domain.ClientCommentRequest{MAC: commentMAC, Comment: "x"})
+	var g *domain.GuardError
+	if !errors.As(err, &g) || e.w.names() != "" || e.get(id).LastAttemptAt != nil {
+		t.Fatalf("ошибка = %v, вызовы %q", err, e.w.names())
+	}
+	if acts := strings.Join(e.auditActions(id), ","); !strings.Contains(acts, "router_client_comment:denied") {
+		t.Fatalf("аудит: %s", acts)
+	}
+}
+
+func TestClientCommentValidatesAndKeepsListOnFailure(t *testing.T) {
+	e := newWEnv(t, func(o *Options) { o.CommentEditAllowed, o.StoreHostnames = true, true })
+	id := e.add(pwOne)
+	e.seedClient(id)
+	var fe *domain.FieldError
+	if _, err := e.svc.SetClientComment(context.Background(), who, id, domain.ClientCommentRequest{MAC: commentMAC, Comment: `x"; /system reset-configuration`}); !errors.As(err, &fe) || e.w.names() != "" {
+		t.Fatalf("недопустимое название: %v %q", err, e.w.names())
+	}
+	e.w.err = &domain.WriteRefusal{Code: domain.RefuseNotFound, Detail: "нет аренды"}
+	if _, err := e.svc.SetClientComment(context.Background(), who, id, domain.ClientCommentRequest{MAC: commentMAC, Comment: "Кв. 1"}); err == nil {
+		t.Fatal("отказ роутера не передан")
+	}
+	if got := e.clientName(id); got != "host-example" {
+		t.Fatalf("список изменился после отказа: %q", got)
+	}
+}
