@@ -1514,6 +1514,16 @@ class RouterLeaseBody(BaseModel):
     dry_run: StrictBool = False
 
 
+class RouterClientCommentBody(BaseModel):
+    """Название устройства (comment аренды DHCP). Правила полей проверяет pc-admin: источник истины — он."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mac: str = Field(max_length=17)
+    comment: str = Field(max_length=400)
+    dry_run: StrictBool = False
+
+
 class RouterNatBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1603,6 +1613,26 @@ def router_dhcp_lease(
         idempotency_action="router-dhcp-lease",
         payload=body.model_dump(exclude_none=True),
         verb=body.action + _dry(body.dry_run),
+    )
+
+
+@router.post("/routers/{router_id}/clients/comment")
+def router_client_comment(
+    router_id: str, body: RouterClientCommentBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    """Смена названия устройства прямо на роутере (защита записи на это действие не распространяется)."""
+    rid = _router_id(router_id)
+    return _router_write(
+        "pcadmin_router_client_comment",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/clients/comment",
+        idempotency_action="router-client-comment",
+        payload=body.model_dump(),
+        verb="название" + _dry(body.dry_run),
     )
 
 

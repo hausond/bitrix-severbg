@@ -28,6 +28,7 @@ SECRETS = ("192.0.2.77", "AA:BB:CC:DD:EE:77", "dhcp-example", "192.0.2.78", "180
 OPEN: list[tuple[str, str, dict[str, Any] | None]] = [  # доступны ролям pc_admin и admin
     ("post", f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "make_static", "lease_id": "*1A"}),
     ("post", f"/routers/{ROUTER_ID}/nat/forward", NAT),
+    ("post", f"/routers/{ROUTER_ID}/clients/comment", {"mac": "AA:BB:CC:DD:EE:77", "comment": "Кв. 15"}),
     ("post", f"/routers/{ROUTER_ID}/services/disable", {"services": ["telnet", "ftp"]}),
     ("post", f"/routers/{ROUTER_ID}/access/install", None),
     ("post", "/routers/access/install", {"ids": [ROUTER_ID, OTHER_ID]}),
@@ -277,3 +278,39 @@ def test_ui_key_access_keeps_read_buttons_enabled() -> None:
     ui = _ui()
     assert ui.count("r.password_state!=='set'&&r.access_mode!=='key'") == 2
     assert "r.password_state!=='set';" not in ui
+
+
+# --- название устройства (comment аренды DHCP) -------------------------------------------------------------------
+def test_client_comment_is_proxied_and_audited_without_values(env: Env) -> None:
+    client, store, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    body = {"mac": "AA:BB:CC:DD:EE:77", "comment": "Кв. 15 Подъезд 2"}
+    assert send(client, "post", f"/routers/{ROUTER_ID}/clients/comment", body).status_code == 200
+    req = upstream.requests[-1]
+    assert req.url.path == f"/v1/routers/{ROUTER_ID}/clients/comment"
+    assert json.loads(req.content) == {**body, "dry_run": False}
+    assert req.headers["idempotency-key"].startswith("panel:pcadmin:router-client-comment:")
+    assert req.headers["x-actor"] == "ivan.petrov"
+    entries = [e for e in store.list_audit(20) if e["action"] == "pcadmin_router_client_comment"]
+    assert len(entries) == 1 and entries[0]["details"].startswith("название; итог")
+    dump = json.dumps(store.list_audit(50), ensure_ascii=False)
+    assert "AA:BB:CC:DD:EE:77" not in dump and "Кв. 15" not in dump  # ни MAC, ни название в аудит не попадают
+    send(client, "post", f"/routers/{ROUTER_ID}/clients/comment", body)
+    assert upstream.requests[-1].headers["idempotency-key"] != req.headers["idempotency-key"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"mac": "AA:BB:CC:DD:EE:77"},  # нет названия
+        {"mac": "AA:BB:CC:DD:EE:77", "comment": "x" * 401},
+        {"mac": "AA:BB:CC:DD:EE:77" + "0", "comment": "x"},
+        {"mac": "AA:BB:CC:DD:EE:77", "comment": "x", "dry_run": "yes"},
+        {"mac": "AA:BB:CC:DD:EE:77", "comment": "x", "лишнее": 1},
+    ],
+)
+def test_client_comment_rejects_bad_input_before_pc_admin(env: Env, body: dict[str, Any]) -> None:
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    assert send(client, "post", f"/routers/{ROUTER_ID}/clients/comment", body).status_code == 400
+    assert upstream.requests == []

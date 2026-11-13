@@ -5005,12 +5005,61 @@ function devIpCell(c){
   return td;
 }
 
+/* Название устройства — comment его аренды DHCP на роутере. Карандаш меняет название прямо на роутере (запись; защита
+   записи на это действие не распространяется). Редактировать можно устройство с арендой DHCP, не интерфейс роутера. */
+function devNameShow(td,c,rid){
+  td.textContent='';
+  td.appendChild(rtText('span',c.hostname||'—',c.hostname?'':'mut'));
+  if(rid&&c.mac&&!c.is_router_interface&&(c.sources||[]).indexOf('dhcp')>=0){
+    td.appendChild(document.createTextNode(' '));
+    const b=rtButton('✎',()=>devNameEdit(td,c,rid),'sec sm','Изменить название на роутере (comment аренды DHCP)');
+    b.style.padding='0 6px';
+    td.appendChild(b);
+  }
+}
+function devNameEdit(td,c,rid){
+  td.textContent='';
+  const inp=document.createElement('input');
+  inp.type='text';
+  inp.maxLength=120;
+  inp.autocomplete='off';
+  inp.value=c.hostname||'';
+  inp.placeholder='название устройства';
+  inp.style.maxWidth='220px';
+  const save=rtButton('Сохранить',async b=>{
+    const comment=inp.value.trim();
+    if(comment===(c.hostname||''))return devNameShow(td,c,rid);
+    const res=await btnLoad(b,()=>rtCall('/api/v1/pcadmin/routers/'+encodeURIComponent(rid)+'/clients/comment',
+      wrJson({mac:c.mac,comment:comment,dry_run:false})));
+    if(!res)return;
+    c.hostname=comment||null;
+    devNameShow(td,c,rid);
+    td.title='Название записано на роутер: '+(WR_STATUS[res.status]||res.status);
+  },'sm','Записать comment аренды на роутер');
+  const cancel=rtButton('Отмена',()=>devNameShow(td,c,rid),'sec sm');
+  inp.addEventListener('keydown',e=>{
+    if(e.key==='Enter')save.click();
+    else if(e.key==='Escape')cancel.click();
+  });
+  td.appendChild(inp);
+  td.appendChild(document.createTextNode(' '));
+  td.appendChild(save);
+  td.appendChild(document.createTextNode(' '));
+  td.appendChild(cancel);
+  inp.focus();
+}
+function devNameCell(c,rid){
+  const td=document.createElement('td');
+  devNameShow(td,c,rid);
+  return td;
+}
+
 function devRow(c,withRouter){
   const tr=document.createElement('tr');
   if(withRouter)tr.appendChild(rtText('td',c.router_name));
   tr.appendChild(rtText('td',c.mac));
   tr.appendChild(devIpCell(c));
-  tr.appendChild(rtText('td',c.hostname||'—',c.hostname?'':'mut'));
+  tr.appendChild(devNameCell(c,c.router_id||(DEV.router&&DEV.router.id)||''));
   const port=(c.interface||'—')+(c.vid!=null?' / VLAN '+c.vid:'');
   tr.appendChild(rtText('td',port));
   tr.appendChild(rtText('td',(c.sources||[]).map(s=>RT_SRC[s]||s).join(', ')));
