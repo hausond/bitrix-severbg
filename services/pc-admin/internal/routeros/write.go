@@ -289,11 +289,14 @@ func dhcpServerCmd(name string) string {
 func leaseAddCmd(r domain.DHCPLeaseRequest) string {
 	return "/ip dhcp-server lease add address=" + r.Address + " mac-address=" + r.MAC + " server=" + r.Server
 }
+
+// leaseCommentByMACCmd — аренда по MAC с комментарием. «.id» в proplist RouterOS 7 не принимает («input does not
+// match any value of value-name»), поэтому идентификатор не читается: запись идёт через find по тому же MAC.
 func leaseCommentByMACCmd(mac string) string {
-	return "/ip dhcp-server lease print terse without-paging proplist=.id,address,mac-address,comment,dynamic,disabled where mac-address=" + mac
+	return "/ip dhcp-server lease print terse without-paging proplist=address,mac-address,comment,dynamic,disabled where mac-address=" + mac
 }
-func leaseSetCommentCmd(id, comment string) string {
-	return "/ip dhcp-server lease set numbers=" + id + " comment=\"" + comment + "\""
+func leaseSetCommentCmd(mac, comment string) string {
+	return "/ip dhcp-server lease set numbers=[find where mac-address=" + mac + "] comment=\"" + comment + "\""
 }
 func leaseVerbCmd(verb, id string) string { return "/ip dhcp-server lease " + verb + " numbers=" + id }
 
@@ -603,22 +606,17 @@ func doClientComment(x rw, req domain.ClientCommentRequest) (WriteOutcome, error
 	case len(rs) > 1:
 		return WriteOutcome{}, refuse(domain.RefuseConflict, "у устройства несколько аренд DHCP: название меняется в Winbox")
 	}
-	rec := rs[0]
-	id := rec.kv[".id"]
-	if err := domain.CheckRouterObjectID("lease_id", id); err != nil {
-		return WriteOutcome{}, &Error{Code: CodeCommandFailed}
+	if rs[0].kv["comment"] == req.Comment {
+		return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
 	}
-	if rec.kv["comment"] == req.Comment {
-		return WriteOutcome{Status: domain.WriteAlreadyApplied, ObjectID: id}, nil
-	}
-	return runWriteNoSnapshot(x, req.DryRun, leaseSetCommentCmd(id, req.Comment), func() (bool, error) {
+	return runWriteNoSnapshot(x, req.DryRun, leaseSetCommentCmd(req.MAC, req.Comment), func() (bool, error) {
 		o, err := x.Read(leaseCommentByMACCmd(req.MAC))
 		if err != nil {
 			return false, err
 		}
 		vs := recs(o)
 		return len(vs) == 1 && vs[0].kv["comment"] == req.Comment, nil
-	}, id)
+	}, "")
 }
 
 // runWriteNoSnapshot — runWrite без снимка конфигурации «до» (для безобидных правок одного текстового поля).

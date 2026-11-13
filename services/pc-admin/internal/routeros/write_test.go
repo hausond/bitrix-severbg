@@ -74,9 +74,9 @@ func wantRefusal(t *testing.T, err error, code string) {
 }
 
 const (
-	lease1Dyn    = "0 D .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=yes disabled=no\n"
-	lease1Static = "0 .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=no disabled=no\n"
-	lease1Off    = "0 X .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=no disabled=yes\n"
+	lease1Dyn    = "0 D address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=yes disabled=no\n"
+	lease1Static = "0 address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=no disabled=no\n"
+	lease1Off    = "0 X address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=no disabled=yes\n"
 )
 
 func TestLeaseMakeStatic(t *testing.T) {
@@ -361,18 +361,18 @@ func regexpMeta() *regexp.Regexp { return regexp.MustCompile(`[;$\[\]{}\\"']`) }
 
 const (
 	clientMAC     = "AA:BB:CC:00:00:01"
-	commentRow    = `0 D .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 comment="Кв. 15" dynamic=yes disabled=no` + "\n"
-	commentRowNew = `0 D .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 comment="Кв. 16 Подъезд 2" dynamic=yes disabled=no` + "\n"
-	noCommentRow  = `0 D .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 dynamic=yes disabled=no` + "\n"
+	commentRow    = `0 D address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 comment="Кв. 15" dynamic=yes disabled=no` + "\n"
+	commentRowNew = `0 D address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 comment="Кв. 16 Подъезд 2" dynamic=yes disabled=no` + "\n"
+	noCommentRow  = `0 D address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 dynamic=yes disabled=no` + "\n"
 )
 
 func TestClientCommentSetsCommentWithoutSnapshot(t *testing.T) {
 	f := newFake(t).on(leaseCommentByMACCmd(clientMAC), commentRow, commentRowNew)
 	out, err := doClientComment(f, domain.ClientCommentRequest{MAC: clientMAC, Comment: "Кв. 16 Подъезд 2"})
-	if err != nil || out.Status != domain.WriteApplied || out.ObjectID != "*1A" {
+	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("итог %+v, ошибка %v", out, err)
 	}
-	f.wantWrites(`/ip dhcp-server lease set numbers=*1A comment="Кв. 16 Подъезд 2"`)
+	f.wantWrites(`/ip dhcp-server lease set numbers=[find where mac-address=AA:BB:CC:00:00:01] comment="Кв. 16 Подъезд 2"`)
 	if f.snaps != 0 {
 		t.Fatalf("снимок конфигурации не нужен: %d", f.snaps)
 	}
@@ -390,7 +390,7 @@ func TestClientCommentAlreadyAppliedAndClear(t *testing.T) {
 	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("снятие: %+v %v", out, err)
 	}
-	f.wantWrites(`/ip dhcp-server lease set numbers=*1A comment=""`)
+	f.wantWrites(`/ip dhcp-server lease set numbers=[find where mac-address=AA:BB:CC:00:00:01] comment=""`)
 	// Снимать нечего.
 	f = newFake(t).on(leaseCommentByMACCmd(clientMAC), noCommentRow)
 	if out, err = doClientComment(f, domain.ClientCommentRequest{MAC: clientMAC}); err != nil || out.Status != domain.WriteAlreadyApplied {

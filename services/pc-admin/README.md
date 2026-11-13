@@ -799,8 +799,13 @@ access_login_failed`). Ключ — отдельный на роутер (ed2551
 конфигураций и вывода в журнал, метрики и аудит не попадают.
 
 **Проверить на живом тестовом роутере до боевого включения** (не проверялось — только поддельный SSH-сервер):
-- `lease disable|enable|remove numbers=*ID` (в документации перечислены не все); `lease set numbers=*ID comment="…"` — в том числе у
+- `lease disable|enable|remove numbers=*ID` (в документации перечислены не все); `lease set … comment="…"` — в том числе у
   динамических аренд и с русским текстом (RouterOS 6: кодировка комментария в Winbox);
+- **RouterOS 7.14.2 не принимает `.id` в `proplist`** (`input does not match any value of value-name`, проверено на живом
+  роутере 2026-11-13): команды чтения с `proplist=.id,…` (`leaseProps`, `natProps`, `nat print … proplist=.id`) на нём
+  отказывают. Смена названия устройства (`POST …/clients/comment`) переписана без `.id`: чтение `proplist=address,mac-address,
+  comment,…` и запись `lease set numbers=[find where mac-address=…] comment="…"`; остальные команды записи (аренды, NAT)
+  с `.id` в `proplist` ещё не переписаны;
 - загрузка ключа командой `/file add name=… contents="…"` (RouterOS 7) и запасной путь RouterOS 6 (`/file print file=…` +
   `/file set … contents=`, суффикс `.txt`); запасной `/user ssh-keys add … key=`;
 - вход ed25519 на RouterOS 6 (иначе только RSA); достаточность политик `ssh,read,write` для `/export` и `/log print`, а также
