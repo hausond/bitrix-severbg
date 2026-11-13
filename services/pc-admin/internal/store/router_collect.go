@@ -44,6 +44,9 @@ func (s *Store) SaveRouterCollect(ctx context.Context, id string, c domain.Route
 		if err := putCollectRun(ctx, tx, run); err != nil {
 			return err
 		}
+		if err := replaceSections(ctx, tx, id, c.Sections, now); err != nil {
+			return err
+		}
 		out, err = getRouter(ctx, tx, id)
 		return err
 	})

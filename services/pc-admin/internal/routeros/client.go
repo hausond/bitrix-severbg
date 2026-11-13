@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
+
+	"bitrix-auto/services/pc-admin/internal/domain"
 )
 
 // Code — код результата проверки связи с роутером. Значения совпадают с last_error_code контракта.
@@ -56,6 +58,8 @@ type Target struct {
 	HostKeySHA256 string
 	// Legacy — разрешить устаревшие алгоритмы SSH (старые версии RouterOS).
 	Legacy bool
+	// Signer — вход по ключу (шаг 10.19c): если задан, пароль не используется. Закрытый ключ скрыт так же, как пароль.
+	Signer ssh.Signer
 }
 
 // String, GoString и LogValue скрывают всё содержимое: адрес, логин и пароль не должны попасть в журнал и
@@ -95,6 +99,17 @@ type Config struct {
 	CollectTimeout time.Duration
 	// CollectMaxOutput — общий предел вывода всех команд одного сбора (по умолчанию 4 МиБ).
 	CollectMaxOutput int
+	// RefreshTimeout — весь сеанс обновления данных роутера с разделами (по умолчанию 120 с).
+	RefreshTimeout time.Duration
+	// RefreshMaxOutput — общий предел вывода всех команд обновления (по умолчанию 8 МиБ).
+	RefreshMaxOutput int
+	// ExportTimeout — срок команды экспорта конфигурации (по умолчанию 60 с); ExportMaxBytes — предел её вывода.
+	ExportTimeout  time.Duration
+	ExportMaxBytes int
+	// ObjectComments — запрашивать comment у интерфейсов, правил firewall, очередей, адресов и маршрутов
+	// (PC_ADMIN_ROUTER_COLLECT_OBJECT_COMMENTS; по умолчанию нет). Комментарии аренд, ARP, Wi-Fi и пользователей не
+	// запрашиваются никогда.
+	ObjectComments bool
 	// Dial — подмена установки соединения (тесты); nil — net.Dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -129,6 +144,18 @@ func New(cfg Config) *Client {
 	}
 	if cfg.CollectMaxOutput <= 0 {
 		cfg.CollectMaxOutput = DefaultCollectMaxOutput
+	}
+	if cfg.RefreshTimeout <= 0 {
+		cfg.RefreshTimeout = DefaultRefreshTimeout
+	}
+	if cfg.RefreshMaxOutput <= 0 {
+		cfg.RefreshMaxOutput = DefaultRefreshMaxOutput
+	}
+	if cfg.ExportTimeout <= 0 {
+		cfg.ExportTimeout = DefaultExportTimeout
+	}
+	if cfg.ExportMaxBytes <= 0 {
+		cfg.ExportMaxBytes = domain.DefaultConfigMaxBytes
 	}
 	return &Client{cfg: cfg}
 }
@@ -262,7 +289,7 @@ func (c *Client) dial(ctx context.Context, addr string) (net.Conn, error) {
 func sshConfig(t Target) *ssh.ClientConfig {
 	cfg := &ssh.ClientConfig{
 		User:          t.Username,
-		Auth:          []ssh.AuthMethod{ssh.Password(t.Password)},
+		Auth:          authMethods(t),
 		ClientVersion: "SSH-2.0-pc-admin",
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
 			ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
@@ -271,6 +298,14 @@ func sshConfig(t Target) *ssh.ClientConfig {
 		applyLegacy(cfg)
 	}
 	return cfg
+}
+
+// authMethods — способ входа: по ключу, если он задан, иначе одна попытка пароля.
+func authMethods(t Target) []ssh.AuthMethod {
+	if t.Signer != nil {
+		return []ssh.AuthMethod{ssh.PublicKeys(t.Signer)}
+	}
+	return []ssh.AuthMethod{ssh.Password(t.Password)}
 }
 
 // Устаревшие алгоритмы для старых RouterOS (флаг legacy_ssh): SHA-1 в обмене ключами и подписи ключа хоста,
@@ -353,13 +388,18 @@ func (c *Client) run(ctx context.Context, client *ssh.Client, cmd string) ([]byt
 // exec — выполнение константной команды с заданным пределом вывода. Помимо вывода возвращает и вывод ошибок (stderr):
 // по нему сбор отличает «роутер не знает такой команды» от настоящего отказа.
 func (c *Client) exec(ctx context.Context, client *ssh.Client, cmd string, maxOut int) (outBytes, errBytes []byte, _ error) {
+	return c.execWith(ctx, client, cmd, maxOut, c.cfg.CmdTimeout)
+}
+
+// execWith — exec со своим сроком команды (экспорт конфигурации идёт дольше обычной команды чтения).
+func (c *Client) execWith(ctx context.Context, client *ssh.Client, cmd string, maxOut int, cmdTimeout time.Duration) (outBytes, errBytes []byte, _ error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return nil, nil, c.sessionError(ctx, err)
 	}
 	defer sess.Close()
 
-	cctx, cancel := context.WithTimeout(ctx, c.cfg.CmdTimeout)
+	cctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 	defer cancel()
 	var tooLarge atomic.Bool
 	out := &capBuffer{max: maxOut, onFull: func() { tooLarge.Store(true); cancel() }}

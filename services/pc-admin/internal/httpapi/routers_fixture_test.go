@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/metrics"
 	"bitrix-auto/services/pc-admin/internal/routeros"
 	"bitrix-auto/services/pc-admin/internal/routers"
@@ -46,7 +47,7 @@ type routerFixture struct {
 	now     atomic.Int64
 }
 
-func newRouterFixture(t *testing.T, st *store.Store, reg *metrics.Registry, log *slog.Logger) *routerFixture {
+func newRouterFixture(t *testing.T, st *store.Store, reg *metrics.Registry, log *slog.Logger, writeAll bool) *routerFixture {
 	t.Helper()
 	rf := &routerFixture{t: t, outputs: map[string]sshxtest.Reply{
 		routeros.CmdIdentity:    {Stdout: []byte(rtIdentityOut)},
@@ -60,8 +61,16 @@ func newRouterFixture(t *testing.T, st *store.Store, reg *metrics.Registry, log 
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return rf.server().Dial(ctx, network, "")
 		}})
-	svc, err := routers.New(routers.Options{Store: st, Checker: checker, Collector: checker, StoreHostnames: true,
-		MinInterval: time.Minute, Concurrency: 3, Metrics: reg, Logger: log, Now: rf.clock})
+	mode := domain.WriteOff
+	if writeAll {
+		mode = domain.WriteAll
+	}
+	guard, err := domain.NewGuard(mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := routers.New(routers.Options{Store: st, Checker: checker, Collector: checker, Tools: checker, Writer: checker, Guard: guard,
+		ConfigKeep: 3, StoreHostnames: true, MinInterval: time.Minute, Concurrency: 3, Metrics: reg, Logger: log, Now: rf.clock})
 	if err != nil {
 		t.Fatal(err)
 	}

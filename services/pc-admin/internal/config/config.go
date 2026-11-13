@@ -199,6 +199,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := CheckDeployRole(c.DeployRole.Role, c.Guard.Mode()); err != nil {
 		return Config{}, err
 	}
+	if c.Routers.Guard.Mode() == domain.WriteAll && !c.DeployRole.Role.AllowsLiveAll() {
+		return Config{}, fmt.Errorf("%s=all запрещён на машине с ролью %s (роль — файл %s; all — только reference и production)",
+			EnvRouterWriteMode, c.DeployRole.Role, deployrole.EnvFile)
+	}
 	return c, nil
 }
 

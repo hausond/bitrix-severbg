@@ -223,6 +223,8 @@ type RouterCollectSave struct {
 	Outcome  RouterCheckOutcome
 	Run      CollectRun
 	Snapshot *RouterSnapshot
+	// Sections — разделы данных роутера (шаг 10.19a), если сеанс их собирал: каждый заменяется независимо от остальных.
+	Sections []RouterSectionSave
 }
 
 // MergeOptions — параметры объединения.

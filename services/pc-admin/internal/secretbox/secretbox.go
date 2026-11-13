@@ -152,3 +152,7 @@ func GenerateKeyFile(path string) error {
 	}
 	return nil
 }
+
+// RestrictToOwner оставляет доступ к файлу только текущему пользователю (на Windows — через icacls; на других
+// системах права 0600 уже заданы при создании файла).
+func RestrictToOwner(path string) error { return restrictToOwner(path) }

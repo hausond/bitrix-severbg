@@ -1,9 +1,13 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"bitrix-auto/libs/go/deployrole"
 )
 
 func TestLoadRouters_Defaults(t *testing.T) {
@@ -101,5 +105,114 @@ func TestLoadRouters_CollectErrors(t *testing.T) {
 				t.Fatalf("err = %v, ждали упоминание %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadRouters_RefreshDefaultsAndCustom(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Routers
+	if r.RefreshTimeout != 120*time.Second || r.ObjectComments || r.ConfigKeep != 20 || r.ConfigMaxBytes != 2<<20 {
+		t.Fatalf("значения по умолчанию: %+v", r)
+	}
+	c, err = Load(env(map[string]string{EnvRouterRefreshTimeout: "3m", EnvRouterObjectComments: "true",
+		EnvRouterConfigKeep: "5", EnvRouterConfigMaxBytes: "131072"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = c.Routers
+	if r.RefreshTimeout != 3*time.Minute || !r.ObjectComments || r.ConfigKeep != 5 || r.ConfigMaxBytes != 131072 {
+		t.Fatalf("значения: %+v", r)
+	}
+}
+
+func TestLoadRouters_RefreshErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"обновление короче соединения": {map[string]string{EnvRouterDialTimeout: "20s", EnvRouterRefreshTimeout: "10s"}, EnvRouterRefreshTimeout},
+		"обновление 10m":               {map[string]string{EnvRouterRefreshTimeout: "10m"}, EnvRouterRefreshTimeout},
+		"комментарии не булево":        {map[string]string{EnvRouterObjectComments: "возможно"}, EnvRouterObjectComments},
+		"версий 0":                     {map[string]string{EnvRouterConfigKeep: "0"}, EnvRouterConfigKeep},
+		"версий много":                 {map[string]string{EnvRouterConfigKeep: "1000"}, EnvRouterConfigKeep},
+		"размер мал":                   {map[string]string{EnvRouterConfigMaxBytes: "1000"}, EnvRouterConfigMaxBytes},
+		"размер велик":                 {map[string]string{EnvRouterConfigMaxBytes: "999999999"}, EnvRouterConfigMaxBytes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(env(tc.env))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, ждали упоминание %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRouters_WriteDefaultsAndCustom(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.Routers
+	if r.Guard.Mode() != "off" || r.KeyDir != "" || !r.EraseAfterKey || r.RevertTimeout != 5*time.Minute || len(r.SourceAddrs) != 0 {
+		t.Fatalf("значения записи по умолчанию: %+v", r)
+	}
+	c, err = Load(env(map[string]string{EnvRouterKeyDir: "/data/router-keys", EnvRouterEraseAfterKey: "false", EnvRouterRevertTimeout: "10m",
+		EnvRouterSourceAddrs: "203.0.113.7, 198.51.100.9/24"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = c.Routers
+	if r.KeyDir != "/data/router-keys" || r.EraseAfterKey || r.RevertTimeout != 10*time.Minute ||
+		strings.Join(r.SourceAddrs, "|") != "198.51.100.0/24|203.0.113.7" {
+		t.Fatalf("значения записи: %+v", r)
+	}
+}
+
+func TestLoadRouters_WriteErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"режим записи неизвестен": {map[string]string{EnvRouterWriteMode: "maybe"}, EnvRouterWriteMode},
+		"стирание не булево":      {map[string]string{EnvRouterEraseAfterKey: "возможно"}, EnvRouterEraseAfterKey},
+		"таймер 10s":              {map[string]string{EnvRouterRevertTimeout: "10s"}, EnvRouterRevertTimeout},
+		"таймер 2h":               {map[string]string{EnvRouterRevertTimeout: "2h"}, EnvRouterRevertTimeout},
+		"источник не адрес":       {map[string]string{EnvRouterSourceAddrs: "сервер"}, EnvRouterSourceAddrs},
+		"источник IPv6":           {map[string]string{EnvRouterSourceAddrs: "::1"}, EnvRouterSourceAddrs},
+		"режим all без роли":      {map[string]string{EnvRouterWriteMode: "all"}, EnvRouterWriteMode},
+	} {
+		_, err := Load(env(tc.env))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, ожидалось упоминание %s", name, err, tc.want)
+		}
+	}
+}
+
+func TestLoadRouters_WriteAllNeedsRole(t *testing.T) {
+	roleFile := filepath.Join(t.TempDir(), "deploy-role")
+	e := map[string]string{EnvRouterWriteMode: "all", deployrole.EnvFile: roleFile}
+	for _, role := range []string{"dev", "stage"} {
+		if err := os.WriteFile(roleFile, []byte(role), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(env(e)); err == nil {
+			t.Errorf("all при роли %s должен быть запрещён", role)
+		}
+	}
+	for _, role := range []string{"reference", "production"} {
+		if err := os.WriteFile(roleFile, []byte(role), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(env(e))
+		if err != nil || c.Routers.Guard.Mode() != "all" {
+			t.Errorf("all при роли %s: %v", role, err)
+		}
+		// Запись на роутеры не включает запись на машины: у них свой режим.
+		if c.Guard.Mode() != "off" {
+			t.Errorf("запись на машины включилась вместе с записью на роутеры: %v", c.Guard.Mode())
+		}
 	}
 }

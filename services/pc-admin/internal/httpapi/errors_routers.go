@@ -7,6 +7,7 @@ import (
 
 	"bitrix-auto/libs/go/problem"
 	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/routeros"
 	"bitrix-auto/services/pc-admin/internal/routers"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
@@ -18,12 +19,22 @@ const (
 	CodeDuplicateRouter   problem.Code = "duplicate_router"
 	CodeCheckInProgress   problem.Code = "check_in_progress"
 	CodeCollectInProgress problem.Code = "collect_in_progress"
+	CodeRefreshInProgress problem.Code = "refresh_in_progress"
+	CodeConfigDiffLarge   problem.Code = "config_diff_too_large"
 	CodeBatchInProgress   problem.Code = "batch_in_progress"
 	CodeTooSoon           problem.Code = "too_soon"
 	CodeNoEncryptionKey   problem.Code = "secrets_not_configured"
 	CodeSSHTimeout        problem.Code = "ssh_timeout"
-	entityRouter                       = "router"
-	detailRouterKeyBroken              = "пароль роутера не расшифровать (нет ключа шифрования, ключ другой или значение повреждено); задайте пароль заново"
+	// Запись на роутеры (шаг 10.19b/c).
+	CodeSnapshotFailed          problem.Code = "snapshot_failed"
+	CodeVerifyFailed            problem.Code = "verify_failed"
+	CodeRouterCommandFailed     problem.Code = "router_command_failed"
+	CodeAccessLoginFailed       problem.Code = "access_login_failed"
+	CodeRestrictLoginFailed     problem.Code = "restrict_login_failed"
+	CodeRouterKeysNotConfigured problem.Code = "router_keys_not_configured"
+	codeWriteRefusedPrefix                   = "write_refused_"
+	entityRouter                             = "router"
+	detailRouterKeyBroken                    = "пароль роутера не расшифровать (нет ключа шифрования, ключ другой или значение повреждено); задайте пароль заново"
 )
 
 // errImportTooLarge — файл импорта больше предела (413).
@@ -38,6 +49,13 @@ func classifyRouter(err error) (spec, bool) {
 		secrets *routers.SecretsError
 		notConf secretsNotConfiguredError
 		query   *domain.ClientQueryError
+		refusal *domain.WriteRefusal
+		snap    *routeros.SnapshotError
+		verify  *routeros.VerifyError
+		unknown *routeros.UnknownOutcomeError
+		accessV *routers.AccessVerifyError
+		restrV  *routers.RestrictVerifyError
+		rosErr  *routeros.Error
 	)
 	conflict := func(code problem.Code, detail string) (spec, bool) {
 		return spec{status: http.StatusConflict, code: code, title: "Конфликт состояния", detail: detail}, true
@@ -56,6 +74,14 @@ func classifyRouter(err error) (spec, bool) {
 		return conflict(CodeCheckInProgress, "проверка этого роутера уже идёт")
 	case errors.Is(err, routers.ErrCollectInProgress):
 		return conflict(CodeCollectInProgress, "сбор с этого роутера уже идёт")
+	case errors.Is(err, routers.ErrRefreshInProgress):
+		return conflict(CodeRefreshInProgress, "с этим роутером уже идёт сеанс (обновление, конфигурация или журнал)")
+	case errors.Is(err, store.ErrConfigNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("router_config"), title: "Версия конфигурации не найдена",
+			detail: "версии с таким номером у роутера нет"}, true
+	case errors.Is(err, domain.ErrDiffTooLarge):
+		return spec{status: http.StatusUnprocessableEntity, code: CodeConfigDiffLarge, title: "Различий слишком много",
+			detail: "версии отличаются больше чем на 2000 строк"}, true
 	case errors.Is(err, routers.ErrCollectDisabled):
 		return spec{status: http.StatusNotImplemented, code: CodeNotImplemented, title: "Не реализовано", detail: "сбор с роутеров не подключён"}, true
 	case errors.Is(err, routers.ErrBatchRunning):
@@ -84,9 +110,56 @@ func classifyRouter(err error) (spec, bool) {
 	case errors.As(err, &notConf):
 		return spec{status: http.StatusServiceUnavailable, code: CodeNoEncryptionKey, title: "Ключ шифрования не задан",
 			detail: notConf.Error()}, true
+	case errors.As(err, &refusal):
+		return conflict(problem.Code(codeWriteRefusedPrefix+refusal.Code), refusal.Detail)
+	case errors.As(err, &unknown):
+		return spec{status: http.StatusGatewayTimeout, code: problem.CodeOutcomeUnknown, title: "Исход неизвестен",
+			detail: "команда отправлена, ответа нет: обновите данные роутера и проверьте состояние, прежде чем повторять запись"}, true
+	case errors.As(err, &snap):
+		return spec{status: http.StatusBadGateway, code: CodeSnapshotFailed, title: "Снимок конфигурации до изменения не получен",
+			detail: "запись не выполнялась: снимок «до» не получен или не сохранён"}, true
+	case errors.As(err, &verify):
+		return spec{status: http.StatusBadGateway, code: CodeVerifyFailed, title: "Результат записи не подтверждён",
+			detail: "команда выполнена, но проверка не подтвердила результат: обновите данные роутера и посмотрите состояние"}, true
+	case errors.As(err, &accessV):
+		detail := "вход по ключу не подтверждён; реестр не менялся"
+		if accessV.Cleaned {
+			detail += ", созданное на роутере удалено"
+		} else {
+			detail += ", созданное на роутере удалить не удалось: проверьте пользователя pcadmin вручную"
+		}
+		return spec{status: http.StatusBadGateway, code: CodeAccessLoginFailed, title: "Вход по ключу не удался", detail: detail}, true
+	case errors.As(err, &restrV):
+		return spec{status: http.StatusBadGateway, code: CodeRestrictLoginFailed, title: "Вход после ограничения SSH не удался",
+			detail: "роутер сам вернёт прежний адрес SSH по таймеру отката"}, true
+	case errors.Is(err, routers.ErrWriteDisabled):
+		return spec{status: http.StatusNotImplemented, code: CodeNotImplemented, title: "Не реализовано", detail: "запись на роутеры не подключена"}, true
+	case errors.Is(err, routers.ErrKeysNotConfigured):
+		return spec{status: http.StatusServiceUnavailable, code: CodeRouterKeysNotConfigured, title: "Ключи роутеров не настроены",
+			detail: "не задан каталог ключей роутеров (PC_ADMIN_ROUTER_KEY_DIR) или ключ шифрования"}, true
+	case errors.As(err, &rosErr):
+		return routerRosSpec(rosErr.Code), true
 	case errors.Is(err, errImportTooLarge):
 		return spec{status: http.StatusRequestEntityTooLarge, code: problem.CodePayloadTooLarge, title: "Файл слишком большой",
 			detail: "файл импорта роутеров больше 256 КиБ"}, true
 	}
 	return spec{}, false
+}
+
+// routerRosSpec — отказ подключения или команды при записи на роутер (запись не выполнена, если не сказано иное).
+func routerRosSpec(c routeros.Code) spec {
+	switch c {
+	case routeros.CodeRefused, routeros.CodeHandshake:
+		return spec{status: http.StatusBadGateway, code: CodeSSHUnreachable, title: "Роутер недоступен по SSH", detail: "нет соединения с роутером"}
+	case routeros.CodeAuthFailed:
+		return spec{status: http.StatusBadGateway, code: CodeSSHAuthFailed, title: "Вход по SSH не удался",
+			detail: "учётные данные сервиса не приняты роутером"}
+	case routeros.CodeHostKeyMismatch:
+		return spec{status: http.StatusBadGateway, code: CodeHostKeyMismatch, title: "Отпечаток ключа хоста не совпал",
+			detail: "ключ хоста отличается от запомненного"}
+	case routeros.CodeTimeout:
+		return spec{status: http.StatusGatewayTimeout, code: CodeSSHTimeout, title: "Роутер не ответил в срок", detail: "состояние роутера — unreachable"}
+	}
+	return spec{status: http.StatusBadGateway, code: CodeRouterCommandFailed, title: "Команда отклонена роутером",
+		detail: "роутер отклонил команду или ответил не так, как ожидалось; запись не выполнена"}
 }

@@ -48,21 +48,23 @@ const statusJSON = `{"hostname":"TESTPC","os":{"name":"Microsoft Windows 11 Pro"
 	`"boot_time":"2026-11-01T08:00:00Z","uptime_seconds":345600,"network":[{"ipv4":["11.100.0.10"],"mac":"` + testMAC + `"}]}`
 
 type fixtureOpts struct {
-	writeMode     domain.WriteMode // пусто — off
-	noPassword    bool             // у сервиса нет пароля SSH
-	noKey         bool             // служебный ключ не настроен
-	concurrency   int              // по умолчанию 4
-	cmdTimeout    time.Duration    // по умолчанию 3 с
-	serverPasswd  string           // пароль, который принимает поддельный сервер; пусто — sshPassword
-	autoInstall   bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
-	noSecretKey   bool             // ключ шифрования паролей машин не задан
-	polling       *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
-	withOneC      bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
-	allowServerOS bool             // PC_ADMIN_1C_ALLOW_SERVER_OS=true
-	withBases     bool             // прописывание баз 1С подключено (нужен withOneC)
-	withUpdate    bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
-	noRouters     bool             // проверка роутеров не подключена (реестр работает, проверки отвечают 501)
-	maxBody       int64            // предел тела запроса, байт; 0 — 4 КиБ
+	writeMode      domain.WriteMode // пусто — off
+	noPassword     bool             // у сервиса нет пароля SSH
+	noKey          bool             // служебный ключ не настроен
+	concurrency    int              // по умолчанию 4
+	cmdTimeout     time.Duration    // по умолчанию 3 с
+	serverPasswd   string           // пароль, который принимает поддельный сервер; пусто — sshPassword
+	autoInstall    bool             // PC_ADMIN_AUTO_INSTALL_KEY=true
+	noSecretKey    bool             // ключ шифрования паролей машин не задан
+	polling        *PollingConfig   // настройки автоопроса в /v1/info и /v1/poll (nil — выключен настройкой)
+	withOneC       bool             // контроль версий 1С настроен (поддельная обменка в fixture.share)
+	allowServerOS  bool             // PC_ADMIN_1C_ALLOW_SERVER_OS=true
+	withBases      bool             // прописывание баз 1С подключено (нужен withOneC)
+	withUpdate     bool             // обновление платформы 1С подключено (нужен withOneC); цикл задач не запускается
+	noRouters      bool             // проверка роутеров не подключена (реестр работает, проверки отвечают 501)
+	routerWriteAll bool             // режим записи на роутеры all (по умолчанию off)
+	routerWriter   RouterWriter     // свой исполнитель записи вместо настоящего сервиса (nil — настоящий)
+	maxBody        int64            // предел тела запроса, байт; 0 — 4 КиБ
 }
 
 // sshFixture — поддельный парк машин: SSH-сервер, служебный ключ и сервис действий.
@@ -509,15 +511,22 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 	var rsvc Routers
 	var rt *routerFixture
 	if !o.noRouters {
-		rt = newRouterFixture(t, st, reg, log)
+		rt = newRouterFixture(t, st, reg, log, o.routerWriteAll)
 		rsvc = rt.svc
+	}
+	var rwr RouterWriter
+	if rt != nil {
+		rwr = rt.svc
+	}
+	if o.routerWriter != nil {
+		rwr = o.routerWriter
 	}
 	maxBody := o.maxBody
 	if maxBody == 0 {
 		maxBody = 4 << 10
 	}
 	h, err := NewHandler(Options{
-		Routers: rsvc, RouterDefaultUser: "admin",
+		Routers: rsvc, RouterWrite: rwr, RouterDefaultUser: "admin",
 		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Bases: bs, Info: info, Auth: auth, MaxBodyBytes: maxBody, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
 		LastTick: func() (time.Time, bool) {

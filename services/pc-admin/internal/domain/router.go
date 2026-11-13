@@ -90,6 +90,10 @@ type Router struct {
 	PasswordSet          bool
 	CredentialsUpdatedAt *time.Time
 	LegacySSH            bool
+	// ReadOnly — запись на роутер запрещена (по умолчанию да): сервис ничего на нём не меняет (шаг 10.19b).
+	ReadOnly bool
+	// Access — доступ по ключу, если он установлен (шаг 10.19c); nil — вход по паролю из реестра.
+	Access *RouterAccess
 
 	State        string
 	PausedReason string
@@ -127,11 +131,12 @@ type RouterPatch struct {
 	Host      *string
 	Port      *int
 	LegacySSH *bool
+	ReadOnly  *bool
 }
 
 // IsEmpty — в запросе нет ни одного поля.
 func (p RouterPatch) IsEmpty() bool {
-	return p.Name == nil && p.Host == nil && p.Port == nil && p.LegacySSH == nil
+	return p.Name == nil && p.Host == nil && p.Port == nil && p.LegacySSH == nil && p.ReadOnly == nil
 }
 
 // RouterSpec — поля нового роутера после проверки.
@@ -260,7 +265,7 @@ func NormalizeRouterPatch(p RouterPatch) (RouterPatch, error) {
 	if p.IsEmpty() {
 		return RouterPatch{}, &FieldError{Field: "body", Reason: "нет ни одного поля для изменения"}
 	}
-	out := RouterPatch{LegacySSH: p.LegacySSH}
+	out := RouterPatch{LegacySSH: p.LegacySSH, ReadOnly: p.ReadOnly}
 	if p.Name != nil {
 		if err := CheckRouterName("name", *p.Name); err != nil {
 			return RouterPatch{}, err

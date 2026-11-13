@@ -54,6 +54,18 @@ func (g Guard) Mode() WriteMode {
 	return g.mode
 }
 
+// AllowRouterWrite — можно ли выполнить на роутере команду записи (шаг 10.19b): режим all и роутер без read_only.
+// Режим берётся из PC_ADMIN_ROUTER_WRITE_MODE (отдельная защита от записи на машины).
+func (g Guard) AllowRouterWrite(r Router) error {
+	switch {
+	case g.Mode() != WriteAll:
+		return &GuardError{Reason: "режим записи на роутеры off: действия на роутерах выключены"}
+	case r.ReadOnly:
+		return &GuardError{Reason: "роутер помечен read_only: сервис на нём ничего не меняет"}
+	}
+	return nil
+}
+
 // AllowWrite — можно ли выполнить на машине команду записи из каталога. Команды
 // чтения защитой не ограничиваются. На этапах а–е вызывается перед каждой записью.
 func (g Guard) AllowWrite(m Machine) error {

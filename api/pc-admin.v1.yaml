@@ -3194,6 +3194,426 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /v1/routers/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: getRoutersRefreshBatch
+      summary: Состояние последней пачки обновления данных
+      description: |
+        Идёт ли пачка обновления данных роутеров и чем закончилась последняя. Пачек обновления с запуска сервиса не
+        было — `running=false` и нули.
+      responses:
+        "200":
+          description: Состояние пачки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [routers]
+      operationId: refreshRoutersBatch
+      summary: Обновить данные нескольких роутеров (пачка)
+      description: |
+        До 50 `ids`. Всё как у пачки сбора (`POST /v1/routers/collect`), но на каждый роутер — полное обновление данных
+        (устройства и разделы, см. `POST /v1/routers/{router_id}/refresh`). Пачка идёт в фоне, роутеры — по одному;
+        остановка после **двух** ошибок входа подряд; пока идёт любая пачка — `409 batch_in_progress`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterBatchRequest"
+      responses:
+        "202":
+          description: Пачка принята.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: refreshRouter
+      summary: Обновить данные роутера (устройства и разделы, только чтение)
+      description: |
+        Один SSH-сеанс (один вход, без pty): сведения о роутере, источники устройств (как `POST …/collect`) и разделы
+        данных, которые показывает Winbox: `interfaces`, `addresses`, `routes` (не больше 2000 строк), `dhcp`,
+        `firewall_filter`, `firewall_nat`, `queues`, `dns`, `system`, `users`, `services`. Все команды — только `print`
+        с явным списком колонок (`proplist=`); `comment` у аренд, ARP, Wi-Fi и пользователей не запрашивается никогда, у
+        интерфейсов, правил firewall/NAT, очередей, адресов и маршрутов — только при `PC_ADMIN_ROUTER_COLLECT_OBJECT_COMMENTS=true`.
+
+        Разделы независимы: упавший раздел получает `state=failed` и код ошибки, а его прежние данные остаются
+        (`stale`); остальные обновляются. Защиты от блокировки адреса — те же, что у проверки связи и сбора: нет пароля,
+        пауза (`409 router_paused`), `429 too_soon`, один сеанс на роутер (`409 refresh_in_progress`).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Итог обновления.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterRefreshResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/sections:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterSections
+      summary: Разделы данных роутера (состояние, без данных)
+      description: |
+        Какие разделы собраны, когда и с каким итогом. Данных разделов здесь нет — они читаются по одному. Разделов,
+        которых обновление ещё не касалось, в списке нет.
+      responses:
+        "200":
+          description: Список разделов.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterSectionList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/sections/{section}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+      - $ref: "#/components/parameters/Section"
+    get:
+      tags: [routers]
+      operationId: getRouterSection
+      summary: Данные раздела роутера
+      description: |
+        Данные раздела из последнего удачного обновления. `state`: `ok` — последнее обновление раздела удалось;
+        `stale` — последнее обновление не удалось, показаны данные прежнего удачного; `failed` — данных нет. Данные —
+        объект «часть → строки таблицы» (формат частей — в описании схемы `RouterSectionData`). Это сведения о сети
+        заказчика: отдавать только ролям `admin` и `pc_admin`.
+      responses:
+        "200":
+          description: Раздел.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterSectionData"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/log:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: getRouterLog
+      summary: Журнал роутера (по запросу, не хранится)
+      description: |
+        Один SSH-сеанс и команда `/log print without-paging` (с фильтром `where topics~"<тема>"`, если тема задана).
+        Возвращает последние `lines` строк как есть (после удаления управляющих символов, до 400 символов в строке). Журнал
+        **не хранится**: ни в базе, ни в журнале сервиса, ни в аудите (там — только число строк). Показывается админу,
+        в интерфейсе выводится как текст. Защиты те же, что у сбора. Отказ самой команды (нет прав, слишком большой
+        вывод) — `200` с `error_code`.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+        - name: lines
+          in: query
+          description: Сколько последних строк (по умолчанию 200, не больше 1000).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 200
+        - name: topic
+          in: query
+          description: Фильтр по теме (из списка в ответе `topics`).
+          schema:
+            type: string
+            maxLength: 20
+      responses:
+        "200":
+          description: Строки журнала.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterLog"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/config/snapshot:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: snapshotRouterConfig
+      summary: Снять конфигурацию роутера сейчас
+      description: |
+        Один SSH-сеанс и команда `/export hide-sensitive` (вывод — в stdout, файл на роутере не создаётся; для RouterOS 7,
+        где чувствительные данные скрыты по умолчанию, при отказе параметра — простой `/export`). Версия сохраняется с
+        причиной `manual`. Перед сравнением и хешем текст нормализуется (без строк-комментариев с датой и версией в
+        начале, без пробелов на концах строк): тот же хеш, что у последней версии, — **новая версия не создаётся**
+        (`changed=false`, обновляется только время последней проверки). Хранятся последние `PC_ADMIN_ROUTER_CONFIG_KEEP`
+        версий; размер не больше `PC_ADMIN_ROUTER_CONFIG_MAX_BYTES`. Содержимое шифруется тем же ключом, что пароли.
+        Конфигурация чувствительна (адреса, правила, комментарии): только роли `admin` и `pc_admin`.
+
+        Отказ самой команды экспорта (слишком большой вывод, нет прав) — `200` с `error_code`, версия не создаётся.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Итог снятия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterConfigSnapshotResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/config/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterConfigSnapshots
+      summary: Версии конфигурации роутера (без содержимого)
+      description: От новых к старым. Содержимое читается отдельно.
+      responses:
+        "200":
+          description: Список версий.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterConfigVersionList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/config/snapshots/{snapshot_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+      - $ref: "#/components/parameters/SnapshotID"
+    get:
+      tags: [routers]
+      operationId: getRouterConfigSnapshot
+      summary: Версия конфигурации с содержимым
+      description: Содержимое расшифровывается при чтении. Только роли `admin` и `pc_admin`; в журнал сервиса не пишется.
+      responses:
+        "200":
+          description: Версия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterConfigContent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
+  /v1/routers/{router_id}/config/snapshots/{snapshot_id}/download:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+      - $ref: "#/components/parameters/SnapshotID"
+    get:
+      tags: [routers]
+      operationId: downloadRouterConfigSnapshot
+      summary: Скачать версию конфигурации
+      description: |
+        Текст версии как `text/plain` вложением. Имя файла — `router-config-<номер версии>-<дата>.rsc`: в нём нет ни
+        адреса, ни названия роутера. Действие пишется в аудит (`router_config_download`).
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Текст конфигурации.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+            Content-Disposition:
+              description: Вложение с безопасным именем файла.
+              schema:
+                type: string
+          content:
+            text/plain:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
+  /v1/routers/{router_id}/config/diff:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: diffRouterConfig
+      summary: Дифф двух версий конфигурации
+      description: |
+        Построчное сравнение версий `from` (старая) и `to` (новая): текст, где изменённые строки помечены `+ ` и `- `,
+        неизменённые вокруг — `  `, пропущенные куски — `@@`. Одинаковые версии — пустой `text`. Версии отличаются
+        слишком сильно (больше 2000 строк различий) — `422`.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        "200":
+          description: Дифф.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterConfigDiff"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "422":
+          $ref: "#/components/responses/ConfigDiffTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
   /v1/router-clients:
     parameters:
       - $ref: "#/components/parameters/RequestID"
@@ -3243,6 +3663,408 @@ paths:
           $ref: "#/components/responses/ClientQueryRejected"
         "500":
           $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/dhcp/lease-action:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: routerDhcpLease
+      summary: Действие над арендой DHCP роутера (запись)
+      description: |
+        Шаг 10.19b. `action`: `make_static` (сделать динамическую аренду статической), `add` (создать статическую:
+        `address`, `mac_address`, `server`), `disable`, `enable`, `delete` (для них — `lease_id`, номер вида `*1A` из
+        раздела `dhcp`). `comment` у аренд не задаётся и не читается никогда.
+
+        Порядок: защита записи (`PC_ADMIN_ROUTER_WRITE_MODE=all` и роутер без `read_only`, иначе `403 forbidden_by_guard`)
+        → защиты сеанса (пауза, пароль, интервал, один сеанс) → проверка на роутере (`409 write_refused_*`: нет аренды,
+        адрес или MAC заняты) → уже выполнено — `already_applied` без записи → снимок конфигурации «до»
+        (`pre-change`; не удался — запись не выполняется, `502 snapshot_failed`) → команда → проверка результата
+        (`502 verify_failed`, если не подтвердился). Обрыв после отправки команды — `504 outcome_unknown`: сначала
+        «Обновить данные», слепого повтора нет. `dry_run=true` выполняет только проверку (ничего не пишет и не снимает).
+        Нужен `Idempotency-Key`; повтор с тем же ключом отдаёт прежний ответ.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterDhcpLeaseRequest"
+      responses:
+        "200":
+          description: Итог действия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/nat/forward:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: routerNatForward
+      summary: Проброс порта на роутере (запись)
+      description: |
+        Шаг 10.19b. `action`: `add` (правило `chain=dstnat action=dst-nat` с меткой `pcadmin:<8 знаков>`: `protocol`,
+        `dst_port` — порт или диапазон до 100 портов, `to_address` — частный IPv4, `to_port`, необязательный
+        `in_interface`), `disable`, `enable`, `delete` (`rule_id` — номер вида `*1A`). Менять и удалять можно **только**
+        правила с меткой сервиса — чужие правила не трогаются (`409 write_refused_not_owned`). Проброс на порты
+        управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) запрещён (`400`). Метка
+        определяется параметрами: тот же запрос находит уже созданное правило (`already_applied`). Правила firewall
+        `forward` сервис не меняет: проброс может не работать, если они его запрещают.
+
+        Остальное — как у `POST …/dhcp/lease-action` (защита записи, снимок «до», проверка результата, `dry_run`).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterNatForwardRequest"
+      responses:
+        "200":
+          description: Итог действия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/services/disable:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: disableRouterServices
+      summary: Отключить лишние сервисы RouterOS (запись)
+      description: |
+        Шаг 10.19c. `services` — подмножество `telnet`, `ftp`, `www`, `api`, `api-ssl`; `ssh` и `winbox` отключить
+        нельзя. Каждый сервис — одна команда `/ip service set <имя> disabled=yes` и проверка. Итог по сервисам — в
+        `items` (`applied`, `already_applied`, `absent`). Остальное — как у `POST …/dhcp/lease-action`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterDisableServicesRequest"
+      responses:
+        "200":
+          description: Итог действия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/access/install:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: installRouterAccess
+      summary: Установить доступ сервиса к роутеру по ключу (запись)
+      description: |
+        Шаг 10.19c. Тело не нужно. Сервис создаёт собственную пару ключей для роутера (ed25519 для RouterOS 7, RSA-3072
+        для 6; закрытый ключ — шифрованным в `PC_ADMIN_ROUTER_KEY_DIR`), входит администратором по паролю из реестра и
+        создаёт группу `pcadmin` (права `ssh,read,write`) и пользователя `pcadmin` со случайным паролем, который нигде не
+        сохраняется. Открытый ключ загружается только командами RouterOS (`/file`, `/user ssh-keys import`), без
+        SFTP/SCP. Затем **новое** SSH-подключение по ключу: только после успеха роутер записывается в реестр как «вход
+        по ключу», а сохранённый пароль администратора стирается (`PC_ADMIN_ROUTER_ERASE_PASSWORD_AFTER_KEY=true`; на
+        самом роутере пароль администратора не меняется). Не вышло — созданное на роутере удаляется, реестр не меняется
+        (`502 access_login_failed`). Нужны ключ шифрования и каталог ключей (`503 router_keys_not_configured`),
+        известная версия RouterOS (сначала проверка роутера), защита записи.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Доступ установлен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/access/install:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: getRoutersInstallBatch
+      summary: Состояние последней пачки установки доступа
+      description: Идёт ли пачка установки доступа по ключу и чем закончилась последняя (`kind=install`).
+      responses:
+        "200":
+          description: Состояние пачки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      tags: [routers]
+      operationId: installRoutersAccess
+      summary: Установить доступ по ключу нескольким роутерам (пачка, запись)
+      description: |
+        До 10 `ids`. Роутеры обрабатываются по одному; пачка **останавливается на первом сбое** (остальные не
+        трогаются, `stopped_reason=install_failed`). Роутеры с уже установленным доступом, на паузе, без пароля и
+        опрошенные слишком недавно пропускаются сразу. Пока идёт любая пачка — `409 batch_in_progress`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterBatchRequest"
+      responses:
+        "202":
+          description: Пачка принята.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterBatchAccepted"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+
+  /v1/routers/{router_id}/access/restrict-ssh:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: restrictRouterSsh
+      summary: Ограничить SSH роутера адресами сервиса с таймером отката (запись)
+      description: |
+        Шаг 10.19c. Нужны установленный доступ по ключу, `PC_ADMIN_ROUTER_SOURCE_ADDRS` и слово `confirm=restrict-ssh`.
+        До записи проверяется, что адрес, с которого сервис подключён, входит в список источников
+        (`409 write_refused_source_not_allowed`, `…_source_unknown`). Порядок: запомнить прежнее значение `address` у
+        сервиса `ssh` → на роутере создать разовое задание `pcadmin-revert` (через `PC_ADMIN_ROUTER_REVERT_TIMEOUT`,
+        по умолчанию 5 минут, вернуть прежний адрес и удалить себя) → `/ip service set ssh address=<источники>` → новое
+        подключение по ключу. Ответ `pending_confirmation` с `restrict_until`: пока не вызван `…/confirm`, роутер сам
+        снимет ограничение. Не вышло проверочное подключение — `502 restrict_login_failed` (откат сработает сам).
+        Доступно только роли `admin` панели. `dry_run=true` выполняет только проверки.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterRestrictRequest"
+      responses:
+        "200":
+          description: Ограничение выставлено и ждёт подтверждения (или сухой прогон).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/access/restrict-ssh/confirm:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: confirmRouterSsh
+      summary: Подтвердить ограничение SSH (снять таймер отката)
+      description: |
+        Шаг 10.19c. Снимает на роутере задание `pcadmin-revert`: ограничение остаётся. Задание уже сработало (прежний
+        адрес возвращён) — `409 write_refused_revert_happened`, состояние ограничения в реестре сбрасывается. Ограничение
+        уже подтверждено — `already_applied`. Минимальный интервал между обращениями на это действие не действует (срок
+        отката идёт). Доступно только роли `admin` панели.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Итог подтверждения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
 
 components:
   securitySchemes:
@@ -3321,6 +4143,23 @@ components:
       schema:
         type: string
         format: uuid
+
+    Section:
+      name: section
+      in: path
+      required: true
+      description: Раздел данных роутера.
+      schema:
+        $ref: "#/components/schemas/RouterSectionName"
+    SnapshotID:
+      name: snapshot_id
+      in: path
+      required: true
+      description: Номер версии конфигурации.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
 
     ClientQuery:
       name: q
@@ -3451,6 +4290,28 @@ components:
             status: 500
             code: internal
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    RouterWriteFailed:
+      description: |
+        Запись на роутер не выполнена или не подтверждена. Код `code`: `snapshot_failed` (снимок конфигурации «до» не
+        получен или не сохранён — на роутере ничего не менялось), `router_command_failed` (роутер отверг команду или
+        ответил ошибкой), `verify_failed` (команда выполнена, но проверка не подтвердила результат — посмотреть
+        состояние на роутере), `access_login_failed` (после установки доступа вход по ключу не удался; созданное на
+        роутере удалено, реестр не менялся), `restrict_login_failed` (после ограничения SSH вход по ключу не удался;
+        роутер сам снимет ограничение по таймеру), либо SSH-коды (`ssh_unreachable`, `ssh_auth_failed`,
+        `host_key_mismatch`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Снимок конфигурации до изменения не получен
+            status: 502
+            code: snapshot_failed
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     ForbiddenByGuard:
       description: Действие запрещено защитой сервиса (`forbidden_by_guard`).
       headers:
@@ -3538,8 +4399,14 @@ components:
       description: |
         Конфликт состояния. Код `code`: `router_paused` (роутер на паузе — снимается сменой учётных данных или принятием
         отпечатка), `duplicate_router` (такая пара адрес+порт уже есть), `check_in_progress` (проверка этого роутера
-        уже идёт), `collect_in_progress` (сбор с этого роутера уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
-        другим телом, нет ожидающего отпечатка).
+        уже идёт), `collect_in_progress` (сбор с этого роутера уже идёт), `refresh_in_progress` (обновление данных, снятие
+        конфигурации или чтение журнала этого роутера уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
+        другим телом, нет ожидающего отпечатка). Отказ записи по проверке на роутере (шаг 10.19b/c; ничего не менялось) —
+        `write_refused_<причина>`: `not_found` (нет такой аренды, правила или сервиса), `conflict` (адрес, MAC или такое
+        правило уже есть иначе), `not_owned` (правило без метки сервиса — чужое), `not_configured` (нечего подтверждать или
+        не заданы источники), `source_unknown` (не определён адрес, с которого сервис подключён), `source_not_allowed`
+        (этого адреса нет в `PC_ADMIN_ROUTER_SOURCE_ADDRS`), `revert_pending` (ограничение SSH уже ждёт подтверждения),
+        `revert_happened` (таймер отката уже сработал), `already_installed` (доступ по ключу уже установлен).
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -3571,6 +4438,21 @@ components:
             status: 422
             code: validation_failed
             detail: "q: слишком короткая строка поиска"
+            request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
+    ConfigDiffTooLarge:
+      description: "Версии отличаются слишком сильно (больше 2000 строк различий), код `config_diff_too_large`."
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+          example:
+            type: about:blank
+            title: Различий слишком много
+            status: 422
+            code: config_diff_too_large
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
     SecretsNotConfigured:
       description: "Ключ шифрования паролей не задан (`secrets_not_configured`): операции с учётными данными недоступны."
@@ -5807,7 +6689,8 @@ components:
       required: [id, name, host, port, username, password_state, credentials_updated_at, legacy_ssh, state, paused_reason,
         host_key_fingerprint, host_key_pending, last_attempt_at, last_ok_at, last_error_code, last_error_detail, identity,
         board_name, model, ros_version, uptime_seconds, clients_count, active_clients_count, neighbors_count,
-        last_collected_at, collect_result, created_at, updated_at]
+        last_collected_at, collect_result, read_only, access_mode, access_fingerprint, restrict_ssh, restrict_until,
+        created_at, updated_at]
       properties:
         id:
           type: string
@@ -5899,12 +6782,146 @@ components:
           type: [string, "null"]
           x-go-type: "*string"
           description: Итог последнего прогона сбора — `ok`, `partial`, `failed`; `null` — сборов не было.
+        read_only:
+          type: boolean
+          description: |
+            Роутер защищён от записи (шаг 10.19b). По умолчанию `true`: запись разрешена, только когда включён режим
+            `PC_ADMIN_ROUTER_WRITE_MODE=all` **и** у роутера `read_only=false`.
+        access_mode:
+          type: string
+          description: Чем сервис входит на роутер — `password` (учётная запись из реестра) или `key` (свой ключ, шаг 10.19c).
+        access_fingerprint:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Отпечаток открытого ключа сервиса на роутере (`SHA256:…`); `null` — доступ по ключу не установлен.
+        restrict_ssh:
+          type: string
+          description: Ограничение SSH адресами сервиса — `none`, `pending` (ждёт подтверждения, роутер сам снимет по таймеру) или `confirmed`.
+        restrict_until:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: До какого времени роутер сам вернёт прежний адрес SSH, пока `restrict_ssh=pending`.
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    RouterDhcpLeaseRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          description: "`make_static`, `add`, `disable`, `enable` или `delete`."
+        lease_id:
+          type: string
+          pattern: "^\\*[0-9A-Fa-f]{1,8}$"
+          description: Номер аренды на роутере вида `*1A` (для всех действий, кроме `add`).
+        address:
+          type: string
+          description: IPv4-адрес аренды (только `add`).
+        mac_address:
+          type: string
+          description: MAC-адрес вида `AA:BB:CC:DD:EE:FF` (только `add`).
+        server:
+          type: string
+          maxLength: 32
+          description: Имя DHCP-сервера на роутере (только `add`).
+        dry_run:
+          type: boolean
+          default: false
+          description: Только проверить на роутере, ничего не писать.
+    RouterNatForwardRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          description: "`add`, `disable`, `enable` или `delete`."
+        rule_id:
+          type: string
+          pattern: "^\\*[0-9A-Fa-f]{1,8}$"
+          description: Номер правила вида `*1A` (для всех действий, кроме `add`).
+        protocol:
+          type: string
+          description: "`tcp` или `udp` (только `add`)."
+        dst_port:
+          type: string
+          description: Внешний порт «8080» или диапазон «8000-8010», до 100 портов (только `add`).
+        to_address:
+          type: string
+          description: Частный IPv4-адрес назначения (только `add`).
+        to_port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Порт назначения; 0 или нет — тот же (только `add`).
+        in_interface:
+          type: string
+          maxLength: 32
+          description: Имя входящего интерфейса на роутере; нет — любой (только `add`).
+        dry_run:
+          type: boolean
+          default: false
+    RouterDisableServicesRequest:
+      type: object
+      required: [services]
+      properties:
+        services:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: string
+          description: Подмножество `telnet`, `ftp`, `www`, `api`, `api-ssl`.
+        dry_run:
+          type: boolean
+          default: false
+    RouterRestrictRequest:
+      type: object
+      required: [confirm]
+      properties:
+        confirm:
+          type: string
+          description: Слово подтверждения — `restrict-ssh`.
+        dry_run:
+          type: boolean
+          default: false
+    RouterWriteResult:
+      type: object
+      required: [status, router]
+      properties:
+        status:
+          type: string
+          description: "`applied`, `already_applied`, `dry_run` или `pending_confirmation` (ограничение SSH ждёт подтверждения)."
+        object_id:
+          type: string
+          description: Номер созданного объекта на роутере (`add`), если роутер его сообщил.
+        items:
+          type: object
+          additionalProperties:
+            type: string
+          description: Итог по каждому сервису (`applied`, `already_applied`, `absent`) — только у отключения сервисов.
+        key_type:
+          type: string
+          description: Тип установленного ключа (`ed25519` или `rsa`) — только у установки доступа.
+        fingerprint:
+          type: string
+          description: Отпечаток открытого ключа (`SHA256:…`) — только у установки доступа.
+        password_erased:
+          type: boolean
+          description: Пароль администратора в реестре стёрт — только у установки доступа.
+        restrict_until:
+          type: string
+          format: date-time
+          description: До какого времени роутер сам вернёт прежний адрес SSH — только у ограничения SSH.
+        prior_ssh_address:
+          type: string
+          description: Прежнее значение `address` у сервиса ssh (его вернёт таймер) — только у ограничения SSH.
+        router:
+          $ref: "#/components/schemas/Router"
     RouterList:
       type: object
       required: [items]
@@ -5957,6 +6974,9 @@ components:
           maximum: 65535
         legacy_ssh:
           type: boolean
+        read_only:
+          type: boolean
+          description: "`false` — разрешить запись на этот роутер (при включённом режиме записи); `true` — защитить."
     RouterCredentials:
       type: object
       required: [password]
@@ -6044,13 +7064,17 @@ components:
         skipped_too_soon:
           type: integer
           minimum: 0
+        skipped_installed:
+          type: integer
+          minimum: 0
+          description: Только у пачки установки доступа — роутеры, где доступ по ключу уже установлен.
     RouterBatchStatus:
       type: object
       required: [running, total, checked, ok, failed, skipped, stopped_reason, started_at, finished_at]
       properties:
         kind:
           type: string
-          description: Вид пачки — `check` (проверка связи) или `collect` (сбор устройств).
+          description: Вид пачки — `check` (проверка связи), `collect` (сбор устройств) или `install` (установка доступа по ключу).
         running:
           type: boolean
         total:
@@ -6197,6 +7221,195 @@ components:
           type: [string, "null"]
           x-go-type: "*string"
           description: Отпечаток ключа хоста, если он запомнен этим сбором (TOFU) или не совпал с запомненным.
+    RouterSectionName:
+      type: string
+      description: |
+        Раздел данных: `interfaces`, `addresses`, `routes`, `dhcp`, `firewall_filter`, `firewall_nat`, `queues`, `dns`,
+        `system`, `users`, `services`. Другое значение — `400 validation_failed`.
+    RouterSectionOutcome:
+      type: object
+      required: [section, state, error_code]
+      properties:
+        section:
+          $ref: "#/components/schemas/RouterSectionName"
+        state:
+          type: string
+          description: "Итог раздела в этом обновлении: `ok` или `failed`."
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код ошибки (`timeout`, `output_too_large`, `command_failed`) при `failed`; прежние данные остаются.
+    RouterRefreshResult:
+      description: Итог сбора устройств (как у `collectRouter`) и итоги разделов.
+      allOf:
+        - $ref: "#/components/schemas/RouterCollectResult"
+        - type: object
+          required: [sections]
+          properties:
+            sections:
+              type: array
+              items:
+                $ref: "#/components/schemas/RouterSectionOutcome"
+    RouterSectionInfo:
+      type: object
+      required: [section, state, error_code, collected_at, data_at]
+      properties:
+        section:
+          $ref: "#/components/schemas/RouterSectionName"
+        state:
+          type: string
+          description: |
+            `ok` — последнее обновление раздела удалось; `stale` — не удалось, показаны данные прежнего удачного;
+            `failed` — данных нет.
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        collected_at:
+          type: string
+          format: date-time
+          description: Время последней попытки сбора раздела.
+        data_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Время последних удачных данных (`null` — данных нет).
+    RouterSectionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterSectionInfo"
+    RouterSectionData:
+      type: object
+      required: [section, state, error_code, collected_at, data_at, data]
+      description: |
+        `data` — объект «часть → значение». Таблицы — массивы строк (`interfaces.interfaces`, `addresses.addresses`,
+        `routes.routes`, `dhcp.servers|pools|networks`, `firewall_filter.rules`, `firewall_nat.rules`,
+        `queues.simple|tree`, `system.packages`, `users.users`, `services.services`); одиночные части — объект
+        «колонка → значение» (`dns.settings`, `system.identity|resource|health|routerboard|update`). Логические колонки
+        (`disabled`, `dynamic`, `running`, `active`) — `true`/`false`. `unavailable` — части, которых роутер не поддерживает
+        (нет пакета, другая версия); `truncated` — части, обрезанные пределом строк.
+      properties:
+        section:
+          $ref: "#/components/schemas/RouterSectionName"
+        state:
+          type: string
+          description: "`ok`, `stale` (данные прежнего удачного обновления) или `failed` (данных нет)."
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+        collected_at:
+          type: string
+          format: date-time
+        data_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        data:
+          type: object
+          additionalProperties: true
+          description: Пусто, если данных нет (`failed`).
+    RouterLog:
+      type: object
+      required: [lines, error_code, topics]
+      properties:
+        lines:
+          type: array
+          items:
+            type: string
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код отказа самой команды чтения журнала; строк тогда нет.
+        topics:
+          type: array
+          description: Темы, которые допустимы в фильтре.
+          items:
+            type: string
+    RouterConfigVersion:
+      type: object
+      required: [id, taken_at, last_checked_at, reason, size, sha256, ros_version]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Номер версии (растёт с каждой новой версией, общий для всех роутеров).
+        taken_at:
+          type: string
+          format: date-time
+        last_checked_at:
+          type: string
+          format: date-time
+          description: Когда конфигурация в последний раз совпала с этой версией.
+        reason:
+          type: string
+          description: "`manual` (по кнопке), `scheduled` (по расписанию) или `pre-change` (перед записью)."
+        size:
+          type: integer
+          minimum: 0
+          description: Размер текста в байтах.
+        sha256:
+          type: string
+          description: Хеш нормализованного текста (шестнадцатеричный).
+        ros_version:
+          type: [string, "null"]
+          x-go-type: "*string"
+    RouterConfigVersionList:
+      type: object
+      required: [items, keep]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterConfigVersion"
+        keep:
+          type: integer
+          description: Сколько последних версий хранится на роутер.
+    RouterConfigContent:
+      allOf:
+        - $ref: "#/components/schemas/RouterConfigVersion"
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: string
+    RouterConfigSnapshotResult:
+      type: object
+      description: |
+        `version` — версия, ставшая последней (новая или прежняя); поля нет, если конфигурация не получена.
+      required: [changed, error_code, state]
+      properties:
+        changed:
+          type: boolean
+          description: Получена новая версия (конфигурация отличается от последней).
+        error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код отказа команды экспорта (`output_too_large`, `command_failed`, `timeout`); версии тогда нет.
+        version:
+          $ref: "#/components/schemas/RouterConfigVersion"
+        state:
+          $ref: "#/components/schemas/RouterState"
+    RouterConfigDiff:
+      type: object
+      required: [from, to, added, removed, text]
+      properties:
+        from:
+          type: integer
+          format: int64
+        to:
+          type: integer
+          format: int64
+        added:
+          type: integer
+          minimum: 0
+        removed:
+          type: integer
+          minimum: 0
+        text:
+          type: string
     RouterCollectStatus:
       type: object
       required: [router_id, result, error_code, started_at, finished_at, snapshot_at, sources, clients, active_clients,

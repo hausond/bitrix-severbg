@@ -23,6 +23,8 @@ type CollectOutcome struct {
 	Run     domain.CollectRun
 	// SnapshotReplaced — снимок роутера в базе заменён этим сбором.
 	SnapshotReplaced bool
+	// Sections — итоги разделов данных (только у обновления): без данных, только имя, успех и код ошибки.
+	Sections []domain.RouterSectionSave
 }
 
 // Collect собирает устройства с роутера: один SSH-сеанс, команды только чтения. Защиты те же, что у Check
@@ -32,16 +34,34 @@ type CollectOutcome struct {
 // CollectOutcome.Run и в базе; таймаут подключения — *TimeoutError (итог тоже записан). Снимок заменяется, только
 // если все источники отработали.
 func (s *Service) Collect(ctx context.Context, who Who, id string) (CollectOutcome, error) {
+	return s.collect(ctx, who, id, false)
+}
+
+// Refresh — «обновить данные роутера» (шаг 10.19a): всё, что делает Collect, и в том же сеансе — разделы данных
+// (интерфейсы, адреса, маршруты, DHCP, firewall, очереди, DNS, система, пользователи, сервисы). Защиты те же; раздел,
+// который не удался, не мешает остальным и сохраняет прежние данные. Роутер занят другим сеансом — ErrRefreshInProgress.
+func (s *Service) Refresh(ctx context.Context, who Who, id string) (CollectOutcome, error) {
+	return s.collect(ctx, who, id, true)
+}
+
+func (s *Service) collect(ctx context.Context, who Who, id string, refresh bool) (CollectOutcome, error) {
 	if s.o.Collector == nil {
 		return CollectOutcome{}, ErrCollectDisabled
 	}
 	mu := s.lockFor(id)
 	if !mu.TryLock() {
+		if refresh {
+			return CollectOutcome{}, ErrRefreshInProgress
+		}
 		return CollectOutcome{}, ErrCollectInProgress
 	}
 	defer mu.Unlock()
 
-	p, err := s.prepare(ctx, who, id, domain.ActionRouterCollect)
+	action := domain.ActionRouterCollect
+	if refresh {
+		action = domain.ActionRouterRefresh
+	}
+	p, err := s.prepare(ctx, who, id, action)
 	if err != nil {
 		return CollectOutcome{}, err
 	}
@@ -49,13 +69,24 @@ func (s *Service) Collect(ctx context.Context, who Who, id string) (CollectOutco
 		return CollectOutcome{}, err
 	}
 	started := s.o.Now()
-	res, cerr := s.o.Collector.Collect(ctx, p.target())
+	var (
+		res  routeros.CollectResult
+		cerr error
+	)
+	if refresh {
+		res, cerr = s.o.Collector.Refresh(ctx, p.target())
+	} else {
+		res, cerr = s.o.Collector.Collect(ctx, p.target())
+	}
 	s.release()
 	finished := s.o.Now()
 
 	save, snapshotted := s.buildCollect(res, cerr, started, finished)
 	rec := p.rec
 	rec.Result, rec.Detail = domain.ResultOK, auditDetail(save.Run, save.Snapshot)
+	if refresh {
+		rec.Detail += "; " + sectionsDetail(save.Sections)
+	}
 	if save.Run.Result != domain.CollectOK {
 		rec.Result = domain.ResultError
 	}
@@ -70,9 +101,13 @@ func (s *Service) Collect(ctx context.Context, who Who, id string) (CollectOutco
 		label = run.ErrorCode
 	}
 	s.o.Metrics.Inc(metricCollects, label)
-	s.o.Logger.InfoContext(ctx, "сбор с роутера", "router_id", id, "result", run.Result, "clients", run.Clients,
+	msg := "сбор с роутера"
+	if refresh {
+		msg = "обновление данных роутера"
+	}
+	s.o.Logger.InfoContext(ctx, msg, "router_id", id, "result", run.Result, "clients", run.Clients,
 		"neighbors", run.Neighbors, "parse_skipped", run.ParseSkipped)
-	out := CollectOutcome{Router: router, Outcome: save.Outcome, Run: run, SnapshotReplaced: snapshotted}
+	out := CollectOutcome{Router: router, Outcome: save.Outcome, Run: run, SnapshotReplaced: snapshotted, Sections: save.Sections}
 	if cerr != nil && save.Outcome.ErrorCode == domain.RouterErrTimeout {
 		return out, &TimeoutError{Err: cerr}
 	}
@@ -83,7 +118,7 @@ func (s *Service) Collect(ctx context.Context, who Who, id string) (CollectOutco
 // заменяется); partial — часть источников упала; failed — подключение или вход не удались либо не отработал ни один
 // источник.
 func (s *Service) buildCollect(res routeros.CollectResult, cerr error, started, finished time.Time) (domain.RouterCollectSave, bool) {
-	save := domain.RouterCollectSave{Outcome: outcome(res.Result, cerr)}
+	save := domain.RouterCollectSave{Outcome: outcome(res.Result, cerr), Sections: res.Sections}
 	run := domain.CollectRun{StartedAt: started, FinishedAt: finished, Sources: res.Sources}
 	for _, src := range res.Sources {
 		run.ParseSkipped += src.ParseSkipped
@@ -129,6 +164,19 @@ func (s *Service) buildCollect(res routeros.CollectResult, cerr error, started, 
 	}
 	save.Run = run
 	return save, false
+}
+
+// sectionsDetail — числа по разделам для аудита: без названий данных и значений.
+func sectionsDetail(secs []domain.RouterSectionSave) string {
+	ok, failed := 0, 0
+	for _, sec := range secs {
+		if sec.OK {
+			ok++
+		} else {
+			failed++
+		}
+	}
+	return fmt.Sprintf("sections_ok=%d; sections_failed=%d", ok, failed)
 }
 
 // auditDetail — подробность записи аудита: итог и числа, без данных устройств и адресов.

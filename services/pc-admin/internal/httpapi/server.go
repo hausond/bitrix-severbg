@@ -87,6 +87,11 @@ type Store interface {
 	GetCollectRun(ctx context.Context, id string) (domain.CollectRun, error)
 	ListRouterClients(ctx context.Context, f store.ClientFilter) ([]store.ClientHit, error)
 	ListRouterNeighbors(ctx context.Context, id string) ([]domain.RouterNeighbor, error)
+	// Данные роутера как в Winbox (шаг 10.19a).
+	ListRouterSections(ctx context.Context, id string) ([]domain.RouterSection, error)
+	GetRouterSection(ctx context.Context, id, section string) (domain.RouterSection, error)
+	ListConfigSnapshots(ctx context.Context, id string) ([]domain.ConfigSnapshot, error)
+	GetConfigSnapshot(ctx context.Context, id string, sid int64) (domain.ConfigSnapshot, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).
@@ -150,14 +155,20 @@ type Options struct {
 	Bases Bases
 	// Routers — проверка связи с роутерами MikroTik (шаг 10.18a); nil — проверки отвечают 501 (реестр работает).
 	Routers Routers
+	// RouterWrite — запись на роутеры (шаг 10.19b/c); nil — запись отвечает 501.
+	RouterWrite RouterWriter
 	// RouterDefaultUser — логин роутера по умолчанию (PC_ADMIN_ROUTER_DEFAULT_USER); пусто — admin.
 	RouterDefaultUser string
 	// RouterCheckTimeout — срок одной проверки роутера целиком; 0 — 90 с.
 	RouterCheckTimeout time.Duration
 	// RouterCollectTimeout — срок одного сбора с роутера целиком; 0 — 150 с.
 	RouterCollectTimeout time.Duration
-	Info                 Info
-	Auth                 *bearer.Authenticator
+	// RouterRefreshTimeout — срок одного обновления данных роутера целиком (с разделами); 0 — 210 с.
+	RouterRefreshTimeout time.Duration
+	// RouterConfigKeep — сколько версий конфигурации хранится на роутер (для ответов API); 0 — 20.
+	RouterConfigKeep int
+	Info             Info
+	Auth             *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
@@ -206,6 +217,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.Routers == nil {
 		o.Routers = disabledRouters{}
+	}
+	if o.RouterWrite == nil {
+		o.RouterWrite = disabledRouterWriter{}
 	}
 	if o.Now == nil {
 		o.Now = time.Now

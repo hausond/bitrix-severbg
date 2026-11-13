@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bitrix-auto/services/pc-admin/internal/domain"
 )
 
 // Переменные окружения проверки роутеров MikroTik (шаг 10.18a).
@@ -21,6 +23,19 @@ const (
 	EnvRouterStoreHostnames = Prefix + "_ROUTER_STORE_HOSTNAMES"
 	EnvRouterMaxClients     = Prefix + "_ROUTER_MAX_CLIENTS"
 	EnvRouterActiveWindow   = Prefix + "_ROUTER_ACTIVE_WINDOW"
+
+	// Данные роутера «как в Winbox» (шаг 10.19a).
+	EnvRouterRefreshTimeout = Prefix + "_ROUTER_REFRESH_TIMEOUT"
+	EnvRouterObjectComments = Prefix + "_ROUTER_COLLECT_OBJECT_COMMENTS"
+	EnvRouterConfigKeep     = Prefix + "_ROUTER_CONFIG_KEEP"
+	EnvRouterConfigMaxBytes = Prefix + "_ROUTER_CONFIG_MAX_BYTES"
+
+	// Запись на роутеры и доступ по ключу (шаг 10.19b/c).
+	EnvRouterWriteMode     = Prefix + "_ROUTER_WRITE_MODE"
+	EnvRouterKeyDir        = Prefix + "_ROUTER_KEY_DIR"
+	EnvRouterEraseAfterKey = Prefix + "_ROUTER_ERASE_PASSWORD_AFTER_KEY"
+	EnvRouterRevertTimeout = Prefix + "_ROUTER_REVERT_TIMEOUT"
+	EnvRouterSourceAddrs   = Prefix + "_ROUTER_SOURCE_ADDRS"
 )
 
 // Значения по умолчанию и границы проверки роутеров. Минимальный интервал — защита от блокировки адреса на роутере
@@ -41,8 +56,19 @@ const (
 	MinRouterMaxClients         = 100
 	MaxRouterMaxClients         = 100000
 	DefaultRouterActiveWindow   = 15 * time.Minute
+
+	DefaultRouterRefreshTimeout = 120 * time.Second
+	DefaultRouterConfigKeep     = 20
+	MaxRouterConfigKeep         = 200
+	DefaultRouterConfigMaxBytes = 2 << 20
+	MinRouterConfigMaxBytes     = 64 << 10
+	MaxRouterConfigMaxBytes     = 16 << 20
 	MinRouterActiveWindow       = time.Minute
 	MaxRouterActiveWindow       = 24 * time.Hour
+
+	DefaultRouterRevertTimeout = 5 * time.Minute
+	MinRouterRevertTimeout     = time.Minute
+	MaxRouterRevertTimeout     = 30 * time.Minute
 )
 
 // Routers — настройки проверки роутеров.
@@ -64,6 +90,28 @@ type Routers struct {
 	MaxClients int
 	// ActiveWindow — как недавно DHCP-клиент должен быть виден, чтобы считаться активным по одной лишь аренде.
 	ActiveWindow time.Duration
+	// RefreshTimeout — весь сеанс обновления данных роутера с разделами (шаг 10.19a).
+	RefreshTimeout time.Duration
+	// ObjectComments — запрашивать comment у интерфейсов, правил firewall/NAT, очередей, адресов и маршрутов. По
+	// умолчанию нет: в комментариях бывают названия объектов и имена людей. У аренд DHCP, ARP, Wi-Fi и пользователей
+	// comment не запрашивается никогда.
+	ObjectComments bool
+	// ConfigKeep — сколько последних версий конфигурации хранить на роутер; ConfigMaxBytes — предел размера текста.
+	ConfigKeep     int
+	ConfigMaxBytes int
+
+	// Guard — защита записи на роутеры (PC_ADMIN_ROUTER_WRITE_MODE: off по умолчанию; all — только на эталоне и боевом
+	// сервере, проверяется вместе с ролью машины) и флаг read_only у каждого роутера.
+	Guard domain.Guard
+	// KeyDir — каталог закрытых ключей сервиса для роутеров (по одному на роутер, файл шифрован); пусто — доступ по
+	// ключу установить нельзя.
+	KeyDir string
+	// EraseAfterKey — стереть сохранённый пароль администратора после проверенного входа по ключу (по умолчанию да).
+	EraseAfterKey bool
+	// RevertTimeout — через сколько роутер сам вернёт прежний адрес SSH, если ограничение не подтверждено.
+	RevertTimeout time.Duration
+	// SourceAddrs — адреса сервиса, с которых разрешён SSH после ограничения (IP или сети); пусто — ограничивать нельзя.
+	SourceAddrs []string
 }
 
 // LoadRouters читает настройки проверки роутеров. Ошибка называет параметр, но не значение.
@@ -81,6 +129,7 @@ func LoadRouters(getenv func(string) string) (Routers, error) {
 		{&r.SessionTimeout, EnvRouterSessionLimit, DefaultRouterSessionTimeout},
 		{&r.CollectTimeout, EnvRouterCollectTimeout, DefaultRouterCollectTimeout},
 		{&r.ActiveWindow, EnvRouterActiveWindow, DefaultRouterActiveWindow},
+		{&r.RefreshTimeout, EnvRouterRefreshTimeout, DefaultRouterRefreshTimeout},
 	} {
 		if *d.dst, err = durationEnv(getenv, d.name, d.def); err != nil {
 			return Routers{}, err
@@ -91,6 +140,41 @@ func LoadRouters(getenv func(string) string) (Routers, error) {
 	}
 	if r.MaxClients, err = intEnv(getenv, EnvRouterMaxClients, DefaultRouterMaxClients); err != nil {
 		return Routers{}, err
+	}
+	if r.ConfigKeep, err = intEnv(getenv, EnvRouterConfigKeep, DefaultRouterConfigKeep); err != nil {
+		return Routers{}, err
+	}
+	if r.ConfigMaxBytes, err = intEnv(getenv, EnvRouterConfigMaxBytes, DefaultRouterConfigMaxBytes); err != nil {
+		return Routers{}, err
+	}
+	if v := strings.TrimSpace(getenv(EnvRouterObjectComments)); v != "" {
+		b, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return Routers{}, fmt.Errorf("%s: ожидается true или false", EnvRouterObjectComments)
+		}
+		r.ObjectComments = b
+	}
+	mode, err := domain.ParseWriteMode(getenv(EnvRouterWriteMode))
+	if err != nil {
+		return Routers{}, fmt.Errorf("%s: %w", EnvRouterWriteMode, err)
+	}
+	if r.Guard, err = domain.NewGuard(mode); err != nil {
+		return Routers{}, fmt.Errorf("%s: %w", EnvRouterWriteMode, err)
+	}
+	r.KeyDir = strings.TrimSpace(getenv(EnvRouterKeyDir))
+	if r.RevertTimeout, err = durationEnv(getenv, EnvRouterRevertTimeout, DefaultRouterRevertTimeout); err != nil {
+		return Routers{}, err
+	}
+	r.EraseAfterKey = true
+	if v := strings.TrimSpace(getenv(EnvRouterEraseAfterKey)); v != "" {
+		b, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return Routers{}, fmt.Errorf("%s: ожидается true или false", EnvRouterEraseAfterKey)
+		}
+		r.EraseAfterKey = b
+	}
+	if r.SourceAddrs, err = domain.ParseSourceAddrs(getenv(EnvRouterSourceAddrs)); err != nil {
+		return Routers{}, fmt.Errorf("%s: %w", EnvRouterSourceAddrs, err)
 	}
 	r.StoreHostnames = true
 	if v := strings.TrimSpace(getenv(EnvRouterStoreHostnames)); v != "" {
@@ -120,10 +204,18 @@ func (r Routers) Validate() error {
 		return fmt.Errorf("%s: не меньше %s и не больше %s", EnvRouterSessionLimit, EnvRouterDialTimeout, maxRouterTimeout)
 	case r.CollectTimeout < r.DialTimeout || r.CollectTimeout > maxRouterTimeout:
 		return fmt.Errorf("%s: не меньше %s и не больше %s", EnvRouterCollectTimeout, EnvRouterDialTimeout, maxRouterTimeout)
+	case r.RefreshTimeout < r.DialTimeout || r.RefreshTimeout > maxRouterTimeout:
+		return fmt.Errorf("%s: не меньше %s и не больше %s", EnvRouterRefreshTimeout, EnvRouterDialTimeout, maxRouterTimeout)
+	case r.ConfigKeep < 1 || r.ConfigKeep > MaxRouterConfigKeep:
+		return fmt.Errorf("%s: ожидается число от 1 до %d", EnvRouterConfigKeep, MaxRouterConfigKeep)
+	case r.ConfigMaxBytes < MinRouterConfigMaxBytes || r.ConfigMaxBytes > MaxRouterConfigMaxBytes:
+		return fmt.Errorf("%s: ожидается число от %d до %d", EnvRouterConfigMaxBytes, MinRouterConfigMaxBytes, MaxRouterConfigMaxBytes)
 	case r.MaxClients < MinRouterMaxClients || r.MaxClients > MaxRouterMaxClients:
 		return fmt.Errorf("%s: ожидается число от %d до %d", EnvRouterMaxClients, MinRouterMaxClients, MaxRouterMaxClients)
 	case r.ActiveWindow < MinRouterActiveWindow || r.ActiveWindow > MaxRouterActiveWindow:
 		return fmt.Errorf("%s: от %s до %s", EnvRouterActiveWindow, MinRouterActiveWindow, MaxRouterActiveWindow)
+	case r.RevertTimeout < MinRouterRevertTimeout || r.RevertTimeout > MaxRouterRevertTimeout:
+		return fmt.Errorf("%s: от %s до %s", EnvRouterRevertTimeout, MinRouterRevertTimeout, MaxRouterRevertTimeout)
 	}
 	return nil
 }

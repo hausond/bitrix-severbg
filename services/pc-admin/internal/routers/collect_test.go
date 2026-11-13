@@ -28,6 +28,8 @@ type fakeCollector struct {
 	mu      sync.Mutex
 	targets []routeros.Target
 	fn      func(routeros.Target) (routeros.CollectResult, error)
+	// sections — разделы, которые вернёт Refresh.
+	sections []domain.RouterSectionSave
 }
 
 func (f *fakeCollector) Collect(_ context.Context, t routeros.Target) (routeros.CollectResult, error) {
@@ -36,6 +38,15 @@ func (f *fakeCollector) Collect(_ context.Context, t routeros.Target) (routeros.
 	fn := f.fn
 	f.mu.Unlock()
 	return fn(t)
+}
+
+// Refresh в тестах — тот же ответ, что у Collect (разделы подставляет refreshSections, если задан).
+func (f *fakeCollector) Refresh(ctx context.Context, t routeros.Target) (routeros.CollectResult, error) {
+	res, err := f.Collect(ctx, t)
+	if err == nil && f.sections != nil {
+		res.Sections = f.sections
+	}
+	return res, err
 }
 
 func (f *fakeCollector) calls() int {

@@ -55,12 +55,16 @@ type CollectResult struct {
 	Result
 	Raw     domain.RawSnapshot
 	Sources []domain.SourceReport
+	// Sections — разделы данных роутера (только у Refresh).
+	Sections []domain.RouterSectionSave
 }
 
 // Collector собирает данные с роутера. Реализация — Client. При ошибке подключения или сведений о роутере возвращает
 // *Error; ошибки отдельных источников — в Sources, не в error.
 type Collector interface {
 	Collect(ctx context.Context, t Target) (CollectResult, error)
+	// Refresh — тот же сеанс плюс разделы данных роутера (шаг 10.19a).
+	Refresh(ctx context.Context, t Target) (CollectResult, error)
 }
 
 var _ Collector = (*Client)(nil)
@@ -69,7 +73,21 @@ var _ Collector = (*Client)(nil)
 // одном сеансе. Общий срок — CollectTimeout, общий предел вывода — CollectMaxOutput. Источник, который упал, не
 // прерывает остальные; ошибка подключения, входа или сведений о роутере — ошибка всего сбора.
 func (c *Client) Collect(ctx context.Context, t Target) (CollectResult, error) {
-	sctx, cancel := context.WithTimeout(ctx, c.cfg.CollectTimeout)
+	return c.collect(ctx, t, false)
+}
+
+// Refresh: всё, что делает Collect, и в том же сеансе — разделы данных роутера (SectionSpecs). Раздел, который упал,
+// не прерывает остальные: он попадает в Sections с кодом ошибки. Срок — RefreshTimeout, предел вывода — RefreshMaxOutput.
+func (c *Client) Refresh(ctx context.Context, t Target) (CollectResult, error) {
+	return c.collect(ctx, t, true)
+}
+
+func (c *Client) collect(ctx context.Context, t Target, withSections bool) (CollectResult, error) {
+	timeout, budget := c.cfg.CollectTimeout, c.cfg.CollectMaxOutput
+	if withSections {
+		timeout, budget = c.cfg.RefreshTimeout, c.cfg.RefreshMaxOutput
+	}
+	sctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	var out CollectResult
@@ -85,7 +103,6 @@ func (c *Client) Collect(ctx context.Context, t Target) (CollectResult, error) {
 	if err := c.identify(sctx, client, &out.Result); err != nil {
 		return out, err
 	}
-	budget := c.cfg.CollectMaxOutput
 	for _, src := range SourceCommands {
 		rep := domain.SourceReport{Source: src.Source}
 		if sctx.Err() != nil {
@@ -106,6 +123,9 @@ func (c *Client) Collect(ctx context.Context, t Target) (CollectResult, error) {
 		rep.Status = domain.SourceOK
 		rep.Records, rep.ParseSkipped = parseSource(src.Source, text, &out.Raw)
 		out.Sources = append(out.Sources, rep)
+	}
+	if withSections {
+		out.Sections = c.collectSections(sctx, client, &budget)
 	}
 	return out, nil
 }
@@ -260,7 +280,7 @@ func splitRecords(text string) []record {
 
 var (
 	flagsRe  = regexp.MustCompile(`^[A-Za-z]{1,8}$`)
-	keyOnlyR = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]*$`)
+	keyOnlyR = regexp.MustCompile(`^\.?[A-Za-z][A-Za-z0-9._-]*$`)
 )
 
 // parseTerseLine разбирает строку terse: «[номер] [флаги] ключ=значение …». Значения в кавычках могут содержать

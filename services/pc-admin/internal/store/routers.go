@@ -22,6 +22,8 @@ var (
 	ErrRouterDuplicate = errors.New("роутер с таким адресом и портом уже есть")
 	// ErrNoPendingHostKey — у роутера нет ожидающего принятия отпечатка ключа.
 	ErrNoPendingHostKey = errors.New("у роутера нет ожидающего принятия отпечатка ключа")
+	// ErrNoRouterAccess — у роутера нет доступа по ключу.
+	ErrNoRouterAccess = errors.New("у роутера нет доступа по ключу")
 	// ErrFingerprintMismatch — присланный отпечаток не совпал с предъявленным роутером.
 	ErrFingerprintMismatch = errors.New("отпечаток не совпал с предъявленным роутером")
 )
@@ -29,11 +31,13 @@ var (
 // Пароль роутера (routers.password_enc) — шифрованное значение «v1:…» (secretbox, как пароль машины). Открытый
 // пароль читает только RouterPassword — в момент SSH-входа; в domain.Router пароля нет.
 
-const routerSelect = `SELECT id, name, host, port, username, password_enc IS NOT NULL, credentials_updated_at,
+const routerSelect = `SELECT routers.id, name, host, port, routers.username, password_enc IS NOT NULL, credentials_updated_at,
 	host_key_fingerprint, host_key_pending, legacy_ssh, state, paused_reason, last_attempt_at, last_ok_at,
 	last_error_code, last_error_detail, identity, board_name, model, ros_version, uptime_seconds, created_at, updated_at,
-	COALESCE(c.clients, 0), COALESCE(c.active_clients, 0), COALESCE(c.neighbors, 0), c.finished_at, c.result
-	FROM routers LEFT JOIN router_collect_runs c ON c.router_id = routers.id`
+	COALESCE(c.clients, 0), COALESCE(c.active_clients, 0), COALESCE(c.neighbors, 0), c.finished_at, c.result,
+	read_only, a.username, a.key_type, a.fingerprint, a.installed_at, a.restrict_state, a.restrict_until
+	FROM routers LEFT JOIN router_collect_runs c ON c.router_id = routers.id
+	LEFT JOIN router_access a ON a.router_id = routers.id`
 
 func scanRouter(row rowScanner) (domain.Router, error) {
 	var (
@@ -44,13 +48,32 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 		uptime                                                     sql.NullInt64
 		created, updated                                           string
 		collectedAt, collectResult                                 sql.NullString
+		readOnly                                                   int
+		accUser, accType, accFP, accAt, accState, accUntil         sql.NullString
 	)
 	if err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Port, &r.Username, &pwSet, &credAt, &fp, &pending, &legacy, &r.State,
 		&paused, &attempt, &okAt, &errCode, &errDt, &identity, &board, &model, &ver, &uptime, &created, &updated,
-		&r.ClientsCount, &r.ActiveClientsCount, &r.NeighborsCount, &collectedAt, &collectResult); err != nil {
+		&r.ClientsCount, &r.ActiveClientsCount, &r.NeighborsCount, &collectedAt, &collectResult,
+		&readOnly, &accUser, &accType, &accFP, &accAt, &accState, &accUntil); err != nil {
 		return domain.Router{}, err
 	}
-	r.PasswordSet, r.LegacySSH = pwSet == 1, legacy == 1
+	r.PasswordSet, r.LegacySSH, r.ReadOnly = pwSet == 1, legacy == 1, readOnly == 1
+	if accUser.Valid {
+		acc := domain.RouterAccess{Username: accUser.String, KeyType: accType.String, Fingerprint: accFP.String, RestrictState: accState.String}
+		t, perr := time.Parse(time.RFC3339Nano, accAt.String)
+		if perr != nil {
+			return domain.Router{}, fmt.Errorf("чтение роутера: время установки доступа: %w", perr)
+		}
+		acc.InstalledAt = t
+		if accUntil.Valid {
+			u, perr := time.Parse(time.RFC3339Nano, accUntil.String)
+			if perr != nil {
+				return domain.Router{}, fmt.Errorf("чтение роутера: срок ограничения: %w", perr)
+			}
+			acc.RestrictUntil = &u
+		}
+		r.Access = &acc
+	}
 	r.HostKeyFingerprint, r.HostKeyPending, r.PausedReason = fp.String, pending.String, paused.String
 	r.LastErrorCode, r.LastErrorDetail = errCode.String, errDt.String
 	r.CollectResult = collectResult.String
@@ -234,6 +257,9 @@ func (s *Store) UpdateRouter(ctx context.Context, id string, p domain.RouterPatc
 		if p.LegacySSH != nil {
 			add("legacy_ssh", boolInt(*p.LegacySSH))
 		}
+		if p.ReadOnly != nil {
+			add("read_only", boolInt(*p.ReadOnly))
+		}
 		if moved {
 			sets = append(sets, "host_key_fingerprint = NULL", "host_key_pending = NULL")
 			if cur.State == domain.RouterPaused && cur.PausedReason == domain.RouterPauseHostKeyMismatch {
@@ -315,6 +341,11 @@ func (s *Store) SetRouterCredentials(ctx context.Context, id string, username *s
 		sets, args := credentialsSQL(cur, username, pw != nil, enc, now)
 		args = append(args, id)
 		if _, err := tx.ExecContext(ctx, "UPDATE routers SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
+			return fmt.Errorf("учётные данные роутера: %w", err)
+		}
+		// Новые учётные данные администратора означают возврат ко входу по паролю: доступ по ключу снимается
+		// (закрытый ключ остаётся в каталоге ключей до следующей установки).
+		if _, err := tx.ExecContext(ctx, "DELETE FROM router_access WHERE router_id = ?", id); err != nil {
 			return fmt.Errorf("учётные данные роутера: %w", err)
 		}
 		if err := appendAudit(ctx, tx, a, id, now); err != nil {

@@ -27,6 +27,12 @@ type Routers interface {
 	Collect(ctx context.Context, who routers.Who, id string) (routers.CollectOutcome, error)
 	StartCollectBatch(ctx context.Context, who routers.Who, ids []string) (routers.BatchAccepted, error)
 	CollectBatchStatus() routers.BatchStatus
+	// Данные роутера как в Winbox, только чтение (шаг 10.19a).
+	Refresh(ctx context.Context, who routers.Who, id string) (routers.CollectOutcome, error)
+	StartRefreshBatch(ctx context.Context, who routers.Who, ids []string) (routers.BatchAccepted, error)
+	RefreshBatchStatus() routers.BatchStatus
+	SnapshotConfig(ctx context.Context, who routers.Who, id, reason string) (routers.ConfigOutcome, error)
+	ViewLog(ctx context.Context, who routers.Who, id string, req domain.LogRequest) (routers.LogOutcome, error)
 }
 
 // disabledRouters — проверка роутеров не подключена: реестр работает, проверки отвечают 501.
@@ -51,6 +57,24 @@ func (disabledRouters) StartCollectBatch(context.Context, routers.Who, []string)
 }
 
 func (disabledRouters) CollectBatchStatus() routers.BatchStatus { return routers.BatchStatus{} }
+
+func (disabledRouters) Refresh(context.Context, routers.Who, string) (routers.CollectOutcome, error) {
+	return routers.CollectOutcome{}, notImplemented("обновление данных роутеров не подключено")
+}
+
+func (disabledRouters) StartRefreshBatch(context.Context, routers.Who, []string) (routers.BatchAccepted, error) {
+	return routers.BatchAccepted{}, notImplemented("обновление данных роутеров не подключено")
+}
+
+func (disabledRouters) RefreshBatchStatus() routers.BatchStatus { return routers.BatchStatus{} }
+
+func (disabledRouters) SnapshotConfig(context.Context, routers.Who, string, string) (routers.ConfigOutcome, error) {
+	return routers.ConfigOutcome{}, notImplemented("снятие конфигурации роутеров не подключено")
+}
+
+func (disabledRouters) ViewLog(context.Context, routers.Who, string, domain.LogRequest) (routers.LogOutcome, error) {
+	return routers.LogOutcome{}, notImplemented("чтение журнала роутеров не подключено")
+}
 
 // defaultRouterCheckTimeout — срок одной проверки роутера вместе с очередью: сеанс SSH до 30 с, запас на ожидание
 // общего предела параллельности.
@@ -217,7 +241,7 @@ func (s *Server) UpdateRouter(ctx context.Context, req gen.UpdateRouterRequestOb
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
 	patch, err := domain.NormalizeRouterPatch(domain.RouterPatch{Name: req.Body.Name, Host: req.Body.Host,
-		Port: req.Body.Port, LegacySSH: req.Body.LegacySsh})
+		Port: req.Body.Port, LegacySSH: req.Body.LegacySsh, ReadOnly: req.Body.ReadOnly})
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +268,10 @@ func routerPatchedFields(p domain.RouterPatch) string {
 		if f.set {
 			out += " " + f.name
 		}
+	}
+	if p.ReadOnly != nil {
+		// Значение — не секрет, а смена защиты записи: нужна в журнале.
+		out += " read_only=" + strconv.FormatBool(*p.ReadOnly)
 	}
 	return out
 }
@@ -489,6 +517,16 @@ func toRouter(r domain.Router) gen.Router {
 	}
 	if r.PasswordSet {
 		out.PasswordState = pwStateSet
+	}
+	out.ReadOnly = r.ReadOnly
+	out.AccessMode, out.RestrictSsh = domain.AuthPwd, domain.RestrictNone
+	if a := r.Access; a != nil {
+		out.AccessMode = domain.AuthKey
+		out.AccessFingerprint = optString(a.Fingerprint)
+		if a.RestrictState != "" {
+			out.RestrictSsh = a.RestrictState
+		}
+		out.RestrictUntil = formatOptTime(a.RestrictUntil)
 	}
 	if r.UptimeSeconds != nil {
 		u := int(*r.UptimeSeconds)

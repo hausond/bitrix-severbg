@@ -18,8 +18,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"bitrix-auto/services/pc-admin/internal/domain"
 	"bitrix-auto/services/pc-admin/internal/metrics"
+	"bitrix-auto/services/pc-admin/internal/routerkeys"
 	"bitrix-auto/services/pc-admin/internal/routeros"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
@@ -34,6 +37,8 @@ var (
 	ErrCheckInProgress = errors.New("проверка этого роутера уже идёт")
 	// ErrCollectInProgress — сеанс сбора с этого роутера уже идёт.
 	ErrCollectInProgress = errors.New("сбор с этого роутера уже идёт")
+	// ErrRefreshInProgress — с этим роутером уже идёт сеанс (обновление данных, снятие конфигурации или чтение журнала).
+	ErrRefreshInProgress = errors.New("с этим роутером уже идёт сеанс")
 	// ErrBatchRunning — пачка (проверок или сбора) уже идёт.
 	ErrBatchRunning = errors.New("пачка уже идёт")
 	// ErrCollectDisabled — сбор не настроен (нет исполнителя).
@@ -73,6 +78,12 @@ type Store interface {
 	MarkRouterAttempt(ctx context.Context, id string, now time.Time) error
 	SaveRouterCheck(ctx context.Context, id string, o domain.RouterCheckOutcome, now time.Time, a domain.AuditRecord) (domain.Router, error)
 	SaveRouterCollect(ctx context.Context, id string, c domain.RouterCollectSave, now time.Time, a domain.AuditRecord) (domain.Router, domain.CollectRun, error)
+	SaveRouterConfig(ctx context.Context, id string, o domain.RouterCheckOutcome, cfg *domain.ConfigSave, now time.Time, a domain.AuditRecord) (domain.Router, *domain.ConfigSnapshot, error)
+	// Запись на роутеры (шаг 10.19b/c).
+	SaveRouterSnapshot(ctx context.Context, id string, cfg domain.ConfigSave, now time.Time) (*domain.ConfigSnapshot, error)
+	SaveRouterAccess(ctx context.Context, id string, acc domain.RouterAccess, erasePassword bool, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	SetRouterRestrict(ctx context.Context, id, state string, until *time.Time, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
 }
 
 // Who — кто запросил проверку (для аудита).
@@ -84,6 +95,21 @@ type Options struct {
 	Checker routeros.Checker
 	// Collector — сбор устройств (шаг 10.18b); nil — сбор недоступен (Collect и пачка сбора отказывают).
 	Collector routeros.Collector
+	// Tools — экспорт конфигурации и журнал по запросу (шаг 10.19a); nil — эти действия недоступны.
+	Tools routeros.Tools
+	// Writer — запись на роутеры (шаг 10.19b/c); nil — запись недоступна (ErrWriteDisabled).
+	Writer routeros.Writer
+	// Keys — закрытые ключи сервиса для роутеров; nil или недоступны — доступ по ключу установить нельзя.
+	Keys KeyStore
+	// Guard — защита записи: PC_ADMIN_ROUTER_WRITE_MODE и флаг read_only роутера.
+	Guard domain.Guard
+	// EraseAfterKey — стереть пароль администратора после проверенного входа по ключу.
+	EraseAfterKey bool
+	// RevertTimeout — срок таймера отката ограничения SSH; SourceAddrs — адреса сервиса (IP или сети).
+	RevertTimeout time.Duration
+	SourceAddrs   []string
+	// ConfigKeep — сколько версий конфигурации хранить на роутер (0 — domain.DefaultConfigKeep).
+	ConfigKeep int
 	// StoreHostnames — хранить имена хостов из DHCP; false — имя не сохраняется и не отдаётся.
 	StoreHostnames bool
 	// MaxClients — предел устройств на роутер (0 — domain.DefaultMaxRouterClients).
@@ -100,7 +126,10 @@ type Options struct {
 	Now func() time.Time
 }
 
-const metricChecks = "pc_admin_router_checks_total"
+const (
+	metricChecks  = "pc_admin_router_checks_total"
+	metricActions = "pc_admin_router_actions_total"
+)
 
 // Service — проверка связи с роутерами. Безопасен для горутин.
 type Service struct {
@@ -131,6 +160,7 @@ func New(o Options) (*Service, error) {
 		o.Now = time.Now
 	}
 	o.Metrics.Counter(metricChecks, "Проверки связи с роутерами по коду результата.", "result")
+	o.Metrics.Counter(metricActions, "Действия по запросу над роутерами (конфигурация, журнал) по итогу.", "action", "result")
 	o.Metrics.Counter(metricCollects, "Сборы устройств с роутеров по итогу (ok, partial) или коду ошибки.", "result")
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{o: o, sem: make(chan struct{}, o.Concurrency), ctx: ctx, cancel: cancel}, nil
@@ -192,11 +222,23 @@ func (s *Service) Check(ctx context.Context, who Who, id string) (Result, error)
 type prepared struct {
 	router domain.Router
 	pw     domain.Secret
+	// signer — закрытый ключ сервиса, если у роутера установлен доступ по ключу (тогда пароль не используется).
+	signer ssh.Signer
 	rec    domain.AuditRecord
 	now    time.Time
 }
 
 func (p prepared) target() routeros.Target {
+	t := routeros.Target{Host: p.router.Host, Port: p.router.Port, Username: p.router.Username,
+		Password: p.pw.Reveal(), HostKeySHA256: p.router.HostKeyFingerprint, Legacy: p.router.LegacySSH}
+	if p.signer != nil {
+		t.Username, t.Password, t.Signer = p.router.Access.Username, "", p.signer
+	}
+	return t
+}
+
+// passwordTarget — вход администратором по паролю из реестра (даже если установлен доступ по ключу).
+func (p prepared) passwordTarget() routeros.Target {
 	return routeros.Target{Host: p.router.Host, Port: p.router.Port, Username: p.router.Username,
 		Password: p.pw.Reveal(), HostKeySHA256: p.router.HostKeyFingerprint, Legacy: p.router.LegacySSH}
 }
@@ -206,25 +248,51 @@ func (p prepared) target() routeros.Target {
 // записывается до подключения: даже оборванная попытка учитывается интервалом. Вызывающий держит замок роутера.
 // Отказ — до подключения: к роутеру ничего не отправлялось.
 func (s *Service) prepare(ctx context.Context, who Who, id, action string) (prepared, error) {
+	return s.prepareWith(ctx, who, id, action, false)
+}
+
+// usable — у роутера есть чем входить: пароль в реестре или установленный доступ по ключу.
+func usable(r domain.Router) bool {
+	if r.Access != nil {
+		return true
+	}
+	return r.State != domain.RouterNoPass && r.PasswordSet
+}
+
+// prepareWith — prepare; skipInterval отключает проверку минимального интервала (подтверждение ограничения SSH:
+// срок отката идёт, а вход по ключу не рискует блокировкой адреса). Остальные защиты действуют.
+func (s *Service) prepareWith(ctx context.Context, who Who, id, action string, skipInterval bool) (prepared, error) {
 	r, err := s.o.Store.GetRouter(ctx, id)
 	if err != nil {
 		return prepared{}, err
 	}
 	switch {
-	case r.State == domain.RouterNoPass || !r.PasswordSet:
+	case !usable(r):
 		return prepared{}, ErrNoPassword
 	case r.State == domain.RouterPaused:
 		return prepared{}, ErrPaused
 	}
 	now := s.o.Now()
-	if r.LastAttemptAt != nil {
+	if r.LastAttemptAt != nil && !skipInterval {
 		if elapsed := now.Sub(*r.LastAttemptAt); elapsed < s.o.MinInterval {
 			return prepared{}, &TooSoonError{RetryAfter: s.o.MinInterval - elapsed}
 		}
 	}
 	rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, RequestID: who.RequestID, Action: action, MachineID: id}
 
-	pw, err := s.o.Store.RouterPassword(ctx, id)
+	var (
+		pw     domain.Secret
+		signer ssh.Signer
+	)
+	if r.Access != nil {
+		if s.o.Keys == nil {
+			err = routerkeys.ErrNotConfigured
+		} else {
+			signer, err = s.o.Keys.Load(id)
+		}
+	} else {
+		pw, err = s.o.Store.RouterPassword(ctx, id)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrRouterNotFound) {
 			return prepared{}, err
@@ -238,7 +306,7 @@ func (s *Service) prepare(ctx context.Context, who Who, id, action string) (prep
 	if err := s.o.Store.MarkRouterAttempt(ctx, id, now); err != nil {
 		return prepared{}, err
 	}
-	return prepared{router: r, pw: pw, rec: rec, now: now}, nil
+	return prepared{router: r, pw: pw, signer: signer, rec: rec, now: now}, nil
 }
 
 // save записывает итог и аудит; пишется независимо от отмены запроса.
