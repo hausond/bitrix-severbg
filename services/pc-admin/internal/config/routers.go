@@ -27,6 +27,7 @@ const (
 	// Данные роутера «как в Winbox» (шаг 10.19a).
 	EnvRouterRefreshTimeout = Prefix + "_ROUTER_REFRESH_TIMEOUT"
 	EnvRouterObjectComments = Prefix + "_ROUTER_COLLECT_OBJECT_COMMENTS"
+	EnvRouterLeaseComments  = Prefix + "_ROUTER_COLLECT_LEASE_COMMENTS"
 	EnvRouterConfigKeep     = Prefix + "_ROUTER_CONFIG_KEEP"
 	EnvRouterConfigMaxBytes = Prefix + "_ROUTER_CONFIG_MAX_BYTES"
 
@@ -96,6 +97,9 @@ type Routers struct {
 	// умолчанию нет: в комментариях бывают названия объектов и имена людей. У аренд DHCP, ARP, Wi-Fi и пользователей
 	// comment не запрашивается никогда.
 	ObjectComments bool
+	// LeaseComments — читать comment аренд DHCP и подставлять его в имя устройства (по умолчанию да; работает, только
+	// пока включён StoreHostnames: название может содержать ФИО). Комментарии ARP, Wi-Fi и пользователей не читаются никогда.
+	LeaseComments bool
 	// ConfigKeep — сколько последних версий конфигурации хранить на роутер; ConfigMaxBytes — предел размера текста.
 	ConfigKeep     int
 	ConfigMaxBytes int
@@ -153,6 +157,14 @@ func LoadRouters(getenv func(string) string) (Routers, error) {
 			return Routers{}, fmt.Errorf("%s: ожидается true или false", EnvRouterObjectComments)
 		}
 		r.ObjectComments = b
+	}
+	r.LeaseComments = true
+	if v := strings.TrimSpace(getenv(EnvRouterLeaseComments)); v != "" {
+		b, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return Routers{}, fmt.Errorf("%s: ожидается true или false", EnvRouterLeaseComments)
+		}
+		r.LeaseComments = b
 	}
 	mode, err := domain.ParseWriteMode(getenv(EnvRouterWriteMode))
 	if err != nil {

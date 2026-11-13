@@ -326,8 +326,8 @@ const (
 
 // Способы входа сервиса на роутер.
 const (
-	AuthPwd      = "password"
-	AuthKey      = "key"
+	AuthPwd = "password"
+	AuthKey = "key"
 )
 
 // RouterAccess — доступ сервиса к роутеру по ключу (после install-access). Закрытый ключ лежит в каталоге ключей

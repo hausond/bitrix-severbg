@@ -105,7 +105,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	rosClient := routeros.New(routeros.Config{DialTimeout: cfg.Routers.DialTimeout, CmdTimeout: cfg.Routers.CmdTimeout,
 		SessionTimeout: cfg.Routers.SessionTimeout, CollectTimeout: cfg.Routers.CollectTimeout,
 		RefreshTimeout: cfg.Routers.RefreshTimeout, ExportMaxBytes: cfg.Routers.ConfigMaxBytes,
-		ObjectComments: cfg.Routers.ObjectComments})
+		ObjectComments: cfg.Routers.ObjectComments,
+		LeaseComments:  cfg.Routers.LeaseComments && cfg.Routers.StoreHostnames})
 	// Запись на роутеры (шаг 10.19b/c): режим PC_ADMIN_ROUTER_WRITE_MODE (off по умолчанию) и флаг read_only у роутера.
 	// Закрытые ключи сервиса — в каталоге PC_ADMIN_ROUTER_KEY_DIR, шифрованные тем же ключом, что пароли.
 	rtr, err := routers.New(routers.Options{Store: st, Checker: rosClient, Collector: rosClient, Tools: rosClient,

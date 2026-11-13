@@ -82,7 +82,9 @@ type RawLease struct {
 	Address  string
 	MAC      string
 	Hostname string
-	Status   string
+	// Comment — comment аренды (название устройства из Winbox); пусто, если не запрашивался или не задан.
+	Comment string
+	Status  string
 	// LastSeenRaw — поле last-seen как есть («3s», «never»).
 	LastSeenRaw string
 	// LastSeenSecs — сколько секунд назад клиент был виден; nil — не разобрано или «never».
@@ -384,7 +386,12 @@ func buildClient(a *clientAcc, o MergeOptions) RouterClient {
 		c.DHCPDynamic = a.lease.Dynamic
 		c.LastSeenRouter = a.lease.LastSeenRaw
 		if o.StoreHostnames {
-			c.Hostname = SanitizeRouterText(a.lease.Hostname)
+			// Название из комментария аренды важнее host-name, который сообщает само устройство.
+			if name := SanitizeRouterText(a.lease.Comment); name != "" {
+				c.Hostname = name
+			} else {
+				c.Hostname = SanitizeRouterText(a.lease.Hostname)
+			}
 		}
 	}
 	if a.arp != nil {

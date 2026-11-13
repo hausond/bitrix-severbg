@@ -233,3 +233,23 @@ func TestClientCursor(t *testing.T) {
 		t.Fatal("мусорный курсор принят")
 	}
 }
+
+// Название из комментария аренды заменяет host-name; без комментария остаётся host-name; при StoreHostnames=false — пусто.
+func TestMergeLeaseCommentIsName(t *testing.T) {
+	raw := RawSnapshot{Leases: []RawLease{
+		{MAC: "AA:BB:CC:00:00:01", Hostname: "device-example", Comment: "Кв. 15 Подъезд 2", Status: "bound"},
+		{MAC: "AA:BB:CC:00:00:02", Hostname: "phone-example", Status: "bound"},
+	}}
+	snap := merge(raw, MergeOptions{StoreHostnames: true})
+	a, _ := byMAC(snap, "AA:BB:CC:00:00:01")
+	b, _ := byMAC(snap, "AA:BB:CC:00:00:02")
+	if a.Hostname != "Кв. 15 Подъезд 2" || b.Hostname != "phone-example" {
+		t.Fatalf("имена: %q, %q", a.Hostname, b.Hostname)
+	}
+	snap = merge(raw, MergeOptions{StoreHostnames: false})
+	for _, c := range snap.Clients {
+		if c.Hostname != "" {
+			t.Fatal("название сохранено при StoreHostnames=false")
+		}
+	}
+}

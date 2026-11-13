@@ -110,6 +110,9 @@ type Config struct {
 	// (PC_ADMIN_ROUTER_COLLECT_OBJECT_COMMENTS; по умолчанию нет). Комментарии аренд, ARP, Wi-Fi и пользователей не
 	// запрашиваются никогда.
 	ObjectComments bool
+	// LeaseComments — запрашивать comment у аренд DHCP (PC_ADMIN_ROUTER_COLLECT_LEASE_COMMENTS): название устройства из
+	// Winbox. Комментарии ARP, Wi-Fi и пользователей не запрашиваются никогда.
+	LeaseComments bool
 	// Dial — подмена установки соединения (тесты); nil — net.Dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }

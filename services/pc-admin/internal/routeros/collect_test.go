@@ -336,3 +336,50 @@ func TestRouterFailureClassification(t *testing.T) {
 		}
 	}
 }
+
+// Комментарий аренды — название устройства из Winbox: запрашивается только при LeaseComments, остальные comment — никогда.
+func TestCollectLeaseComments(t *testing.T) {
+	cmds := sourcesFor(true)
+	if cmds[0].Source != domain.SourceDHCP || cmds[0].Cmds[0] != cmdDHCPComment || cmds[0].Cmds[1] != cmdDHCP {
+		t.Fatalf("команды аренд при LeaseComments: %v", cmds[0].Cmds)
+	}
+	for _, s := range cmds[1:] {
+		for _, c := range s.Cmds {
+			if strings.Contains(c, "comment") {
+				t.Fatalf("comment запрошен не у аренд: %q", c)
+			}
+		}
+	}
+	if off := sourcesFor(false); strings.Contains(strings.Join(off[0].Cmds, " "), "comment") {
+		t.Fatal("LeaseComments выключен, а comment запрошен")
+	}
+
+	const named = "Кв. 15 Подъезд 2"
+	dhcp := `0 D address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 host-name=laptop-example comment="` + named + `" status=bound last-seen=3s
+1 address=192.0.2.11 mac-address=AA:BB:CC:00:00:02 host-name=phone-example status=bound last-seen=5s
+`
+	out := collectOutputs(dhcp, "", "", "")
+	out[cmdDHCPComment] = sshxtest.Reply{Stdout: []byte(dhcp)}
+	res, rec, _ := collectOK(t, out, func(c *Config) { c.LeaseComments = true })
+	if len(res.Raw.Leases) != 2 || res.Raw.Leases[0].Comment != named || res.Raw.Leases[1].Comment != "" {
+		t.Fatalf("комментарии аренд: %+v", res.Raw.Leases)
+	}
+	if res.Raw.Leases[0].Hostname != "laptop-example" {
+		t.Fatalf("host-name потерян: %+v", res.Raw.Leases[0])
+	}
+	asked := false
+	for _, c := range rec.commands() {
+		asked = asked || c == cmdDHCPComment
+	}
+	if !asked {
+		t.Fatal("команда с comment не выполнялась")
+	}
+
+	// Роутер не принял колонку — запасной вариант без comment, источник не падает.
+	out = collectOutputs(dhcp, "", "", "")
+	out[cmdDHCPComment] = sshxtest.Reply{Stderr: []byte("failure: unknown parameter"), Exit: 1}
+	res, _, _ = collectOK(t, out, func(c *Config) { c.LeaseComments = true })
+	if s := sourceByName(res, domain.SourceDHCP); s.Status != domain.SourceOK {
+		t.Fatalf("источник DHCP при отказе от comment: %+v", s)
+	}
+}

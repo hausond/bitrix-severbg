@@ -15,10 +15,13 @@ import (
 )
 
 // Команды сбора устройств (шаг 10.18b). Как и команды проверки связи — константы без параметров, только print. Список
-// колонок задан явно (proplist): поле comment не запрашивается и на сервис не приходит. Форматы вывода RouterOS 6 и 7
+// колонок задан явно (proplist): поле comment не запрашивается и на сервис не приходит — кроме аренд DHCP при
+// PC_ADMIN_ROUTER_COLLECT_LEASE_COMMENTS=true (название устройства, которое в Winbox вписано в комментарий аренды). Форматы вывода RouterOS 6 и 7
 // отличаются мелочами — разбор терпим к обоим, но каждый вариант команды помечен «проверить на живом роутере».
 const (
 	cmdDHCP = "/ip dhcp-server lease print terse without-paging proplist=address,mac-address,host-name,status,last-seen,dynamic,disabled"
+	// cmdDHCPComment — то же с comment аренды; при отказе роутера пробуется cmdDHCP.
+	cmdDHCPComment = "/ip dhcp-server lease print terse without-paging proplist=address,mac-address,host-name,comment,status,last-seen,dynamic,disabled"
 
 	// ARP: колонка status есть не во всех версиях — при отказе команды пробуем вариант без неё.
 	cmdARP      = "/ip arp print terse without-paging proplist=address,mac-address,interface,status,complete,invalid,dynamic,disabled"
@@ -34,14 +37,31 @@ const (
 
 // SourceCommands — команды источников сбора в порядке выполнения: для каждого источника список вариантов (следующий
 // пробуется, только если предыдущий отвергнут роутером).
-var SourceCommands = []struct {
-	Source string
-	Cmds   []string
-}{
+var SourceCommands = sourceSpecs{
 	{domain.SourceDHCP, []string{cmdDHCP}},
 	{domain.SourceARP, []string{cmdARP, cmdARPPlain}},
 	{domain.SourceBridge, []string{cmdBridge, cmdBridgePlain}},
 	{domain.SourceNeighbor, []string{cmdNeighbor, cmdNeighborPlain}},
+}
+
+type sourceSpecs []struct {
+	Source string
+	Cmds   []string
+}
+
+// sourcesFor — команды источников с учётом настроек: при leaseComments у аренд DHCP первым пробуется вариант с comment.
+func sourcesFor(leaseComments bool) sourceSpecs {
+	if !leaseComments {
+		return SourceCommands
+	}
+	out := make(sourceSpecs, len(SourceCommands))
+	copy(out, SourceCommands)
+	for i := range out {
+		if out[i].Source == domain.SourceDHCP {
+			out[i].Cmds = append([]string{cmdDHCPComment}, out[i].Cmds...)
+		}
+	}
+	return out
 }
 
 // Значения по умолчанию для сбора.
@@ -103,7 +123,7 @@ func (c *Client) collect(ctx context.Context, t Target, withSections bool) (Coll
 	if err := c.identify(sctx, client, &out.Result); err != nil {
 		return out, err
 	}
-	for _, src := range SourceCommands {
+	for _, src := range sourcesFor(c.cfg.LeaseComments) {
 		rep := domain.SourceReport{Source: src.Source}
 		if sctx.Err() != nil {
 			rep.Status, rep.ErrorCode = domain.SourceFailed, string(CodeTimeout)
@@ -122,6 +142,12 @@ func (c *Client) collect(ctx context.Context, t Target, withSections bool) (Coll
 		}
 		rep.Status = domain.SourceOK
 		rep.Records, rep.ParseSkipped = parseSource(src.Source, text, &out.Raw)
+		if src.Source == domain.SourceDHCP && !c.cfg.LeaseComments {
+			// Комментарии не запрашивались; если роутер всё же вернул их, они не сохраняются.
+			for i := range out.Raw.Leases {
+				out.Raw.Leases[i].Comment = ""
+			}
+		}
 		out.Sources = append(out.Sources, rep)
 	}
 	if withSections {
@@ -436,6 +462,7 @@ func parseLease(r record) (domain.RawLease, bool) {
 		MAC:      mac,
 		Address:  validIP(r.kv["address"]),
 		Hostname: r.kv["host-name"],
+		Comment:  r.kv["comment"],
 		Status:   r.kv["status"],
 		Dynamic:  r.yes("dynamic", 'D'),
 		Disabled: r.yes("disabled", 'X'),

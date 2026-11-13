@@ -7484,7 +7484,7 @@ components:
         hostname:
           type: [string, "null"]
           x-go-type: "*string"
-          description: Имя хоста из DHCP (недоверенная строка из сети; бывают ФИО). `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
+          description: Название устройства — комментарий аренды DHCP из Winbox (если задан и `PC_ADMIN_ROUTER_COLLECT_LEASE_COMMENTS` не выключен), иначе имя хоста из DHCP. Недоверенная строка из сети; бывают ФИО. `null`, если `PC_ADMIN_ROUTER_STORE_HOSTNAMES=false`.
         dhcp_status:
           type: [string, "null"]
           x-go-type: "*string"

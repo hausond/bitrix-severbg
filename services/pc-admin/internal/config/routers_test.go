@@ -216,3 +216,18 @@ func TestLoadRouters_WriteAllNeedsRole(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRouters_LeaseComments(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || !c.Routers.LeaseComments {
+		t.Fatalf("по умолчанию комментарии аренд читаются: %v %+v", err, c.Routers.LeaseComments)
+	}
+	c, err = Load(env(map[string]string{EnvRouterLeaseComments: "false"}))
+	if err != nil || c.Routers.LeaseComments {
+		t.Fatalf("false: %v %+v", err, c.Routers.LeaseComments)
+	}
+	if _, err = Load(env(map[string]string{EnvRouterLeaseComments: "возможно"})); err == nil ||
+		!strings.Contains(err.Error(), EnvRouterLeaseComments) {
+		t.Fatalf("неверное значение: %v", err)
+	}
+}
