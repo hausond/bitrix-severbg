@@ -1785,7 +1785,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
     <div class="panel" id="pc-rt-devpanel" style="margin-top:18px">
         <h2 class="sec" id="pc-rt-dev-title">Подключённые устройства</h2>
         <div class="toolbar">
-          <input type="search" id="pc-rt-devq" maxlength="64" placeholder="MAC (от 4 символов), начало IP или имя хоста" style="max-width:340px">
+          <input type="search" id="pc-rt-devq" maxlength="64" placeholder="MAC (от 4 символов), начало IP или название устройства" style="max-width:340px">
           <button class="sm" id="pc-rt-devfind">Найти устройство</button>
           <button class="sec sm" id="pc-rt-devclear">Сбросить</button>
           <select id="pc-rt-devsrc" title="Источник">
@@ -1812,7 +1812,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <div class="tablebox">
           <table>
             <thead id="pc-rt-dev-head"></thead>
-            <tbody id="pc-rt-dev-body"><tr><td class="empty">Нажмите «Устройства» у роутера или найдите устройство по MAC, IP или имени хоста среди всех роутеров.</td></tr></tbody>
+            <tbody id="pc-rt-dev-body"><tr><td class="empty">Нажмите «Устройства» у роутера или найдите устройство по MAC, IP или названию среди всех роутеров.</td></tr></tbody>
           </table>
         </div>
         <div class="toolbar"><button class="sec sm" id="pc-rt-devmore" style="display:none">Показать ещё</button></div>
@@ -5027,7 +5027,7 @@ function devRow(c,withRouter){
 }
 
 function devHeadClients(withRouter){
-  const names=(withRouter?['Роутер']:[]).concat(['MAC','IP','Имя хоста','Порт','Источники','Активность','Видели','Впервые']);
+  const names=(withRouter?['Роутер']:[]).concat(['MAC','IP','Название','Порт','Источники','Активность','Видели','Впервые']);
   devCells(rtEl('pc-rt-dev-head'),names);
   return names.length;
 }
@@ -5184,7 +5184,7 @@ function rtDevInit(){
       DEV.mode='';
       rtEl('pc-rt-dev-title').textContent='Подключённые устройства';
       devCells(rtEl('pc-rt-dev-head'),[]);
-      devEmpty('Нажмите «Устройства» у роутера или найдите устройство по MAC, IP или имени хоста среди всех роутеров.',8);
+      devEmpty('Нажмите «Устройства» у роутера или найдите устройство по MAC, IP или названию среди всех роутеров.',8);
     }
   });
   ['pc-rt-devsrc','pc-rt-devact','pc-rt-devlocal'].forEach(id=>rtEl(id).addEventListener('change',()=>rtDevShowTab(DEV.tab)));
