@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from typing import Any
@@ -16,16 +17,23 @@ import httpx
 
 _ACTOR_UNSAFE = re.compile(r"[^A-Za-z0-9_.@-]")
 
+# httpx на уровне INFO пишет в журнал полный адрес запроса вместе со строкой запроса. В строке поиска устройств
+# бывают MAC, IP и имена хостов (ПДн), в журнал они попадать не должны.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 class PcAdminError(Exception):
     """pc-admin недоступен или ответил ошибкой. Текст — без секретов."""
 
-    def __init__(self, status: int, code: str, title: str, detail: str = "") -> None:
+    def __init__(self, status: int, code: str, title: str, detail: str = "", retry_after: str = "") -> None:
         super().__init__(title)
         self.status = status
         self.code = code
         self.title = title
         self.detail = detail or title
+        # Retry-After из ответа pc-admin (секунды) — для 429: через сколько можно повторить.
+        self.retry_after = retry_after
 
 
 def actor_name(login: str) -> str:
@@ -72,10 +80,12 @@ class PcAdminAdapter:
         idempotency_action: str = "",
         request_id: str | None = None,
         timeout: float | None = None,
+        text: bool = False,
     ) -> Any:
         """Выполняет запрос. Ответ — разобранный JSON (None для 204). Ошибка — PcAdminError.
 
         timeout — свой срок запроса (медленные опросы брандмауэра и команды записи над службами); пусто — общий.
+        text — ответ отдаётся строкой, без разбора JSON (скачивание текста конфигурации).
         """
         if not self.configured:
             raise PcAdminError(
@@ -96,7 +106,7 @@ class PcAdminAdapter:
             resp = self._send(method, path, headers, params, json, content, timeout)
         except httpx.HTTPError:
             raise PcAdminError(502, "upstream_unavailable", "Сервис pc-admin недоступен") from None
-        return self._parse(resp)
+        return self._parse(resp, text)
 
     def _send(
         self,
@@ -121,8 +131,10 @@ class PcAdminAdapter:
             return client.request(method, path, **kwargs)
 
     @staticmethod
-    def _parse(resp: httpx.Response) -> Any:
+    def _parse(resp: httpx.Response, text: bool = False) -> Any:
         if resp.status_code < 400:
+            if text:
+                return resp.text
             return resp.json() if resp.content else None
         try:
             body = resp.json()
@@ -137,4 +149,7 @@ class PcAdminAdapter:
         if status == 401:
             # Токен панели не принят сервисом: для пользователя это не «нужно войти», а сбой связки.
             raise PcAdminError(502, "pc_admin_auth_failed", "Сервис pc-admin не принял токен панели")
-        raise PcAdminError(status, code, title, detail)
+        retry_after = resp.headers.get("Retry-After", "").strip()
+        if not retry_after.isdigit():
+            retry_after = ""
+        raise PcAdminError(status, code, title, detail, retry_after)

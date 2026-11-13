@@ -60,6 +60,13 @@ class Settings(BaseSettings):
     video_access_token: str = Field(default="", alias="PANEL_VIDEO_ACCESS_TOKEN")
     video_access_timeout: float = Field(default=10.0, alias="PANEL_VIDEO_ACCESS_TIMEOUT", ge=1.0, le=120.0)
 
+    # Платформа «КТО-ТАМ» (коды доступа, жильцы; панели подключены к ней по SIP — SIP не трогаем).
+    # Пусто — раздел «КТО-ТАМ» недоступен.
+    ktotam_url: str = Field(default="https://kto-tam.com", alias="PANEL_KTOTAM_URL")
+    ktotam_login: str = Field(default="", alias="PANEL_KTOTAM_LOGIN")
+    ktotam_password: str = Field(default="", alias="PANEL_KTOTAM_PASSWORD")
+    ktotam_timeout: float = Field(default=30.0, alias="PANEL_KTOTAM_TIMEOUT", ge=1.0, le=120.0)
+
     # Сервис администрирования ПК (pc-admin). Токен пуст — раздел «Администрирование ПК» отвечает 503.
     pc_admin_url: str = Field(default="http://127.0.0.1:8087", alias="PANEL_PC_ADMIN_URL")
     pc_admin_token: str = Field(default="", alias="PANEL_PC_ADMIN_TOKEN")
@@ -85,6 +92,9 @@ class Settings(BaseSettings):
     # показываются в шапке UI и в /v1/status.
     build_version: str = Field(default="dev", alias="PANEL_BUILD_VERSION")
     build_date: str = Field(default="", alias="PANEL_BUILD_DATE")
+
+    # Баннер окружения в шапке UI (например «ТЕСТОВАЯ ПАНЕЛЬ»); пусто — баннера нет.
+    env_banner: str = Field(default="", alias="PANEL_ENV_BANNER")
 
     @field_validator("log_level")
     @classmethod

@@ -21,6 +21,9 @@ import (
 	"bitrix-auto/services/pc-admin/internal/onecupdate"
 	"bitrix-auto/services/pc-admin/internal/poller"
 	"bitrix-auto/services/pc-admin/internal/remote"
+	"bitrix-auto/services/pc-admin/internal/routerkeys"
+	"bitrix-auto/services/pc-admin/internal/routeros"
+	"bitrix-auto/services/pc-admin/internal/routers"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
 )
@@ -98,9 +101,32 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer stopUpdater()
 
+	// Проверка роутеров MikroTik (шаг 10.18a): только чтение, один вход и три команды print на роутер.
+	rosClient := routeros.New(routeros.Config{DialTimeout: cfg.Routers.DialTimeout, CmdTimeout: cfg.Routers.CmdTimeout,
+		SessionTimeout: cfg.Routers.SessionTimeout, CollectTimeout: cfg.Routers.CollectTimeout,
+		RefreshTimeout: cfg.Routers.RefreshTimeout, ExportMaxBytes: cfg.Routers.ConfigMaxBytes,
+		ObjectComments: cfg.Routers.ObjectComments,
+		LeaseComments:  cfg.Routers.LeaseComments && cfg.Routers.StoreHostnames})
+	// Запись на роутеры (шаг 10.19b/c): режим PC_ADMIN_ROUTER_WRITE_MODE (off по умолчанию) и флаг read_only у роутера.
+	// Закрытые ключи сервиса — в каталоге PC_ADMIN_ROUTER_KEY_DIR, шифрованные тем же ключом, что пароли.
+	rtr, err := routers.New(routers.Options{Store: st, Checker: rosClient, Collector: rosClient, Tools: rosClient,
+		Writer: rosClient, Keys: routerkeys.New(cfg.Routers.KeyDir, cfg.Secrets), Guard: cfg.Routers.Guard,
+		EraseAfterKey: cfg.Routers.EraseAfterKey, RevertTimeout: cfg.Routers.RevertTimeout, SourceAddrs: cfg.Routers.SourceAddrs,
+		ConfigKeep:     cfg.Routers.ConfigKeep,
+		StoreHostnames: cfg.Routers.StoreHostnames, MaxClients: cfg.Routers.MaxClients, ActiveWindow: cfg.Routers.ActiveWindow,
+		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log})
+	if err != nil {
+		return err
+	}
+	defer rtr.Close()
+
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
-		LastTick: lastTick, Metrics: reg, Logger: log,
+		Routers: rtr, RouterWrite: rtr, RouterDefaultUser: cfg.Routers.DefaultUser,
+		RouterCheckTimeout:   cfg.Routers.SessionTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
+		RouterCollectTimeout: cfg.Routers.CollectTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
+		RouterRefreshTimeout: cfg.Routers.RefreshTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
+		LastTick:             lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
 		return err

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"bitrix-auto/libs/go/problem"
 	"bitrix-auto/libs/go/reqid"
@@ -60,6 +61,8 @@ type spec struct {
 	code   problem.Code
 	title  string
 	detail string
+	// retryAfter — значение заголовка Retry-After в секундах (429); 0 — заголовка нет.
+	retryAfter int
 }
 
 // classify сопоставляет ошибку ответу по стандарту §6.4. Detail — без секретов и
@@ -77,6 +80,9 @@ func classify(err error) spec {
 		bf *onecbases.FailedError
 	)
 	if sp, ok := classifyRemote(err); ok {
+		return sp
+	}
+	if sp, ok := classifyRouter(err); ok {
 		return sp
 	}
 	switch {
@@ -211,6 +217,9 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if sp.status == http.StatusInternalServerError {
 		s.log.ErrorContext(r.Context(), "внутренняя ошибка", "request_id", reqid.FromContext(r.Context()),
 			"operation", operationOf(r), "err", err.Error())
+	}
+	if sp.retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(sp.retryAfter))
 	}
 	problem.Write(w, r, problem.Details{Title: sp.title, Status: sp.status, Code: sp.code, Detail: sp.detail})
 }

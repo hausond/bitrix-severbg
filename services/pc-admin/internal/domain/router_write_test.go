@@ -1,0 +1,237 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// Символы, которые в значения команд RouterOS не допускаются ни в каком поле.
+var writeBadChars = []string{"\"", "'", ";", "$", "[", "]", "{", "}", "\\", "=", " ", "\t", "\n", "\r", "`", "|", "&", "<", ">", "(", ")", "\x00"}
+
+func isField(err error, field string) bool {
+	var fe *FieldError
+	return errors.As(err, &fe) && fe.Field == field
+}
+
+func TestDHCPLeaseValidate(t *testing.T) {
+	good := []DHCPLeaseRequest{
+		{Action: LeaseMakeStatic, LeaseID: "*1A"},
+		{Action: LeaseDisable, LeaseID: "*0"},
+		{Action: LeaseEnable, LeaseID: "*FFFFFFFF"},
+		{Action: LeaseDelete, LeaseID: "*a1b2"},
+		{Action: LeaseAdd, Address: "192.168.88.10", MAC: "aa-bb-cc-dd-ee-ff", Server: "dhcp1", DryRun: true},
+	}
+	for _, r := range good {
+		if _, err := r.Validate(); err != nil {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	out, _ := DHCPLeaseRequest{Action: LeaseAdd, Address: "192.168.88.10", MAC: "aa:bb:cc:dd:ee:ff", Server: "dhcp1"}.Validate()
+	if out.MAC != "AA:BB:CC:DD:EE:FF" {
+		t.Errorf("MAC не приведён к верхнему регистру: %q", out.MAC)
+	}
+	bad := map[string]DHCPLeaseRequest{
+		"без действия":               {LeaseID: "*1A"},
+		"неизвестное действие":       {Action: "wipe", LeaseID: "*1A"},
+		"номер без звёздочки":        {Action: LeaseDelete, LeaseID: "1A"},
+		"номер длиннее":              {Action: LeaseDelete, LeaseID: "*123456789"},
+		"номер пустой":               {Action: LeaseDelete},
+		"лишний адрес у delete":      {Action: LeaseDelete, LeaseID: "*1A", Address: "192.168.1.1"},
+		"add с номером":              {Action: LeaseAdd, LeaseID: "*1A", Address: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
+		"add без адреса":             {Action: LeaseAdd, MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
+		"add нулевой адрес":          {Action: LeaseAdd, Address: "0.0.0.0", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
+		"add широковещательный":      {Action: LeaseAdd, Address: "255.255.255.255", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
+		"add IPv6":                   {Action: LeaseAdd, Address: "fe80::1", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
+		"add MAC короткий":           {Action: LeaseAdd, Address: "192.168.1.1", MAC: "AA:BB:CC", Server: "d"},
+		"add MAC с мусором":          {Action: LeaseAdd, Address: "192.168.1.1", MAC: "ZZ:BB:CC:DD:EE:FF", Server: "d"},
+		"add без сервера":            {Action: LeaseAdd, Address: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:FF"},
+		"add сервер слишком длинный": {Action: LeaseAdd, Address: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:FF", Server: strings.Repeat("a", 33)},
+	}
+	for name, r := range bad {
+		if _, err := r.Validate(); err == nil {
+			t.Errorf("%s: запрос принят", name)
+		}
+	}
+	for _, c := range writeBadChars {
+		r := DHCPLeaseRequest{Action: LeaseAdd, Address: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:FF", Server: "a" + c + "b"}
+		if _, err := r.Validate(); err == nil {
+			t.Errorf("символ %q в имени сервера принят", c)
+		}
+		if _, err := (DHCPLeaseRequest{Action: LeaseDelete, LeaseID: "*1" + c}).Validate(); err == nil {
+			t.Errorf("символ %q в номере принят", c)
+		}
+	}
+}
+
+func TestParsePortRange(t *testing.T) {
+	for in, want := range map[string][2]int{"8080": {8080, 8080}, "1": {1, 1}, "65535": {65535, 65535}, "8000-8010": {8000, 8010}} {
+		f, to, err := ParsePortRange("dst_port", in)
+		if err != nil || f != want[0] || to != want[1] {
+			t.Errorf("%q: %d-%d, %v", in, f, to, err)
+		}
+	}
+	for _, in := range []string{"", "0", "65536", "-1", "80-", "-80", "90-80", "a", "80-90-100", "080", " 80", "80;", "8e1", "1-65536"} {
+		if _, _, err := ParsePortRange("dst_port", in); err == nil {
+			t.Errorf("%q принят", in)
+		}
+	}
+}
+
+func natAdd(from, to int, addr string) NATForwardRequest {
+	return NATForwardRequest{Action: NATAdd, Protocol: "tcp", DstPortFrom: from, DstPortTo: to, ToAddress: addr}
+}
+
+func TestNATForwardValidate(t *testing.T) {
+	const ssh = 52122
+	r, err := natAdd(8080, 8080, "192.168.88.10").Validate(ssh)
+	if err != nil || r.DstPortString() != "8080" {
+		t.Fatalf("простой проброс: %v %q", err, r.DstPortString())
+	}
+	r, err = NATForwardRequest{Action: NATAdd, Protocol: "udp", DstPortFrom: 5000, DstPortTo: 5010, ToAddress: "10.1.2.3", ToPort: 6000, InInterface: "ether1-wan"}.Validate(ssh)
+	if err != nil || r.DstPortString() != "5000-5010" {
+		t.Fatalf("диапазон: %v %q", err, r.DstPortString())
+	}
+	// Защищённые порты и порт SSH роутера — в одиночном порту и внутри диапазона.
+	for _, p := range []int{21, 22, 23, 80, 443, 8291, 8728, 8729, ssh} {
+		if _, err := natAdd(p, p, "192.168.1.2").Validate(ssh); !isField(err, "dst_port") {
+			t.Errorf("порт %d: %v", p, err)
+		}
+	}
+	if _, err := natAdd(8280, 8300, "192.168.1.2").Validate(ssh); !isField(err, "dst_port") {
+		t.Errorf("диапазон с портом 8291: %v", err)
+	}
+	if _, err := natAdd(1, 101, "192.168.1.2").Validate(ssh); !isField(err, "dst_port") {
+		t.Errorf("диапазон из 101 порта: %v", err)
+	}
+	if _, err := natAdd(1000, 1099, "192.168.1.2").Validate(ssh); err != nil {
+		t.Errorf("диапазон из 100 портов: %v", err)
+	}
+	for _, addr := range []string{"8.8.8.8", "169.254.1.1", "127.0.0.1", "0.0.0.0", "fe80::1", "", "192.168.1.2;x"} {
+		if _, err := natAdd(8080, 8080, addr).Validate(ssh); !isField(err, "to_address") {
+			t.Errorf("адрес %q: %v", addr, err)
+		}
+	}
+	for _, in := range []string{"a b", "a\"b", "a;b", "a$b", "a=b", strings.Repeat("a", 33)} {
+		req := natAdd(8080, 8080, "192.168.1.2")
+		req.InInterface = in
+		if _, err := req.Validate(ssh); !isField(err, "in_interface") {
+			t.Errorf("интерфейс %q: %v", in, err)
+		}
+	}
+	req := natAdd(8080, 8080, "192.168.1.2")
+	req.Protocol = "icmp"
+	if _, err := req.Validate(ssh); !isField(err, "protocol") {
+		t.Errorf("протокол icmp: %v", err)
+	}
+	req = natAdd(8080, 8080, "192.168.1.2")
+	req.ToPort = 70000
+	if _, err := req.Validate(ssh); !isField(err, "to_port") {
+		t.Errorf("порт назначения 70000: %v", err)
+	}
+	req = natAdd(8080, 8080, "192.168.1.2")
+	req.RuleID = "*1"
+	if _, err := req.Validate(ssh); !isField(err, "rule_id") {
+		t.Errorf("add с номером правила: %v", err)
+	}
+	// Действия над существующим правилом: нужен номер, параметры правила не задаются.
+	for _, a := range []string{NATDisable, NATEnable, NATDelete} {
+		if _, err := (NATForwardRequest{Action: a, RuleID: "*1F"}).Validate(ssh); err != nil {
+			t.Errorf("%s: %v", a, err)
+		}
+		if _, err := (NATForwardRequest{Action: a}).Validate(ssh); !isField(err, "rule_id") {
+			t.Errorf("%s без номера: %v", a, err)
+		}
+		if _, err := (NATForwardRequest{Action: a, RuleID: "*1F", ToAddress: "192.168.1.2"}).Validate(ssh); !isField(err, "action") {
+			t.Errorf("%s с параметрами: %v", a, err)
+		}
+	}
+	if _, err := (NATForwardRequest{Action: "flush"}).Validate(ssh); !isField(err, "action") {
+		t.Errorf("неизвестное действие: %v", err)
+	}
+}
+
+func TestNATLabelIsDeterministicAndDistinct(t *testing.T) {
+	a, _ := natAdd(8080, 8080, "192.168.1.2").Validate(22)
+	b, _ := natAdd(8080, 8080, "192.168.1.2").Validate(22)
+	c, _ := natAdd(8081, 8081, "192.168.1.2").Validate(22)
+	d, _ := NATForwardRequest{Action: NATAdd, Protocol: "udp", DstPortFrom: 8080, DstPortTo: 8080, ToAddress: "192.168.1.2"}.Validate(22)
+	if a.Label() != b.Label() {
+		t.Fatal("одинаковые параметры дают разные метки")
+	}
+	if a.Label() == c.Label() || a.Label() == d.Label() {
+		t.Fatal("разные параметры дают одну метку")
+	}
+	if !strings.HasPrefix(a.Label(), NATLabelPrefix) || len(a.Label()) != len(NATLabelPrefix)+8 {
+		t.Fatalf("вид метки: %q", a.Label())
+	}
+}
+
+func TestDisableServicesValidate(t *testing.T) {
+	r, err := DisableServicesRequest{Services: []string{"api-ssl", "telnet", "telnet", "ftp"}}.Validate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(r.Services, ",") != "telnet,ftp,api-ssl" {
+		t.Errorf("порядок и повторы: %v", r.Services)
+	}
+	for _, bad := range [][]string{nil, {}, {"ssh"}, {"winbox"}, {"telnet", "ssh"}, {"www-ssl"}, {"Telnet"}, {"telnet;"}, {""}} {
+		if _, err := (DisableServicesRequest{Services: bad}).Validate(); err == nil {
+			t.Errorf("%v принят", bad)
+		}
+	}
+}
+
+func TestParseSourceAddrs(t *testing.T) {
+	got, err := ParseSourceAddrs(" 203.0.113.7 , 198.51.100.9/24,203.0.113.7,")
+	if err != nil || strings.Join(got, "|") != "198.51.100.0/24|203.0.113.7" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, err := ParseSourceAddrs(""); err != nil || len(got) != 0 {
+		t.Fatalf("пустой список: %v %v", got, err)
+	}
+	for _, bad := range []string{"abc", "10.0.0.0/33", "::1", "10.0.0.1/24/8", "10.0.0.1;10.0.0.2", "10.0.0.1 10.0.0.2", "300.1.1.1"} {
+		if _, err := ParseSourceAddrs(bad); err == nil {
+			t.Errorf("%q принят", bad)
+		}
+	}
+	src := []string{"198.51.100.0/24", "203.0.113.7"}
+	for addr, want := range map[string]bool{"198.51.100.200": true, "203.0.113.7": true, "203.0.113.8": false, "198.51.101.1": false, "x": false, "": false} {
+		if AddrInSources(addr, src) != want {
+			t.Errorf("%q: ожидалось %v", addr, want)
+		}
+	}
+	if AddrInSources("203.0.113.7", nil) {
+		t.Error("пустой список источников пропустил адрес")
+	}
+}
+
+func TestGuardAllowRouterWrite(t *testing.T) {
+	off, _ := NewGuard(WriteOff)
+	all, _ := NewGuard(WriteAll)
+	var ge *GuardError
+	if err := off.AllowRouterWrite(Router{ReadOnly: false}); !errors.As(err, &ge) {
+		t.Errorf("режим off разрешил запись: %v", err)
+	}
+	if err := all.AllowRouterWrite(Router{ReadOnly: true}); !errors.As(err, &ge) {
+		t.Errorf("read_only разрешил запись: %v", err)
+	}
+	if err := all.AllowRouterWrite(Router{ReadOnly: false}); err != nil {
+		t.Errorf("режим all и роутер без read_only: %v", err)
+	}
+	var zero Guard
+	if err := zero.AllowRouterWrite(Router{}); err == nil {
+		t.Error("нулевая защита разрешила запись")
+	}
+}
+
+func TestRouterPatchReadOnly(t *testing.T) {
+	f := false
+	p, err := NormalizeRouterPatch(RouterPatch{ReadOnly: &f})
+	if err != nil || p.ReadOnly == nil || *p.ReadOnly {
+		t.Fatalf("read_only=false потерян: %+v %v", p, err)
+	}
+	if (RouterPatch{ReadOnly: &f}).IsEmpty() {
+		t.Fatal("правка одного read_only считается пустой")
+	}
+}

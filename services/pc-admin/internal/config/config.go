@@ -136,6 +136,8 @@ type Config struct {
 	Secrets *secretbox.Box
 	// OneC — эталон версий 1С на SMB-обменке (шаг 10.16a); не настроено — функция выключена.
 	OneC OneC
+	// Routers — проверка роутеров MikroTik (шаг 10.18a).
+	Routers Routers
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -187,12 +189,19 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.OneC, err = LoadOneC(getenv); err != nil {
 		return Config{}, err
 	}
+	if c.Routers, err = LoadRouters(getenv); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
 	c.DeployRole = deployrole.Load(getenv)
 	if err := CheckDeployRole(c.DeployRole.Role, c.Guard.Mode()); err != nil {
 		return Config{}, err
+	}
+	if c.Routers.Guard.Mode() == domain.WriteAll && !c.DeployRole.Role.AllowsLiveAll() {
+		return Config{}, fmt.Errorf("%s=all запрещён на машине с ролью %s (роль — файл %s; all — только reference и production)",
+			EnvRouterWriteMode, c.DeployRole.Role, deployrole.EnvFile)
 	}
 	return c, nil
 }
@@ -341,6 +350,9 @@ func (c Config) validate() error {
 		return err
 	}
 	if err := c.OneC.Validate(); err != nil {
+		return err
+	}
+	if err := c.Routers.Validate(); err != nil {
 		return err
 	}
 	return c.Poll.validate(c.SSH.Concurrency)

@@ -71,6 +71,27 @@ type Store interface {
 	CountPausedMachines(ctx context.Context) (int, error)
 	// CountLegacyPasswords — сколько машин хранят пароль открытым текстом (для /readyz).
 	CountLegacyPasswords(ctx context.Context) (int, error)
+	// SecretsEnabled — задан ключ шифрования паролей.
+	SecretsEnabled() bool
+	// Роутеры MikroTik (шаг 10.18a): реестр и учётные данные.
+	CreateRouter(ctx context.Context, r domain.Router, pw domain.Secret, a domain.AuditRecord) error
+	GetRouter(ctx context.Context, id string) (domain.Router, error)
+	ListRouters(ctx context.Context, f store.RouterFilter) ([]domain.Router, error)
+	UpdateRouter(ctx context.Context, id string, p domain.RouterPatch, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	DeleteRouter(ctx context.Context, id string, now time.Time, a domain.AuditRecord) error
+	SetRouterCredentials(ctx context.Context, id string, username *string, pw *domain.Secret, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	AcceptRouterHostKey(ctx context.Context, id, fingerprint string, now time.Time, a domain.AuditRecord) (domain.Router, error)
+	ImportRouters(ctx context.Context, rows []domain.RouterImportRow, defaultUser string, dryRun, update bool, now time.Time,
+		newID func() string, audit func(domain.RouterImportOutcome) domain.AuditRecord) (domain.RouterImportOutcome, error)
+	// Устройства за роутерами (шаг 10.18b): чтение последних снимков.
+	GetCollectRun(ctx context.Context, id string) (domain.CollectRun, error)
+	ListRouterClients(ctx context.Context, f store.ClientFilter) ([]store.ClientHit, error)
+	ListRouterNeighbors(ctx context.Context, id string) ([]domain.RouterNeighbor, error)
+	// Данные роутера как в Winbox (шаг 10.19a).
+	ListRouterSections(ctx context.Context, id string) ([]domain.RouterSection, error)
+	GetRouterSection(ctx context.Context, id, section string) (domain.RouterSection, error)
+	ListConfigSnapshots(ctx context.Context, id string) ([]domain.ConfigSnapshot, error)
+	GetConfigSnapshot(ctx context.Context, id string, sid int64) (domain.ConfigSnapshot, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).
@@ -132,8 +153,22 @@ type Options struct {
 	OneCUpdate OneCUpdater
 	// Bases — назначение баз машинам и прописывание общего списка на ПК (шаг 10.17b); nil — функция выключена.
 	Bases Bases
-	Info  Info
-	Auth  *bearer.Authenticator
+	// Routers — проверка связи с роутерами MikroTik (шаг 10.18a); nil — проверки отвечают 501 (реестр работает).
+	Routers Routers
+	// RouterWrite — запись на роутеры (шаг 10.19b/c); nil — запись отвечает 501.
+	RouterWrite RouterWriter
+	// RouterDefaultUser — логин роутера по умолчанию (PC_ADMIN_ROUTER_DEFAULT_USER); пусто — admin.
+	RouterDefaultUser string
+	// RouterCheckTimeout — срок одной проверки роутера целиком; 0 — 90 с.
+	RouterCheckTimeout time.Duration
+	// RouterCollectTimeout — срок одного сбора с роутера целиком; 0 — 150 с.
+	RouterCollectTimeout time.Duration
+	// RouterRefreshTimeout — срок одного обновления данных роутера целиком (с разделами); 0 — 210 с.
+	RouterRefreshTimeout time.Duration
+	// RouterConfigKeep — сколько версий конфигурации хранится на роутер (для ответов API); 0 — 20.
+	RouterConfigKeep int
+	Info             Info
+	Auth             *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
@@ -179,6 +214,12 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.OneCUpdate == nil {
 		o.OneCUpdate = disabledUpdater{}
+	}
+	if o.Routers == nil {
+		o.Routers = disabledRouters{}
+	}
+	if o.RouterWrite == nil {
+		o.RouterWrite = disabledRouterWriter{}
 	}
 	if o.Now == nil {
 		o.Now = time.Now

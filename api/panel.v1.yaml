@@ -2555,6 +2555,1164 @@ paths:
         '504':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/routers:
+    get:
+      tags: [PcAdmin]
+      summary: Реестр роутеров MikroTik
+      description: >
+        Проксирует GET /v1/routers. Пароля в ответах не бывает никогда — только `password_state` (`none`|`set`).
+        Читают роли admin и pc_admin. По SSH на роутеры не ходит.
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [unchecked, ok, unreachable, paused, no_password]
+        - name: q
+          in: query
+          required: false
+          description: Подстрока в названии или адресе (до 120 символов)
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 500
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Добавить роутер
+      description: >
+        Проксирует POST /v1/routers с новым Idempotency-Key на каждое нажатие. Пароль короче 4 символов не
+        сохраняется (роутер получает состояние `no_password`). Пароль только на запись: панель пересылает его в
+        pc-admin, не хранит, не пишет в журнал и аудит и не возвращает. Дубликат адреса и порта — 409
+        duplicate_router; ключ шифрования не задан — 503 secrets_not_configured. Запись в аудит панели —
+        `pcadmin_router_create` (id роутера, без названия, адреса, логина и пароля).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterCreateRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/import:
+    post:
+      tags: [PcAdmin]
+      summary: Импорт роутеров из CSV (UTF-8, разделитель `;` или `,`) или книги Excel .xlsx (до 256 КБ и 500 строк)
+      description: >
+        Тело уходит в pc-admin как есть: панель его не разбирает, не логирует и в аудит не пишет (в файле адреса
+        и пароли). По умолчанию `dry_run=true` — только проверка файла. `update=true` обновляет уже существующие
+        роутеры (по адресу и порту); заглушка пароля в файле существующий пароль не стирает. Запись в аудит панели
+        — `pcadmin_routers_import` только у настоящего (не пробного) прогона: число созданных и обновлённых.
+      parameters:
+        - name: dry_run
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+        - name: update
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/check:
+    get:
+      tags: [PcAdmin]
+      summary: Ход пакетной проверки роутеров
+      description: Проксирует GET /v1/routers/check. Только чтение из памяти pc-admin; на роутеры не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Проверить связь с выбранными роутерами (до 50)
+      description: >
+        Проксирует POST /v1/routers/check: 202, проверка идёт в фоне, по одному роутеру. Роутеры без пароля, на
+        паузе и проверенные меньше минуты назад пропускаются (счётчики в ответе). После двух отказов пароля
+        подряд пакет останавливается. Повторный запуск при идущем — 409 batch_in_progress. На роутерах
+        выполняются только команды чтения. Запись в аудит панели — `pcadmin_routers_check_bulk`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterBatchRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/collect:
+    get:
+      tags: [PcAdmin]
+      summary: Ход пакетного сбора устройств с роутеров
+      description: Проксирует GET /v1/routers/collect. Только чтение из памяти pc-admin; на роутеры не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Собрать список подключённых устройств с выбранных роутеров (до 50)
+      description: >
+        Проксирует POST /v1/routers/collect: 202, сбор идёт в фоне, по одному роутеру. На каждом роутере один вход
+        по SSH и только команды чтения (DHCP-аренды, ARP, хосты моста, соседи). Роутеры без пароля, на паузе и
+        опрошенные меньше минуты назад пропускаются (счётчики в ответе). После двух отказов пароля подряд пакет
+        останавливается. Одновременно идёт одна пачка (проверка или сбор), иначе 409 batch_in_progress. Запись в
+        аудит панели — `pcadmin_routers_collect_bulk` (только числа).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterBatchRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-clients:
+    get:
+      tags: [PcAdmin]
+      summary: Найти устройство по MAC, IP или имени хоста среди снимков всех роутеров
+      description: >
+        Проксирует GET /v1/router-clients. Читает только сохранённые снимки, на роутеры не ходит. Запрос `q`
+        обязателен: начало IPv4-адреса, фрагмент MAC от 4 шестнадцатеричных символов или часть имени хоста от
+        3 символов (короче — 422 validation_failed). Доступно только ролям admin и pc_admin; значения запроса
+        и найденных устройств в журнал и аудит панели не попадают. Страницы — по курсору `next_cursor`.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 64}
+        - name: router_id
+          in: query
+          required: false
+          schema: {type: string, format: uuid}
+        - $ref: '#/components/parameters/PcAdminClientSource'
+        - $ref: '#/components/parameters/PcAdminClientActive'
+        - $ref: '#/components/parameters/PcAdminClientLimit'
+        - $ref: '#/components/parameters/PcAdminClientCursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}:
+    get:
+      tags: [PcAdmin]
+      summary: Роутер по идентификатору
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    patch:
+      tags: [PcAdmin]
+      summary: Изменить название, адрес, порт или режим «старый SSH»
+      description: >
+        Проксирует PATCH /v1/routers/{id}. Смена адреса или порта сбрасывает запомненный ключ хоста и паузу.
+        Логин и пароль меняются отдельно (PUT …/credentials). Запись в аудит панели — `pcadmin_router_update`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterPatchRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    delete:
+      tags: [PcAdmin]
+      summary: Удалить роутер из реестра
+      description: Проксирует DELETE /v1/routers/{id}; сохранённый пароль стирается, записи журнала остаются. Аудит панели — `pcadmin_router_delete`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/credentials:
+    put:
+      tags: [PcAdmin]
+      summary: Задать логин и пароль роутера (пароль только на запись)
+      description: >
+        Проксирует PUT /v1/routers/{id}/credentials. Без `password` пароль не меняется; пустая строка стирает его
+        (роутер переходит в `no_password`); пароль короче 4 символов не сохраняется. Новый пароль снимает паузу
+        `auth_failed`, но проверку не запускает. Пароль не попадает в ответ, журнал и аудит панели
+        (`pcadmin_router_credentials`).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterCredentialsRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/check:
+    post:
+      tags: [PcAdmin]
+      summary: Проверить связь с роутером (один вход по SSH, три команды чтения)
+      description: >
+        Проксирует POST /v1/routers/{id}/check; ожидание до 30 с. Итог проверки, в том числе неудачной
+        (`outcome`, `error_code`), приходит с кодом 200. Отказы: 404 router_not_found, 409 router_paused,
+        router_no_password, check_in_progress, 429 too_soon (с заголовком Retry-After — секунды до следующей
+        попытки), 503 secrets_not_configured. Первый же отказ пароля ставит роутер на паузу без повторов. Аудит
+        панели — `pcadmin_router_check` (id роутера и код итога).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/collect:
+    post:
+      tags: [PcAdmin]
+      summary: Собрать устройства с роутера (один вход по SSH, только команды чтения)
+      description: >
+        Проксирует POST /v1/routers/{id}/collect; ожидание до 2 минут. Итог (`result` — ok, partial или failed,
+        отчёт по источникам) приходит с кодом 200. При `partial` и `failed` прежний снимок остаётся. Отказы: 404
+        router_not_found, 409 router_paused, router_no_password, collect_in_progress, 429 too_soon (с заголовком
+        Retry-After), 501 not_implemented, 503 secrets_not_configured. Первый же отказ пароля ставит роутер на
+        паузу без повторов. Аудит панели — `pcadmin_router_collect` (id роутера и итог, без данных устройств).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/collect-status:
+    get:
+      tags: [PcAdmin]
+      summary: Итог последнего сбора устройств с роутера
+      description: >
+        Проксирует GET /v1/routers/{id}/collect-status. Из базы pc-admin; на роутер не ходит. `result: null` —
+        сборов ещё не было. Показывает время снимка, который лежит в базе, отчёт по источникам и счётчики.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/clients:
+    get:
+      tags: [PcAdmin]
+      summary: Устройства за роутером (последний снимок)
+      description: >
+        Проксирует GET /v1/routers/{id}/clients. Читает сохранённый снимок, на роутер не ходит. Устройства
+        объединены по MAC из DHCP, ARP и хостов моста; собственные интерфейсы роутера скрыты, пока не задан
+        `include_router_interfaces=true`. Активность — эвристика (см. контракт pc-admin). Доступно только ролям
+        admin и pc_admin; значения в журнал и аудит панели не попадают.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: q
+          in: query
+          required: false
+          schema: {type: string, maxLength: 64}
+        - $ref: '#/components/parameters/PcAdminClientSource'
+        - $ref: '#/components/parameters/PcAdminClientActive'
+        - name: interface
+          in: query
+          required: false
+          schema: {type: string, maxLength: 120}
+          description: Точное имя порта или интерфейса.
+        - name: include_router_interfaces
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+        - $ref: '#/components/parameters/PcAdminClientLimit'
+        - $ref: '#/components/parameters/PcAdminClientCursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/neighbors:
+    get:
+      tags: [PcAdmin]
+      summary: Соседи роутера (последний снимок)
+      description: >
+        Проксирует GET /v1/routers/{id}/neighbors. Соседи, которых роутер видел по протоколу обнаружения
+        (MAC, адрес, имя, платформа, плата, версия, порт). Читает сохранённый снимок.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/refresh:
+    get:
+      tags: [PcAdmin]
+      summary: Ход пакетного обновления данных роутеров
+      description: Проксирует GET /v1/routers/refresh. Только чтение из памяти pc-admin; на роутеры не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Обновить данные выбранных роутеров (до 50)
+      description: >
+        Проксирует POST /v1/routers/refresh: 202, обновление идёт в фоне, по одному роутеру. На каждом роутере один
+        вход по SSH и только команды чтения (сведения, устройства, разделы данных). Защиты те же, что у сбора:
+        роутеры без пароля, на паузе и опрошенные меньше минуты назад пропускаются, после двух отказов пароля подряд
+        пачка останавливается, одновременно идёт одна пачка, иначе 409 batch_in_progress. Аудит панели —
+        `pcadmin_routers_refresh_bulk` (только числа).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterBatchRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/refresh:
+    post:
+      tags: [PcAdmin]
+      summary: Обновить данные роутера (один вход по SSH, только чтение)
+      description: >
+        Проксирует POST /v1/routers/{id}/refresh; ожидание до 3 минут. Сведения о роутере, устройства (как при сборе)
+        и разделы данных, которые показывает Winbox: interfaces, addresses, routes, dhcp, firewall_filter,
+        firewall_nat, queues, dns, system, users, services. Разделы независимы: упавший раздел сохраняет прежние
+        данные (состояние stale), остальные обновляются. Отказы: 404 router_not_found, 409 router_paused,
+        router_no_password, refresh_in_progress, 429 too_soon, 501, 503 secrets_not_configured, 504 ssh_timeout.
+        Аудит панели — `pcadmin_router_refresh` (id роутера, итог, число разделов с ошибкой).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/sections:
+    get:
+      tags: [PcAdmin]
+      summary: Состояние разделов данных роутера
+      description: >
+        Проксирует GET /v1/routers/{id}/sections. Из базы pc-admin; на роутер не ходит. Для каждого собранного
+        раздела — состояние (ok, stale, failed), код ошибки и время.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/sections/{section}:
+    get:
+      tags: [PcAdmin]
+      summary: Данные раздела роутера
+      description: >
+        Проксирует GET /v1/routers/{id}/sections/{section}. Последние удачные данные раздела из базы; на роутер не
+        ходит. Неизвестный раздел — 400 до обращения к pc-admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: section
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [interfaces, addresses, routes, dhcp, firewall_filter, firewall_nat, queues, dns, system, users, services]
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/log:
+    get:
+      tags: [PcAdmin]
+      summary: Журнал роутера (читается по запросу, не хранится)
+      description: >
+        Проксирует GET /v1/routers/{id}/log. Один вход по SSH и команда чтения журнала; последние `lines` строк
+        (по умолчанию 200, не больше 1000), необязательный фильтр по теме из списка pc-admin. Строки нигде не
+        сохраняются; в аудит панели (`pcadmin_router_log`) попадает только их число.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: lines
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 200
+        - name: topic
+          in: query
+          schema:
+            type: string
+            maxLength: 20
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/config/snapshot:
+    post:
+      tags: [PcAdmin]
+      summary: Снять конфигурацию роутера сейчас
+      description: >
+        Проксирует POST /v1/routers/{id}/config/snapshot. Один вход по SSH и экспорт конфигурации в stdout (файл на
+        роутере не создаётся). Новая версия сохраняется, только если нормализованный текст отличается от последней
+        версии (`changed`). Отказ самой команды экспорта — 200 с `error_code`. Аудит панели —
+        `pcadmin_router_config_snapshot` (без текста).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/config/snapshots:
+    get:
+      tags: [PcAdmin]
+      summary: Версии конфигурации роутера (без текста)
+      description: Проксирует GET /v1/routers/{id}/config/snapshots. Из базы pc-admin; на роутер не ходит.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/config/snapshots/{snapshot_id}:
+    get:
+      tags: [PcAdmin]
+      summary: Версия конфигурации роутера с текстом
+      description: Проксирует GET /v1/routers/{id}/config/snapshots/{sid}. Текст расшифровывается при чтении.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: snapshot_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/config/snapshots/{snapshot_id}/download:
+    get:
+      tags: [PcAdmin]
+      summary: Скачать версию конфигурации
+      description: >
+        Текст версии вложением (`router-config-<номер>.rsc`, text/plain, без кэширования). Имя файла не содержит
+        адреса и названия роутера. Скачивание пишется в аудит панели (`pcadmin_router_config_download`) и pc-admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: snapshot_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Текст конфигурации.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/config/diff:
+    get:
+      tags: [PcAdmin]
+      summary: Дифф двух версий конфигурации
+      description: >
+        Проксирует GET /v1/routers/{id}/config/diff. Построчное сравнение версий `from` и `to`; строки помечены `+ `,
+        `- ` и `  `. Слишком большие различия (больше 2000 строк) — 422 config_diff_too_large.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/host-key/accept:
+    post:
+      tags: [PcAdmin]
+      summary: Принять новый ключ хоста роутера
+      description: >
+        Проксирует POST /v1/routers/{id}/host-key/accept. В теле — отпечаток, который оператор видел в диалоге;
+        pc-admin принимает его, только если он совпадает с ожидающим. После этого пауза `host_key_mismatch`
+        снимается. Аудит панели — `pcadmin_router_host_key_accept` (без отпечатка).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterHostKeyRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/access/install:
+    get:
+      tags: [PcAdmin]
+      summary: Ход пакетной установки доступа по ключу
+      description: Проксирует GET /v1/routers/access/install. Только чтение из памяти pc-admin; на роутеры не ходит.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+    post:
+      tags: [PcAdmin]
+      summary: Установить доступ по ключу выбранным роутерам (до 10, запись)
+      description: >
+        Проксирует POST /v1/routers/access/install: 202, пачка идёт в фоне, по одному роутеру, и останавливается на
+        первом сбое (`stopped_reason=install_failed`). Роутеры без пароля, на паузе, с уже установленным доступом и
+        опрошенные меньше минуты назад пропускаются. Одновременно идёт одна пачка, иначе 409 `batch_in_progress`.
+        Роли pc_admin и admin. Аудит панели — `pcadmin_routers_install_access_bulk` (только числа).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterInstallBatchRequest'
+      responses:
+        '202':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/dhcp/lease-action:
+    post:
+      tags: [PcAdmin]
+      summary: Действие над арендой DHCP роутера (запись)
+      description: >
+        Запись разрешена, только когда в pc-admin включён режим PC_ADMIN_ROUTER_WRITE_MODE=all (эталон и боевой
+        сервер) и у роутера снят флаг `read_only`, иначе 403 `forbidden_by_guard`. Перед записью — проверка
+        состояния на роутере (409 `write_refused_*`), снимок конфигурации «перед изменением» (502
+        `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
+        `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
+        идемпотентности уникален). Проксирует POST /v1/routers/{id}/dhcp/lease-action: make_static, add, disable,
+        enable, delete. Номер аренды — вида *1A. Комментарии аренд не задаются и не читаются. Роли pc_admin и admin.
+        Аудит панели — `pcadmin_router_dhcp_lease` (действие и итог, без адресов и MAC).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterLeaseRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/nat/forward:
+    post:
+      tags: [PcAdmin]
+      summary: Проброс порта на роутере (запись)
+      description: >
+        Запись разрешена, только когда в pc-admin включён режим PC_ADMIN_ROUTER_WRITE_MODE=all (эталон и боевой
+        сервер) и у роутера снят флаг `read_only`, иначе 403 `forbidden_by_guard`. Перед записью — проверка
+        состояния на роутере (409 `write_refused_*`), снимок конфигурации «перед изменением» (502
+        `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
+        `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
+        идемпотентности уникален). Проксирует POST /v1/routers/{id}/nat/forward: add (правило dstnat с меткой
+        сервиса), disable, enable, delete. Менять и удалять можно только правила с меткой сервиса (409
+        `write_refused_not_owned`). Порты управления роутером и порт SSH роутера пробрасывать нельзя (400). Роли
+        pc_admin и admin. Аудит — `pcadmin_router_nat_forward` (без портов и адресов).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterNatRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/services/disable:
+    post:
+      tags: [PcAdmin]
+      summary: Отключить лишние сервисы RouterOS (запись)
+      description: >
+        Запись разрешена, только когда в pc-admin включён режим PC_ADMIN_ROUTER_WRITE_MODE=all (эталон и боевой
+        сервер) и у роутера снят флаг `read_only`, иначе 403 `forbidden_by_guard`. Перед записью — проверка
+        состояния на роутере (409 `write_refused_*`), снимок конфигурации «перед изменением» (502
+        `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
+        `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
+        идемпотентности уникален). Проксирует POST /v1/routers/{id}/services/disable: telnet, ftp, www, api,
+        api-ssl. SSH и Winbox отключить нельзя. Роли pc_admin и admin. Аудит — `pcadmin_router_services_disable`
+        (число сервисов и итог).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterServicesRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/access/install:
+    post:
+      tags: [PcAdmin]
+      summary: Установить доступ сервиса к роутеру по ключу (запись)
+      description: >
+        Запись разрешена, только когда в pc-admin включён режим PC_ADMIN_ROUTER_WRITE_MODE=all (эталон и боевой
+        сервер) и у роутера снят флаг `read_only`, иначе 403 `forbidden_by_guard`. Перед записью — проверка
+        состояния на роутере (409 `write_refused_*`), снимок конфигурации «перед изменением» (502
+        `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
+        `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
+        идемпотентности уникален). Проксирует POST /v1/routers/{id}/access/install (тело не нужно): сервис создаёт
+        собственную пару ключей, группу и пользователя pcadmin с минимальными правами, проверяет вход по ключу новым
+        подключением и только после этого записывает роутер как «вход по ключу» и стирает сохранённый пароль
+        администратора (на самом роутере он не меняется). Не получилось — созданное на роутере удаляется, реестр не
+        меняется (502 `access_login_failed`). 503 `router_keys_not_configured` — не задан каталог ключей. Роли
+        pc_admin и admin. Аудит — `pcadmin_router_install_access`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/access/restrict-ssh:
+    post:
+      tags: [PcAdmin]
+      summary: Ограничить SSH роутера адресами сервиса с таймером отката (запись)
+      description: >
+        Запись разрешена, только когда в pc-admin включён режим PC_ADMIN_ROUTER_WRITE_MODE=all (эталон и боевой
+        сервер) и у роутера снят флаг `read_only`, иначе 403 `forbidden_by_guard`. Перед записью — проверка
+        состояния на роутере (409 `write_refused_*`), снимок конфигурации «перед изменением» (502
+        `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
+        `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
+        идемпотентности уникален). Проксирует POST /v1/routers/{id}/access/restrict-ssh. Нужны установленный доступ
+        по ключу, список адресов PC_ADMIN_ROUTER_SOURCE_ADDRS и слово подтверждения `restrict-ssh`. Роутер сам
+        вернёт прежний адрес SSH по таймеру, пока ограничение не подтверждено. Только роль admin. Аудит —
+        `pcadmin_router_restrict_ssh`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterRestrictRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/access/restrict-ssh/confirm:
+    post:
+      tags: [PcAdmin]
+      summary: Подтвердить ограничение SSH (снять таймер отката)
+      description: >
+        Запись разрешена, только когда в pc-admin включён режим PC_ADMIN_ROUTER_WRITE_MODE=all (эталон и боевой
+        сервер) и у роутера снят флаг `read_only`, иначе 403 `forbidden_by_guard`. Перед записью — проверка
+        состояния на роутере (409 `write_refused_*`), снимок конфигурации «перед изменением» (502
+        `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
+        `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
+        идемпотентности уникален). Проксирует POST /v1/routers/{id}/access/restrict-ssh/confirm (тело не нужно).
+        Таймер уже сработал — 409 `write_refused_revert_happened`. Только роль admin. Аудит —
+        `pcadmin_router_restrict_confirm`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/audit:
     get:
       tags: [PcAdmin]
@@ -2626,7 +3784,45 @@ components:
       description: Идентификатор машины в реестре pc-admin (UUIDv7)
       schema:
         type: string
+    PcAdminRouterId:
+      name: router_id
+      in: path
+      required: true
+      description: Идентификатор роутера в реестре pc-admin (UUIDv7)
+      schema:
+        type: string
 
+    PcAdminClientSource:
+      name: source
+      in: query
+      required: false
+      description: Источник, в котором устройство видно.
+      schema:
+        type: string
+        enum: [dhcp, arp, bridge]
+    PcAdminClientActive:
+      name: active
+      in: query
+      required: false
+      description: Только активные (`true`) или только неактивные (`false`) — по эвристике активности.
+      schema:
+        type: boolean
+    PcAdminClientLimit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 500
+    PcAdminClientCursor:
+      name: cursor
+      in: query
+      required: false
+      description: Значение `next_cursor` из предыдущего ответа.
+      schema:
+        type: string
   responses:
     PcAdminObject:
       description: Ответ сервиса pc-admin без изменений (схемы — api/pc-admin.v1.yaml)
@@ -2636,6 +3832,17 @@ components:
             type: object
     PcAdminProblem:
       description: Ошибка сервиса pc-admin передаётся с тем же статусом и кодом (404 machine_not_found, 409 conflict, 502 ssh_unreachable/ssh_auth_failed/host_key_mismatch, 504 outcome_unknown и др.)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    PcAdminTooSoon:
+      description: Роутер проверяли меньше минуты назад (429 too_soon); заголовок Retry-After — секунды до следующей попытки
+      headers:
+        Retry-After:
+          description: Секунды до следующей допустимой попытки
+          schema:
+            type: integer
       content:
         application/problem+json:
           schema:
@@ -2681,6 +3888,176 @@ components:
             request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
 
   schemas:
+    PcRouterCreateRequest:
+      type: object
+      description: >
+        Новый роутер. IPv4-адрес и остальные правила полей проверяет pc-admin. Пароль — только на запись.
+        Лишние поля отклоняются.
+      required: [name, host]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        host:
+          type: string
+          maxLength: 100
+          description: Адрес IPv4
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: Порт SSH (по умолчанию 22)
+        username:
+          type: string
+          maxLength: 100
+          description: Логин (по умолчанию из настроек pc-admin)
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          maxLength: 128
+          description: Пароль не короче 4 символов; короче или пусто — роутер без пароля
+    PcRouterPatchRequest:
+      type: object
+      description: Изменение полей роутера; пересылаются только заданные.
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        host:
+          type: string
+          maxLength: 100
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        legacy_ssh:
+          type: boolean
+          description: Разрешить устаревшие алгоритмы SSH (для старых версий RouterOS)
+        read_only:
+          type: boolean
+          description: "`false` — разрешить запись на роутер (при включённом режиме записи в pc-admin); `true` — защитить. Аудит панели хранит значение."
+    PcRouterCredentialsRequest:
+      type: object
+      properties:
+        username:
+          type: string
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          maxLength: 128
+          description: Новый пароль. Не задан — не менять; пустая строка — стереть.
+    PcRouterHostKeyRequest:
+      type: object
+      required: [fingerprint]
+      properties:
+        fingerprint:
+          type: string
+          maxLength: 100
+          description: Отпечаток нового ключа, показанный оператору (SHA256:…)
+    PcRouterLeaseRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [make_static, add, disable, enable, delete]
+        lease_id:
+          type: string
+          maxLength: 12
+          description: Номер аренды на роутере вида *1A (все действия, кроме add).
+        address:
+          type: string
+          maxLength: 15
+        mac_address:
+          type: string
+          maxLength: 17
+        server:
+          type: string
+          maxLength: 32
+        dry_run:
+          type: boolean
+          default: false
+          description: Только проверить на роутере, ничего не писать.
+    PcRouterNatRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [add, disable, enable, delete]
+        rule_id:
+          type: string
+          maxLength: 12
+        protocol:
+          type: string
+          enum: [tcp, udp]
+        dst_port:
+          type: string
+          maxLength: 11
+          description: Порт «8080» или диапазон «8000-8010» (до 100 портов).
+        to_address:
+          type: string
+          maxLength: 15
+        to_port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        in_interface:
+          type: string
+          maxLength: 32
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterServicesRequest:
+      type: object
+      required: [services]
+      properties:
+        services:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: string
+            enum: [telnet, ftp, www, api, api-ssl]
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterRestrictRequest:
+      type: object
+      required: [confirm]
+      properties:
+        confirm:
+          type: string
+          maxLength: 40
+          description: Слово подтверждения — `restrict-ssh`.
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterInstallBatchRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items:
+            type: string
+    PcRouterBatchRequest:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items:
+            type: string
     PcPollToggleRequest:
       type: object
       description: Рабочий выключатель автоопроса. Поле обязательное, других полей нет.

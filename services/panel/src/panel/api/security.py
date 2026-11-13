@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -35,6 +37,28 @@ def get_session(request: Request) -> UserSession | None:
     verify_ip(request)
     auth: AuthManager = request.app.state.auth
     return auth.get_session_from_headers(request.headers, client_ip=get_client_ip(request))
+
+
+def operator_action(action: str, label: str = "") -> Callable[..., UserSession]:
+    """Зависимость: проверяет роль operator и пишет в аудит «кто пользовался разделом».
+
+    Возвращает фабрику: Depends(operator_action('intercom_devices', 'просмотр устройств')).
+    """
+    from panel.jsonlog import get_current_request_id
+
+    def dep(request: Request, session: Annotated[UserSession, Depends(require_operator)]) -> UserSession:
+        with contextlib.suppress(Exception):  # сбой аудита не должен ломать просмотр
+            request.app.state.store.add_audit(
+                session.user_login,
+                session.role,
+                get_client_ip(request),
+                action,
+                details=label,
+                request_id=get_current_request_id(),
+            )
+        return session
+
+    return dep
 
 
 def require_operator(session: Annotated[UserSession | None, Depends(get_session)]) -> UserSession:

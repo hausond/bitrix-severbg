@@ -1,0 +1,137 @@
+package routeros
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/sshx/sshxtest"
+)
+
+func leaseOutputs(extra map[string]sshxtest.Reply) map[string]sshxtest.Reply {
+	o := okOutputs()
+	o[leaseByIDCmd("*1A")] = sshxtest.Reply{Stdout: []byte(lease1Dyn)}
+	o["/export hide-sensitive"] = sshxtest.Reply{Stdout: []byte("# jan/01/1970 by RouterOS 7.14.3\n/ip address\nadd address=192.0.2.1/24\n")}
+	for k, v := range extra {
+		o[k] = v
+	}
+	return o
+}
+
+func TestDHCPLeaseOverSSH(t *testing.T) {
+	rec := &recorder{}
+	const mac = "AA:BB:CC:00:00:01"
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, leaseOutputs(map[string]sshxtest.Reply{
+		"/ip dhcp-server lease make-static numbers=*1A": {},
+		leaseByMACCmd(mac): {Stdout: []byte(lease1Static)},
+	}))})
+	var got string
+	hooks := WriteHooks{Snapshot: func(_ context.Context, text string, info Info) error {
+		got = text
+		if info.Version == "" {
+			t.Error("в снимок не переданы сведения о роутере")
+		}
+		return nil
+	}}
+	res, err := newClient(srv, nil).DHCPLease(context.Background(), target(srv), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}, hooks)
+	if err != nil || res.Status != domain.WriteApplied {
+		t.Fatalf("итог %+v, ошибка %v", res, err)
+	}
+	if !strings.Contains(got, "/ip address") {
+		t.Fatalf("снимок: %q", got)
+	}
+	want := []string{CmdIdentity, CmdResource, CmdRouterboard, leaseByIDCmd("*1A"), "/export hide-sensitive",
+		"/ip dhcp-server lease make-static numbers=*1A", leaseByMACCmd(mac)}
+	if strings.Join(rec.commands(), "\n") != strings.Join(want, "\n") {
+		t.Fatalf("команды:\n%s", strings.Join(rec.commands(), "\n"))
+	}
+}
+
+func TestSnapshotHookFailureStopsBeforeWrite(t *testing.T) {
+	rec := &recorder{}
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, leaseOutputs(nil))})
+	hooks := WriteHooks{Snapshot: func(context.Context, string, Info) error { return errors.New("база недоступна") }}
+	_, err := newClient(srv, nil).DHCPLease(context.Background(), target(srv), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}, hooks)
+	var se *SnapshotError
+	if !errors.As(err, &se) {
+		t.Fatalf("ошибка = %v", err)
+	}
+	for _, c := range rec.commands() {
+		if strings.Contains(c, "make-static") {
+			t.Fatalf("запись после неудачного снимка: %v", rec.commands())
+		}
+	}
+	// Без сохранителя снимков запись тоже не выполняется.
+	rec2 := &recorder{}
+	srv2 := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec2, leaseOutputs(nil))})
+	_, err = newClient(srv2, nil).DHCPLease(context.Background(), target(srv2), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}, WriteHooks{})
+	if !errors.As(err, &se) {
+		t.Fatalf("без сохранителя: %v", err)
+	}
+}
+
+func TestWriteClassification(t *testing.T) {
+	const cmd = "/ip dhcp-server lease make-static numbers=*1A"
+	snap := WriteHooks{Snapshot: func(context.Context, string, Info) error { return nil }}
+	req := domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}
+	cases := []struct {
+		name    string
+		reply   sshxtest.Reply
+		wantErr string // failed | unknown
+	}{
+		{"код выхода", sshxtest.Reply{Exit: 1}, "failed"},
+		{"текст ошибки при нулевом коде", sshxtest.Reply{Stdout: []byte("failure: already have such entry\n")}, "failed"},
+		{"посторонний вывод", sshxtest.Reply{Stdout: []byte("ok\n")}, "failed"},
+		{"обрыв", sshxtest.Reply{Drop: true}, "unknown"},
+		{"молчание", sshxtest.Reply{Hang: true}, "unknown"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recorder{}
+			srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, leaseOutputs(map[string]sshxtest.Reply{cmd: tc.reply}))})
+			c := newClient(srv, func(c *Config) { c.CmdTimeout = 400 * time.Millisecond })
+			_, err := c.DHCPLease(context.Background(), target(srv), req, snap)
+			var u *UnknownOutcomeError
+			var re *Error
+			switch tc.wantErr {
+			case "unknown":
+				if !errors.As(err, &u) {
+					t.Fatalf("ошибка = %v; ожидался неизвестный исход", err)
+				}
+			default:
+				if errors.As(err, &u) || !errors.As(err, &re) || re.Code != CodeCommandFailed {
+					t.Fatalf("ошибка = %v; ожидался отказ команды", err)
+				}
+			}
+			// После записи проверка результата не выполняется.
+			cmds := rec.commands()
+			if cmds[len(cmds)-1] != cmd {
+				t.Fatalf("после записи были команды: %v", cmds)
+			}
+		})
+	}
+}
+
+func TestKeyLoginUsesNoPassword(t *testing.T) {
+	signer := sshxtest.NewSigner(t)
+	rec := &recorder{}
+	srv := sshxtest.NewServer(t, sshxtest.Options{Handler: routerOS(rec, okOutputs())})
+	srv.AuthorizeKey(signer.PublicKey())
+	tg := target(srv)
+	tg.Username, tg.Password, tg.Signer = domain.AccessUser, "", signer
+	res, err := newClient(srv, nil).Check(context.Background(), tg)
+	if err != nil || !res.Authenticated {
+		t.Fatalf("вход по ключу: %+v %v", res, err)
+	}
+	if m := srv.AuthMethods(); len(m) != 1 || m[0] != "publickey" {
+		t.Fatalf("методы входа: %v", m)
+	}
+	// Ключ не из списка — вход отклонён как неверные учётные данные.
+	other := sshxtest.NewSigner(t)
+	tg.Signer = other
+	_, err = newClient(srv, nil).Check(context.Background(), tg)
+	wantCode(t, err, CodeAuthFailed)
+}

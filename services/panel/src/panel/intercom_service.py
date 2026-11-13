@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -25,19 +26,275 @@ try:
     import client as ic_client  # type: ignore[import-not-found]
     import devices as ic_devices  # type: ignore[import-not-found]
     import faces as ic_faces  # type: ignore[import-not-found]
+    import ktotam as ic_ktotam  # type: ignore[import-not-found]
     import logs as ic_logs  # type: ignore[import-not-found]
+    import mifare as ic_mifare  # type: ignore[import-not-found]
+    import srvcodes as ic_srvcodes  # type: ignore[import-not-found]
     INTERCOM_OK = True
 except Exception:
-    ic_autoadd = ic_client = ic_devices = ic_faces = ic_logs = None  # type: ignore[assignment]
+    ic_autoadd = ic_client = ic_devices = ic_faces = ic_logs = ic_srvcodes = ic_mifare = ic_ktotam = None  # type: ignore[assignment]
     INTERCOM_OK = False
 
 
 class IntercomService:
-    def __init__(self, store: Store, logs_dir: Path | None = None, enabled: bool = False) -> None:
+    def __init__(self, store: Store, logs_dir: Path | None = None, enabled: bool = False,
+                 ktotam: Any = None) -> None:
         self.store = store
         self.logs_dir = logs_dir or (HERE.parents[1] / "intercom-logs")
         self.enabled = enabled
         self._ic_engine: Any = None
+        self._ktotam = ktotam  # KtoTamClient | None (раздел «КТО-ТАМ», только чтение)
+        # Фоновый монитор панелей: раз в monitor_interval проверяет все устройства.
+        self._mon_lock = threading.Lock()
+        self._mon_thread: threading.Thread | None = None
+        self._mon_stop = threading.Event()
+        self._mon_last: dict[str, Any] = {}
+        self.monitor_interval = 60
+
+    # ---------- КТО-ТАМ (просмотр: дерево объектов, коды, жильцы) ----------
+    def ktotam_available(self) -> bool:
+        return ic_ktotam is not None and self._ktotam is not None and getattr(self._ktotam, "configured", False)
+
+    def ktotam_status(self) -> dict[str, Any]:
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен (нет логина/пароля)"}
+        try:
+            w = self._ktotam.whoami()
+            tree = self._ktotam.tree()
+            devices = ic_ktotam.flatten_tree(tree) if ic_ktotam else []
+            houses = {(d["street"], d["house"]) for d in devices}
+            return {"ok": True, "is_login": w.get("is_login", False), "session": w.get("session", {}),
+                    "houses": len(houses), "devices": len(devices)}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def ktotam_tree(self) -> dict[str, Any]:
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен", "devices": []}
+        try:
+            tree = self._ktotam.tree()
+            devices = ic_ktotam.flatten_tree(tree)
+            self.store.log("info", "intercom", f"КТО-ТАМ: дерево — устройств {len(devices)}")
+            return {"ok": True, "devices": devices}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "devices": []}
+
+    def ktotam_codes(self, *, device_id: str = "", building_id: str = "",
+                     apartment: str = "", fullname: str = "", limit: int = 200) -> dict[str, Any]:
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен", "codes": []}
+        try:
+            codes = self._ktotam.door_codes(offset=0, limit=limit, device_id=device_id,
+                                            building_id=building_id, apartment_number=apartment,
+                                            fullname=fullname)
+            self.store.log("info", "intercom", f"КТО-ТАМ: коды — {len(codes)} (device={device_id or '-'})")
+            return {"ok": True, "codes": codes}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "codes": []}
+
+    def _ktotam_enrich(self, rows: list[dict[str, Any]], device_id: Any,
+                       house: str = "") -> None:
+        """Дополняет строки жильцов квартирой и кодом (in-place).
+
+        Квартира/ФИО — из apartments_list по user_id; код — дверной (door_codes) по номеру
+        квартиры, иначе код активации квартиры (activation_password).
+        """
+        if not device_id or not rows:
+            return
+        try:
+            apts = self._ktotam.apartments(device_id=device_id, offset=0, limit=1000)
+        except Exception:  # noqa: BLE001
+            apts = []
+        try:
+            codes = self._ktotam.door_codes(device_id=device_id, offset=0, limit=1000)
+        except Exception:  # noqa: BLE001
+            codes = []
+        by_user = {str(a.get("user_id")): a for a in apts if a.get("user_id")}
+        door_by_apt = {str(c.get("apartment_number")): c.get("door_code") for c in codes if c.get("door_code")}
+        for r in rows:
+            r["device_id"] = str(device_id)
+            if house:
+                r["house"] = house
+            a = by_user.get(str(r.get("user_id")))
+            apt = a.get("apartment_number") if a else r.get("apartment_number")
+            if apt:
+                r["apartment_number"] = apt
+                r["code"] = door_by_apt.get(str(apt)) or (a.get("activation_password") if a else "") or ""
+            if a:
+                r["apartment_id"] = a.get("apartment_id")
+                r["status"] = a.get("status") or ""
+
+    def ktotam_residents(self, *, fio: str = "", device_id: str = "", limit: int = 100) -> dict[str, Any]:
+        """Поиск жильцов по ФИО с квартирой и кодом. КТО-ТАМ ищет по конкретному устройству;
+        если оно не задано — перебираем все устройства дерева и объединяем результат."""
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен", "residents": []}
+        if not fio:
+            return {"ok": False, "error": "укажите ФИО", "residents": []}
+        try:
+            if device_id:
+                res = self._ktotam.residents(fio=fio, device_id=device_id, offset=0, limit=limit)
+                self._ktotam_enrich(res, device_id)
+                self.store.log("info", "intercom", f"КТО-ТАМ: жильцы — {len(res)} (fio={fio})")
+                return {"ok": True, "residents": res}
+            # по всем устройствам дерева
+            tree = self._ktotam.tree()
+            devices = ic_ktotam.flatten_tree(tree) if ic_ktotam else []
+            out: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for d in devices:
+                did = d.get("device_idi") or d.get("device_id")
+                if not did:
+                    continue
+                house = f"{d.get('street','')} д.{d.get('house','')} {d.get('entrance','')}".strip()
+                try:
+                    part = self._ktotam.residents(fio=fio, device_id=did, offset=0, limit=limit)
+                except Exception:  # noqa: BLE001
+                    continue
+                self._ktotam_enrich(part, did, house)
+                for r in part:
+                    key = str(r.get("user_id") or r.get("phone") or "") + "|" + str(r.get("apartment_number") or "")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append(r)
+            self.store.log("info", "intercom", f"КТО-ТАМ: жильцы по всем панелям — {len(out)} (fio={fio})")
+            return {"ok": True, "residents": out, "devices": len(devices)}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "residents": []}
+
+    def ktotam_update_resident(self, *, apartment_id: str, user_id: str, apartment_number: str,
+                               lastname: str = "", firstname: str = "", patronymic: str = "",
+                               phone: str = "") -> dict[str, Any]:
+        """Правка ФИО/телефона собственника в КТО-ТАМ (как кнопка «Сохранить»)."""
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен"}
+        try:
+            r = self._ktotam.update_resident(apartment_id=apartment_id, user_id=user_id,
+                                             apartment_number=apartment_number, lastname=lastname,
+                                             firstname=firstname, patronymic=patronymic, phone=phone)
+            self.store.log("info", "intercom",
+                           f"КТО-ТАМ: изменён жилец apartment_id={apartment_id} user_id={user_id}")
+            return r
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def ktotam_deactivate_apartment(self, *, apartment_id: str) -> dict[str, Any]:
+        """Удаление собственника (деактивация квартиры) в КТО-ТАМ."""
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен"}
+        try:
+            r = self._ktotam.deactivate_apartment(apartment_id=apartment_id)
+            self.store.log("info", "intercom", f"КТО-ТАМ: удалён собственник apartment_id={apartment_id}")
+            return r
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def ktotam_table(self, *, device_id: str = "", building_id: str = "") -> dict[str, Any]:
+        """Полная таблица панели: ВСЕ квартиры (жильцы/телефон) + дверные коды (где есть).
+
+        Источники: apartments_list (все квартиры, ФИО, activation_password) и
+        get_door_codes_list (дверной код). Код квартиры = door_code или activation_password.
+        """
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен", "rows": []}
+        try:
+            apts = self._ktotam.apartments(device_id=device_id, building_id=building_id, offset=0, limit=1000)
+            codes = self._ktotam.door_codes(device_id=device_id, building_id=building_id, offset=0, limit=1000)
+            by_apt: dict[str, dict[str, Any]] = {str(c.get("apartment_number")): c for c in codes}
+            rows: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for a in apts:
+                num = str(a.get("apartment_number"))
+                seen.add(num)
+                c = by_apt.get(num) or {}
+                fio = " ".join(str(x) for x in (a.get("lastname"), a.get("firstname"), a.get("patronymic")) if x)
+                cfio = " ".join(str(x) for x in (c.get("lastname"), c.get("firstname"), c.get("patronymic")) if x)
+                rows.append({"apartment": num, "fio": fio or cfio,
+                             "lastname": a.get("lastname") or "", "firstname": a.get("firstname") or "",
+                             "patronymic": a.get("patronymic") or "",
+                             "phone": a.get("phone") or "",
+                             "code": c.get("door_code") or a.get("activation_password") or "",
+                             "has_door_code": bool(c.get("door_code")),
+                             "apartment_id": a.get("apartment_id") or "",
+                             "user_id": a.get("user_id") or "",
+                             "status": a.get("status") or c.get("status") or ""})
+            # коды по квартирам, которых нет в списке квартир
+            for num, c in by_apt.items():
+                if num in seen:
+                    continue
+                cfio = " ".join(str(x) for x in (c.get("lastname"), c.get("firstname"), c.get("patronymic")) if x)
+                rows.append({"apartment": num, "fio": cfio, "phone": "",
+                             "lastname": c.get("lastname") or "", "firstname": c.get("firstname") or "",
+                             "patronymic": c.get("patronymic") or "",
+                             "code": c.get("door_code") or "", "has_door_code": True,
+                             "apartment_id": "", "user_id": "",
+                             "status": c.get("status") or ""})
+            rows.sort(key=lambda r: (len(r["apartment"]), r["apartment"]))
+            self.store.log("info", "intercom",
+                           f"КТО-ТАМ: таблица device={device_id or building_id} — строк {len(rows)}")
+            return {"ok": True, "rows": rows, "amount": len(rows)}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "rows": []}
+
+    # ---------- постоянный мониторинг всех панелей ----------
+    def monitor_start(self, interval: int = 60) -> dict[str, Any]:
+        """Запускает фоновый опрос всех панелей раз в interval секунд (идемпотентно)."""
+        if not INTERCOM_OK or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        self.monitor_interval = max(15, int(interval))
+        self.store.set_setting("ic_monitor_interval", str(self.monitor_interval))
+        self.store.set_setting("ic_monitor_on", "1")
+        with self._mon_lock:
+            if self._mon_thread and self._mon_thread.is_alive():
+                return {"ok": True, "running": True, "interval": self.monitor_interval}
+            self._mon_stop.clear()
+            self._mon_thread = threading.Thread(target=self._monitor_loop, daemon=True)
+            self._mon_thread.start()
+        self.store.log("info", "intercom", f"мониторинг панелей запущен, интервал {self.monitor_interval} с")
+        return {"ok": True, "running": True, "interval": self.monitor_interval}
+
+    def monitor_stop(self) -> dict[str, Any]:
+        with self._mon_lock:
+            self._mon_stop.set()
+            self._mon_thread = None
+        self.store.set_setting("ic_monitor_on", "0")
+        self.store.log("info", "intercom", "мониторинг панелей остановлен")
+        return {"ok": True, "running": False}
+
+    def monitor_status(self) -> dict[str, Any]:
+        alive = bool(self._mon_thread and self._mon_thread.is_alive())
+        return {
+            "running": alive,
+            "interval": self.monitor_interval,
+            "last": self._mon_last,
+            "on": self.store.get_setting("ic_monitor_on", "0") == "1",
+        }
+
+    def _monitor_loop(self) -> None:
+        """Цикл опроса: сразу и далее каждые monitor_interval секунд."""
+        while not self._mon_stop.is_set():
+            try:
+                res = self.check(None)  # список по всем панелям
+                online = sum(1 for r in res if r.get("online"))
+                self._mon_last = {
+                    "ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                    "total": len(res),
+                    "online": online,
+                    "offline": len(res) - online,
+                }
+            except Exception as exc:  # noqa: BLE001
+                self._mon_last = {"ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                                  "error": type(exc).__name__}
+            self._mon_stop.wait(self.monitor_interval)
+
+    def monitor_autostart(self) -> None:
+        """Автозапуск при старте: если мониторинг был включён — поднять снова."""
+        if not self.is_available():
+            return
+        if self.store.get_setting("ic_monitor_on", "1") == "1":
+            iv = int(self.store.get_setting("ic_monitor_interval", "60") or "60")
+            self.monitor_start(iv)
 
     def is_available(self) -> bool:
         return INTERCOM_OK
@@ -49,6 +306,102 @@ class IntercomService:
         if not INTERCOM_OK or ic_devices is None:
             return []
         return list(ic_devices.all_devices())
+
+    # ---------- бэкап панелей домофонов ----------
+    def backup_make(self) -> dict[str, Any]:
+        """Снимает бэкап всех панелей (конфиг + метки + коды) одной операцией."""
+        try:
+            import backup as ic_backup  # type: ignore[import-not-found]
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"модуль бэкапа недоступен: {exc}"}
+        res = ic_backup.make_backup()
+        self.store.log("info", "intercom",
+                       f"бэкап домофонии: {res.get('file')} — панелей {res.get('panels_ok')}/"
+                       f"{res.get('panels')}, меток {res.get('mifare_total')}")
+        return res
+
+    def backup_list(self) -> list[dict[str, Any]]:
+        try:
+            import backup as ic_backup  # type: ignore[import-not-found]
+        except Exception:  # noqa: BLE001
+            return []
+        return ic_backup.list_backups()
+
+    def backup_import_files(self) -> dict[str, Any]:
+        """Файлы для прямой загрузки в панель (CSV меток) — в обход панели."""
+        try:
+            import backup as ic_backup  # type: ignore[import-not-found]
+        except Exception:  # noqa: BLE001
+            return {"dir": "", "files": []}
+        return {"dir": ic_backup.DEFAULT_IMPORT_DIR,
+                "files": ic_backup.list_import_files()}
+
+    def backup_import_path(self, file_name: str) -> str | None:
+        try:
+            import backup as ic_backup  # type: ignore[import-not-found]
+        except Exception:  # noqa: BLE001
+            return None
+        return ic_backup.import_file_path(file_name)
+
+    def backup_restore(self, filename: str, panel_id: str = "", dry_run: bool = True) -> dict[str, Any]:
+        """Восстановление из бэкапа (по умолчанию — теневой режим)."""
+        try:
+            import backup as ic_backup  # type: ignore[import-not-found]
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"модуль бэкапа недоступен: {exc}"}
+        path = os.path.join(ic_backup.DEFAULT_BACKUP_DIR, os.path.basename(filename))
+        if not os.path.isfile(path):
+            return {"ok": False, "error": "файл бэкапа не найден"}
+        data = ic_backup.read_backup(path)
+        targets = [p.get("panel_id") for p in data.get("panels", [])]
+        if panel_id:
+            targets = [panel_id]
+        results = [ic_backup.restore_panel(pid, data, dry_run=dry_run) for pid in targets]
+        self.store.log("info", "intercom",
+                       f"восстановление домофонии из {filename}: панелей {len(results)}, dry_run={dry_run}")
+        return {"ok": all(r.get("ok") for r in results) if results else False, "results": results}
+
+    def device_add(self, site: str, entrance: str, host: str, user: str = "admin",
+                   password: str = "", ktotam_idi: str = "", kind: str = "beward") -> dict[str, Any]:
+        """Добавляет панель (БД). Проверяет связь по TCP перед сохранением."""
+        host = (host or "").strip()
+        if not host:
+            return {"ok": False, "error": "укажите IP/хост панели"}
+        if not site.strip():
+            return {"ok": False, "error": "укажите объект (дом)"}
+        reachable = None
+        if ic_client is not None:
+            try:
+                reachable, ms = ic_client.tcp_ok(host)
+            except Exception:  # noqa: BLE001
+                reachable = None
+        self.store.add_intercom_device(site=site.strip(), entrance=entrance.strip(), host=host,
+                                       user=(user or "admin").strip(), password=password or "",
+                                       ktotam_idi=str(ktotam_idi or ""), kind=kind or "beward")
+        self.store.log("info", "intercom", f"панель добавлена: {site} {entrance} ({host})")
+        return {"ok": True, "host": host, "reachable": reachable}
+
+    def device_remove(self, host: str) -> dict[str, Any]:
+        """Удаляет панель, добавленную через панель (по host)."""
+        host = (host or "").strip()
+        if not host:
+            return {"ok": False, "error": "не указан host"}
+        removed = self.store.remove_intercom_device(host)
+        self.store.log("info", "intercom", f"панель удалена: {host} ({'да' if removed else 'нет в БД'})")
+        return {"ok": removed, "error": "" if removed else "панель не найдена в добавленных (из окружения не удаляются)"}
+
+    def device_firmware(self, dev_id: str) -> dict[str, Any]:
+        """Версия прошивки/модель/ID панели (по CGI systeminfo)."""
+        if not INTERCOM_OK or ic_devices is None or ic_client is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        dev = ic_devices.by_id(dev_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        info = ic_client.cgi_get(dev["host"], "/cgi-bin/systeminfo_cgi?action=get", user, pwd)
+        return {"ok": bool(info), "model": info.get("DeviceModel", ""),
+                "software": info.get("SoftwareVersion", ""), "web": info.get("WebVersion", ""),
+                "device_id": info.get("DeviceID", ""), "uptime": info.get("UpTime", "")}
 
     def check(self, dev_id: str | None = None) -> list[dict[str, Any]]:
         if not INTERCOM_OK or ic_devices is None:
@@ -259,6 +612,210 @@ class IntercomService:
                             details.append({"dev": dev["id"], "name": f.get("name"), "id": fid})
         self.store.log("info", "intercom", f"удаление лиц по имени '{query}': удалено {removed}")
         return {"ok": True, "removed": removed, "details": details}
+
+    # ---------- метки Mifare панелей (Настройки → Метки Mifare → Основные) ----------
+    def mifare_collect(self, dev_id: str = "") -> dict[str, Any]:
+        """Читает метки с панелей (одной или всех). UID/Cipher в лог не пишем."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        if not self.enabled:
+            return {"ok": False, "error": "чтение меток выключено в теневом стеке", "items": []}
+        if dev_id:
+            dev = ic_devices.by_id(dev_id)
+            items = [ic_mifare.read_one(dev_id)] if dev else []
+        else:
+            items = ic_mifare.read_for_devices()
+        total_cards = sum(int(it.get("count") or 0) for it in items)
+        self.store.log("info", "intercom", f"сбор меток Mifare: панелей {len(items)}, меток {total_cards}")
+        return {"ok": True, "total": len(items), "cards": total_cards, "items": items}
+
+    def mifare_save(self, items: list[dict[str, Any]], updated_by: str = "") -> dict[str, Any]:
+        """Сохраняет прочитанные метки в БД панели (без записи в устройства)."""
+        if not INTERCOM_OK or ic_mifare is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        saved = 0
+        for it in items or []:
+            panel_id = str(it.get("panel_id") or it.get("id") or "")
+            cards = it.get("cards") or []
+            if not panel_id:
+                continue
+            self.store.upsert_mifare_cards(
+                panel_id=panel_id, site=str(it.get("site") or ""),
+                entrance=str(it.get("entrance") or ""), host=str(it.get("host") or ""),
+                cards=cards, source=str(it.get("source") or "panel"), updated_by=updated_by,
+            )
+            saved += 1
+        self.store.log("info", "intercom", f"метки Mifare сохранены в БД: {saved} панелей")
+        return {"ok": True, "saved": saved}
+
+    def mifare_list(self) -> list[dict[str, Any]]:
+        return self.store.list_mifare_cards()
+
+    def mifare_scan(self, panel_id: str, on: bool) -> dict[str, Any]:
+        """Включает/выключает режим чтения ключей на панели (кнопка «Сканировать»).
+
+        В этом режиме панель записывает поднесённый ключ (по одному за включение).
+        """
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись ключей выключена в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_mifare.scan_set(dev["host"], user, pwd, on)
+        self.store.log("info", "intercom", f"режим сканирования @ {panel_id}: {'on' if on else 'off'} ({r.get('ok')})")
+        return r
+
+    def mifare_scan_status(self, panel_id: str) -> dict[str, Any]:
+        """Состояние режима чтения и число меток — для отслеживания новой записи."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись ключей выключена в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        return ic_mifare.scan_status(dev["host"], user, pwd)
+
+    def mifare_export_csv(self, panel_id: str) -> dict[str, Any]:
+        """Экспорт CSV меток из панели (чтение)."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "экспорт меток выключен в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_mifare.export_csv(dev["host"], user, pwd)
+        self.store.log("info", "intercom", f"экспорт меток @ {panel_id}: {r.get('ok')}")
+        return r
+
+    def mifare_import_csv(self, panel_id: str, csv_bytes: bytes, filename: str = "dks_mifare.csv") -> dict[str, Any]:
+        """Импорт CSV меток в панель (запись). Только по явному действию."""
+        if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись заблокирована: домофония выключена в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_mifare.import_csv(dev["host"], user, pwd, csv_bytes, filename)
+        self.store.log("info", "intercom", f"импорт меток @ {panel_id}: {r.get('ok')}")
+        return r
+
+    # ---------- сервисные коды панелей (Настройки → Домофон → Сервисные коды) ----------
+    def service_codes_collect(self, dev_id: str = "") -> dict[str, Any]:
+        """Читает сервисные коды с панелей (одной или всех). Секреты в лог не пишем."""
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        if not self.enabled:
+            return {"ok": False, "error": "чтение сервисных кодов выключено в теневом стеке", "items": []}
+        if dev_id:
+            dev = ic_devices.by_id(dev_id)
+            items = [ic_srvcodes.read_one(dev_id)] if dev else []
+        else:
+            items = ic_srvcodes.read_for_devices()
+        ok_count = sum(1 for it in items if it.get("ok"))
+        self.store.log("info", "intercom", f"сбор сервисных кодов: {ok_count}/{len(items)} панелей")
+        return {"ok": True, "total": len(items), "collected": ok_count, "items": items}
+
+    def service_codes_save(self, items: list[dict[str, Any]], updated_by: str = "") -> dict[str, Any]:
+        """Сохраняет прочитанные коды в БД панели (без записи в сами устройства)."""
+        if not INTERCOM_OK or ic_srvcodes is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        saved = 0
+        for it in items or []:
+            panel_id = str(it.get("panel_id") or it.get("id") or "")
+            codes = it.get("codes") or {}
+            if not panel_id or not codes:
+                continue
+            self.store.upsert_service_codes(
+                panel_id=panel_id, site=str(it.get("site") or ""),
+                entrance=str(it.get("entrance") or ""), host=str(it.get("host") or ""),
+                codes=codes, source=str(it.get("source") or "panel"), updated_by=updated_by,
+            )
+            saved += 1
+        self.store.log("info", "intercom", f"сервисные коды сохранены в БД: {saved} панелей")
+        return {"ok": True, "saved": saved}
+
+    def service_codes_list(self) -> list[dict[str, Any]]:
+        return self.store.list_service_codes()
+
+    def service_codes_generate(self, dev_id: str = "", updated_by: str = "") -> dict[str, Any]:
+        """Генерирует новые Code/Password для 7 операций и сохраняет в БД.
+
+        dev_id задан — одна панель; пусто — все панели из справочника.
+        В саму панель НЕ пишет (запись — service_codes_write / service_codes_write_many).
+        """
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        devs = ic_devices.all_devices()
+        if dev_id:
+            devs = [d for d in devs if d.get("id") == dev_id]
+        if not devs:
+            return {"ok": False, "error": "панель не найдена", "items": []}
+        items = []
+        for dev in devs:
+            cur = self.store.get_service_codes(dev["id"])
+            codes = ic_srvcodes.generate_codes((cur or {}).get("codes"))
+            self.store.upsert_service_codes(
+                panel_id=dev["id"], site=str(dev.get("site") or ""),
+                entrance=str(dev.get("entrance") or ""), host=str(dev.get("host") or ""),
+                codes=codes, source="manual", updated_by=updated_by,
+            )
+            items.append({"panel_id": dev["id"], "site": dev.get("site"),
+                          "entrance": dev.get("entrance"), "host": dev.get("host"), "codes": codes})
+        self.store.log("info", "intercom",
+                       f"генерация сервисных кодов: {len(items)} панелей ({'одна' if dev_id else 'все'})")
+        return {"ok": True, "total": len(items), "items": items}
+
+    def service_codes_write_many(self, panel_ids: list[str] | None = None,
+                                 updated_by: str = "") -> dict[str, Any]:
+        """Пишет сохранённые в БД коды в панели (по списку id или во все, где есть запись)."""
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись заблокирована: домофония выключена в теневом стеке"}
+        rows = self.store.list_service_codes()
+        if panel_ids:
+            want = set(panel_ids)
+            rows = [r for r in rows if r.get("panel_id") in want]
+        ok = 0
+        details = []
+        for r in rows:
+            res = self.service_codes_write(r["panel_id"], r.get("codes") or {})
+            if res.get("ok"):
+                ok += 1
+            details.append({"panel_id": r.get("panel_id"), "site": r.get("site"),
+                            "ok": res.get("ok"), "error": res.get("error", "")})
+        self.store.log("info", "intercom", f"запись сервисных кодов в панели: {ok}/{len(rows)}")
+        return {"ok": True, "written": ok, "total": len(rows), "details": details}
+
+    def service_codes_write(self, panel_id: str, codes: dict[str, Any]) -> dict[str, Any]:
+        """Пишет коды напрямую в панель (action=set). Только по явному действию."""
+        if not INTERCOM_OK or ic_srvcodes is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        if not self.enabled:
+            return {"ok": False, "error": "запись заблокирована: домофония выключена в теневом стеке"}
+        dev = ic_devices.by_id(panel_id)
+        if not dev:
+            return {"ok": False, "error": "панель не найдена"}
+        user, pwd = ic_devices.creds(dev)
+        r = ic_srvcodes.write_service_codes(dev["host"], user, pwd, codes)
+        # успешная запись — обновим и сохранённую копию в БД
+        if r.get("ok"):
+            self.store.upsert_service_codes(
+                panel_id=panel_id, site=str(dev.get("site") or ""),
+                entrance=str(dev.get("entrance") or ""), host=str(dev.get("host") or ""),
+                codes=codes, source="manual", updated_by="",
+            )
+        self.store.log("info", "intercom", f"запись сервисных кодов @ {panel_id}: {r.get('ok')}")
+        return r
 
     def faces_report(self, dev_id: str, with_photos: bool = True) -> str:
         if not INTERCOM_OK or ic_devices is None:

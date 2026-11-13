@@ -24,6 +24,8 @@ def _find_repo_root() -> Path | None:
 REPO_ROOT = _find_repo_root()
 OPENAPI_SPEC = (REPO_ROOT / "api" / "panel.v1.yaml") if REPO_ROOT else None
 UI_HTML_PATH = HERE / "ui.html"
+# История изменений панели: services/panel/CHANGELOG.md (в образе — /app/CHANGELOG.md).
+CHANGELOG_PATH = HERE.parents[1] / "CHANGELOG.md"
 
 
 def store_dep(request: Request) -> Store:

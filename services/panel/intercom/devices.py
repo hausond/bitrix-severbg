@@ -41,8 +41,8 @@ def _find_env_value(key: str) -> str:
     return ""
 
 
-def load_devices() -> list[dict]:
-    """Загружает список панелей домофонов из INTERCOM_DEVICES."""
+def _load_from_env() -> list[dict]:
+    """Панели из переменной окружения INTERCOM_DEVICES."""
     raw = _find_env_value("INTERCOM_DEVICES")
     if not raw:
         return []
@@ -53,6 +53,54 @@ def load_devices() -> list[dict]:
     except Exception:
         pass
     return []
+
+
+def _load_from_db() -> list[dict]:
+    """Панели, добавленные через панель управления (таблица intercom_devices)."""
+    import os
+    import sqlite3
+
+    path = os.environ.get("PANEL_DB_PATH", "").strip()
+    if not path:
+        cand = os.path.join(os.getcwd(), "data", "panel.db")
+        path = cand if os.path.isfile(cand) else ""
+    if not path or not os.path.isfile(path):
+        return []
+    try:
+        con = sqlite3.connect(path)
+        con.row_factory = sqlite3.Row
+        try:
+            rows = con.execute(
+                "SELECT site, entrance, host, user, password, ktotam_idi, kind FROM intercom_devices"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        con.close()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for r in rows:
+        out.append({
+            "site": r["site"], "entrance": r["entrance"], "host": r["host"],
+            "user": r["user"] or "admin", "password": r["password"] or "",
+            "ktotam_idi": r["ktotam_idi"] or "", "kind": r["kind"] or "beward",
+            "source": "db",
+        })
+    return out
+
+
+def load_devices() -> list[dict]:
+    """Список панелей: из БД (добавленные через UI) + из окружения INTERCOM_DEVICES.
+
+    При совпадении host запись из БД имеет приоритет (её можно править в панели).
+    """
+    merged: dict[str, dict] = {}
+    for d in _load_from_env():
+        d = {**d, "source": d.get("source", "env")}
+        merged[d.get("host", "")] = d
+    for d in _load_from_db():
+        merged[d.get("host", "")] = d  # БД перекрывает env
+    return [d for h, d in merged.items() if h]
 
 
 DEVICES: list[dict] = load_devices()

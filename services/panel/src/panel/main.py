@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -119,11 +120,30 @@ def main() -> None:
             timeout=settings.video_access_timeout,
         )
     )
+    ktotam = None
+    if settings.ktotam_login and settings.ktotam_password:
+        try:
+            from panel import intercom_service as _isvc
+
+            _kt = getattr(_isvc, "ic_ktotam", None)
+            if _kt is not None:
+                ktotam = _kt.KtoTamClient(
+                    base_url=settings.ktotam_url,
+                    login=settings.ktotam_login,
+                    password=settings.ktotam_password,
+                    timeout=settings.ktotam_timeout,
+                )
+        except Exception:
+            ktotam = None
     intercom = IntercomService(
         store=store,
         logs_dir=settings.intercom_logs_dir,
         enabled=settings.intercom_enabled,
+        ktotam=ktotam,
     )
+    # Постоянный мониторинг панелей: поднимаем, если был включён (по умолчанию — включён).
+    with contextlib.suppress(Exception):
+        intercom.monitor_autostart()
 
     pc_admin = PcAdminAdapter(
         base_url=settings.pc_admin_url,

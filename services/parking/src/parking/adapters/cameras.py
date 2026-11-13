@@ -184,6 +184,41 @@ def api_plates(host: str, port: int, group: int, user: str, password: str,
         return [str(p).strip() for p in plates_raw if str(p).strip()], ""
 
 
+def api_plate_groups(host: str, port: int, user: str, password: str,
+                     timeout: float = 8.0, camera_id: str | None = None) -> tuple[list[dict], str]:
+    """Читает группы номеров (PlateGroup/Get): политика, включённость, схожесть, расписание.
+
+    Это «конфигурация доступа» камеры (что разрешено/запрещено, сколько номеров в группе).
+    В режиме шлюза недоступно — возвращаем пусто.
+    """
+    # Группы номеров читаем напрямую с камеры (шлюз redline-gateway их не отдаёт).
+    try:
+        from parking.adapters.redline_api import RedlineClient
+        from parking.adapters.redline_manager import get_redline_manager
+        mgr = get_redline_manager()
+    except Exception as exc:  # noqa: BLE001
+        return [], f"менеджер сессий недоступен: {exc}"
+    in_cool, rem = mgr.is_in_cooldown(host)
+    if in_cool:
+        return [], f"камера в защитном кулдауне ({rem} с)"
+    with mgr.lock_for(host):
+        in_cool, rem = mgr.is_in_cooldown(host)
+        if in_cool:
+            return [], f"камера в защитном кулдауне ({rem} с)"
+        sess = mgr.get_session_data(host)
+        cli = RedlineClient(host, port, False, timeout, userhash_mode="off",
+                            session_path=None, in_memory_session=sess)
+        if user and cli.login(user, password).status != 200:
+            mgr.record_auth_failure(host, "login failed")
+            return [], "логин не удался"
+        data = cli.plate_groups().json().get("data", {})
+        if not data.get("Group"):
+            # Пустой ответ сразу после входа — повтор.
+            data = cli.plate_groups().json().get("data", {})
+        mgr.record_auth_success(host, cli.token, cli.session_cookie)
+        return data.get("Group", []) or [], ""
+
+
 # Человекочитаемые цвета (как в интерфейсе камеры).
 COLOR_NAMES = {0: "Синий", 1: "Зелёный", 2: "Жёлтый", 3: "Чёрный", 4: "Белый", 5: "Прочее"}
 

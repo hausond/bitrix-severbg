@@ -38,6 +38,14 @@ services:
   # _STAGING_DIR, _MANIFEST_MAX_*, _STALE_DAYS) — по умолчанию, при необходимости — в services/pc-admin/.env.
   # Установка с нуля (шаг 10.16c, раздел «Нет 1С»): серверные ОС заблокированы (PC_ADMIN_1C_ALLOW_SERVER_OS=false
   # по умолчанию; не включать без решения владельца).
+  # Роутеры MikroTik (шаг 10.18a, на роутерах только чтение): пароли шифруются тем же ключом (secret_key), настройки
+  # PC_ADMIN_ROUTER_* — по умолчанию (см. services/pc-admin/.env.example); режим записи на них не действует.
+  # Сбор устройств (шаг 10.18b): тоже только чтение; PC_ADMIN_ROUTER_STORE_HOSTNAMES=false — не хранить имена хостов (ФИО).
+  # Данные роутера (шаг 10.19a): разделы, журнал по запросу, конфигурация (хранится шифрованной ключом secret_key) — только
+  # чтение; PC_ADMIN_ROUTER_COLLECT_OBJECT_COMMENTS=false (по умолчанию) — комментарии объектов не читаются.
+  # Запись на роутеры и доступ по ключу (шаги 10.19b/c) ВЫКЛЮЧЕНЫ: PC_ADMIN_ROUTER_WRITE_MODE=off по умолчанию, у роутеров
+  # read_only=true. Включать только по решению владельца: PC_ADMIN_ROUTER_WRITE_MODE, PC_ADMIN_ROUTER_KEY_DIR (на томе /data),
+  # PC_ADMIN_ROUTER_SOURCE_ADDRS — в services/pc-admin/.env (см. deploy/README.md).
   # Первое время задачи идут по одной (1): нагрузка на обменку и на сеть офиса минимальна, сбой виден сразу.
   pc-admin:
     environment:

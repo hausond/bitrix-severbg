@@ -223,3 +223,149 @@ func (j jsonResponse) VisitRemoveMachineOnecBasesResponse(w http.ResponseWriter)
 
 // VisitApplyOnecBasesBulkResponse пишет ответ.
 func (j jsonResponse) VisitApplyOnecBasesBulkResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListRoutersResponse пишет ответ.
+func (j jsonResponse) VisitListRoutersResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCreateRouterResponse пишет ответ.
+func (j jsonResponse) VisitCreateRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRoutersCheckBatchResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersCheckBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitCheckRoutersBatchResponse пишет ответ.
+func (j jsonResponse) VisitCheckRoutersBatchResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitImportRoutersResponse пишет ответ.
+func (j jsonResponse) VisitImportRoutersResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitDeleteRouterResponse пишет ответ.
+func (j jsonResponse) VisitDeleteRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRouterResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitUpdateRouterResponse пишет ответ.
+func (j jsonResponse) VisitUpdateRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCheckRouterResponse пишет ответ.
+func (j jsonResponse) VisitCheckRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// Шаг 10.18b: сбор устройств с роутеров.
+
+// VisitCollectRouterResponse пишет ответ.
+func (j jsonResponse) VisitCollectRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCollectRoutersBatchResponse пишет ответ.
+func (j jsonResponse) VisitCollectRoutersBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRoutersCollectBatchResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersCollectBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRouterCollectStatusResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterCollectStatusResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterClientsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterClientsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitSearchRouterClientsResponse пишет ответ.
+func (j jsonResponse) VisitSearchRouterClientsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterNeighborsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterNeighborsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitPutRouterCredentialsResponse пишет ответ.
+func (j jsonResponse) VisitPutRouterCredentialsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitAcceptRouterHostKeyResponse пишет ответ.
+func (j jsonResponse) VisitAcceptRouterHostKeyResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// Шаг 10.19a: данные роутера как в Winbox.
+
+// VisitRefreshRouterResponse пишет ответ.
+func (j jsonResponse) VisitRefreshRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRefreshRoutersBatchResponse пишет ответ.
+func (j jsonResponse) VisitRefreshRoutersBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRoutersRefreshBatchResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersRefreshBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterSectionsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterSectionsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRouterSectionResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterSectionResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRouterLogResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterLogResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitSnapshotRouterConfigResponse пишет ответ.
+func (j jsonResponse) VisitSnapshotRouterConfigResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterConfigSnapshotsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterConfigSnapshotsResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRouterConfigSnapshotResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterConfigSnapshotResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitDiffRouterConfigResponse пишет ответ.
+func (j jsonResponse) VisitDiffRouterConfigResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRouterDhcpLeaseResponse пишет ответ.
+func (j jsonResponse) VisitRouterDhcpLeaseResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRouterNatForwardResponse пишет ответ.
+func (j jsonResponse) VisitRouterNatForwardResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitDisableRouterServicesResponse пишет ответ.
+func (j jsonResponse) VisitDisableRouterServicesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitInstallRouterAccessResponse пишет ответ.
+func (j jsonResponse) VisitInstallRouterAccessResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitInstallRoutersAccessResponse пишет ответ.
+func (j jsonResponse) VisitInstallRoutersAccessResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitGetRoutersInstallBatchResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersInstallBatchResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRestrictRouterSshResponse пишет ответ.
+func (j jsonResponse) VisitRestrictRouterSshResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitConfirmRouterSshResponse пишет ответ.
+func (j jsonResponse) VisitConfirmRouterSshResponse(w http.ResponseWriter) error { return j.visit(w) }
