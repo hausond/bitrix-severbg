@@ -3495,6 +3495,49 @@ paths:
         '504':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/routers/{router_id}/clients/comment:
+    post:
+      tags: [PcAdmin]
+      summary: Изменить название устройства на роутере (comment аренды DHCP, запись)
+      description: >
+        Проксирует POST /v1/routers/{id}/clients/comment: меняет comment аренды DHCP устройства (в Winbox это название)
+        на самом роутере; аренда ищется по MAC. Защита записи (PC_ADMIN_ROUTER_WRITE_MODE и `read_only` роутера) на это
+        действие не распространяется, остаётся роль машины (на dev — 403 `forbidden_by_guard`). Снимок конфигурации «до»
+        не снимается. Название — до 120 символов, без кавычек, обратного слэша, `$`, `[ ] { }`, `;`, `?` (400).
+        Пустое название снимает комментарий. Роли pc_admin и admin. Аудит панели — `pcadmin_router_client_comment`
+        (действие и итог, без MAC и названия).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterClientCommentRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/routers/{router_id}/nat/forward:
     post:
       tags: [PcAdmin]
@@ -3981,6 +4024,21 @@ components:
           type: boolean
           default: false
           description: Только проверить на роутере, ничего не писать.
+    PcRouterClientCommentRequest:
+      type: object
+      required: [mac, comment]
+      properties:
+        mac:
+          type: string
+          maxLength: 17
+          description: MAC устройства вида AA:BB:CC:DD:EE:FF.
+        comment:
+          type: string
+          maxLength: 400
+          description: Новое название (pc-admin принимает до 120 символов); пустое — снять комментарий.
+        dry_run:
+          type: boolean
+          default: false
     PcRouterNatRequest:
       type: object
       required: [action]

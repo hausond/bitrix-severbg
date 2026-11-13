@@ -235,3 +235,27 @@ func TestRouterPatchReadOnly(t *testing.T) {
 		t.Fatal("правка одного read_only считается пустой")
 	}
 }
+
+func TestClientCommentRequestValidate(t *testing.T) {
+	got, err := ClientCommentRequest{MAC: "aa-bb-cc-00-00-01", Comment: "  Кв.   15 (подъезд 2) №3  "}.Validate()
+	if err != nil || got.MAC != "AA:BB:CC:00:00:01" || got.Comment != "Кв. 15 (подъезд 2) №3" {
+		t.Fatalf("нормализация: %+v %v", got, err)
+	}
+	if got, err = (ClientCommentRequest{MAC: "AA:BB:CC:00:00:01"}).Validate(); err != nil || got.Comment != "" {
+		t.Fatalf("пустое название допустимо: %+v %v", got, err)
+	}
+	bad := []string{`a"b`, `a\b`, "a$b", "a[b", "a]b", "a{b", "a}b", "a;b", "a?b", "a`b", "a\nb", "a\x00b", "a b",
+		strings.Repeat("я", MaxClientCommentRunes+1), "a\xffb"}
+	for _, c := range bad {
+		var fe *FieldError
+		if _, err := (ClientCommentRequest{MAC: "AA:BB:CC:00:00:01", Comment: c}).Validate(); !errors.As(err, &fe) {
+			t.Fatalf("%q принято", c)
+		}
+	}
+	if _, err := (ClientCommentRequest{MAC: "AA:BB:CC", Comment: "x"}).Validate(); err == nil {
+		t.Fatal("неверный MAC принят")
+	}
+	if _, err := (ClientCommentRequest{MAC: "AA:BB:CC:00:00:01", Comment: strings.Repeat("я", MaxClientCommentRunes)}).Validate(); err != nil {
+		t.Fatalf("предельная длина: %v", err)
+	}
+}

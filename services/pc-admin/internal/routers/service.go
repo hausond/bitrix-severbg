@@ -84,6 +84,8 @@ type Store interface {
 	SaveRouterAccess(ctx context.Context, id string, acc domain.RouterAccess, erasePassword bool, now time.Time, a domain.AuditRecord) (domain.Router, error)
 	SetRouterRestrict(ctx context.Context, id, state string, until *time.Time, now time.Time, a domain.AuditRecord) (domain.Router, error)
 	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
+	// SetRouterClientName обновляет название устройства в сохранённом списке (после смены comment аренды на роутере).
+	SetRouterClientName(ctx context.Context, routerID, mac, name string) error
 }
 
 // Who — кто запросил проверку (для аудита).
@@ -103,6 +105,9 @@ type Options struct {
 	Keys KeyStore
 	// Guard — защита записи: PC_ADMIN_ROUTER_WRITE_MODE и флаг read_only роутера.
 	Guard domain.Guard
+	// CommentEditAllowed — смена названия устройства (comment аренды) разрешена: роль машины reference или production.
+	// Защита записи (Guard, read_only) на это действие не распространяется.
+	CommentEditAllowed bool
 	// EraseAfterKey — стереть пароль администратора после проверенного входа по ключу.
 	EraseAfterKey bool
 	// RevertTimeout — срок таймера отката ограничения SSH; SourceAddrs — адреса сервиса (IP или сети).

@@ -110,7 +110,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// Запись на роутеры (шаг 10.19b/c): режим PC_ADMIN_ROUTER_WRITE_MODE (off по умолчанию) и флаг read_only у роутера.
 	// Закрытые ключи сервиса — в каталоге PC_ADMIN_ROUTER_KEY_DIR, шифрованные тем же ключом, что пароли.
 	rtr, err := routers.New(routers.Options{Store: st, Checker: rosClient, Collector: rosClient, Tools: rosClient,
-		Writer: rosClient, Keys: routerkeys.New(cfg.Routers.KeyDir, cfg.Secrets), Guard: cfg.Routers.Guard,
+		CommentEditAllowed: cfg.DeployRole.Role.AllowsLiveAll(), Writer: rosClient, Keys: routerkeys.New(cfg.Routers.KeyDir, cfg.Secrets), Guard: cfg.Routers.Guard,
 		EraseAfterKey: cfg.Routers.EraseAfterKey, RevertTimeout: cfg.Routers.RevertTimeout, SourceAddrs: cfg.Routers.SourceAddrs,
 		ConfigKeep:     cfg.Routers.ConfigKeep,
 		StoreHostnames: cfg.Routers.StoreHostnames, MaxClients: cfg.Routers.MaxClients, ActiveWindow: cfg.Routers.ActiveWindow,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"bitrix-auto/services/pc-admin/internal/domain"
@@ -38,6 +39,20 @@ func (s *Store) SaveRouterAccess(ctx context.Context, id string, acc domain.Rout
 		return err
 	})
 	return out, err
+}
+
+// SetRouterClientName задаёт название устройства (hostname) в сохранённом списке роутера; пустое — убирает его до
+// следующего сбора. Устройства в списке нет — ничего не меняется.
+func (s *Store) SetRouterClientName(ctx context.Context, routerID, mac, name string) error {
+	var host, lc any
+	if name != "" {
+		host, lc = name, strings.ToLower(name)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE router_clients SET hostname = ?, hostname_lc = ? WHERE router_id = ? AND mac = ?",
+		host, lc, routerID, mac); err != nil {
+		return fmt.Errorf("название устройства роутера: %w", err)
+	}
+	return nil
 }
 
 // SetRouterRestrict записывает состояние ограничения SSH (none, pending, confirmed) и срок отката. Доступа по ключу

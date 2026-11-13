@@ -308,3 +308,45 @@ func TestRouterWrite_Disabled(t *testing.T) {
 	f := newFixtureOpts(t, fixtureOpts{noRouters: true})
 	wantProblem(t, f.lease(t, wrNoID, leaseBody(t), rkey("lease")), 501, "not_implemented")
 }
+
+func (w *fakeRouterWriter) SetClientComment(context.Context, routers.Who, string, domain.ClientCommentRequest) (routers.WriteOutcome, error) {
+	return w.call()
+}
+
+func TestRouterWrite_ClientComment(t *testing.T) {
+	w := &fakeRouterWriter{out: routers.WriteOutcome{Status: domain.WriteApplied, ObjectID: "*1A"}}
+	f := newFixtureOpts(t, fixtureOpts{routerWriter: w})
+	post := func(body map[string]any, key string) reply {
+		return f.do(t, call{method: "POST", path: "/v1/routers/" + wrNoID + "/clients/comment", body: jsonOf(t, body), headers: write(key)})
+	}
+	ok := map[string]any{"mac": "aa:bb:cc:00:00:01", "comment": "Кв. 15 Подъезд 2"}
+	r := post(ok, rkey("comment"))
+	if m := r.json(t); r.status != 200 || m["status"] != "applied" || m["object_id"] != "*1A" || m["router"] == nil {
+		t.Fatalf("итог: %d %s", r.status, r.body)
+	}
+	// Недопустимое название и MAC отклоняются до исполнителя.
+	calls := w.count()
+	for name, body := range map[string]map[string]any{
+		"кавычка":    {"mac": "AA:BB:CC:00:00:01", "comment": `x"y`},
+		"скобка":     {"mac": "AA:BB:CC:00:00:01", "comment": "x[y"},
+		"длинное":    {"mac": "AA:BB:CC:00:00:01", "comment": strings.Repeat("я", 121)},
+		"плохой MAC": {"mac": "AA:BB", "comment": "x"},
+	} {
+		wantProblem(t, post(body, rkey("bad")), 400, "validation_failed")
+		_ = name
+	}
+	if w.count() != calls {
+		t.Fatal("исполнитель вызван для недопустимого запроса")
+	}
+	// Отказ защиты роли и обрыв — штатные ответы; повтор под тем же ключом не пишет второй раз.
+	w.err = &domain.GuardError{Reason: "роль dev"}
+	wantProblem(t, post(ok, rkey("guard")), 403, "forbidden_by_guard")
+	w.err = &routeros.UnknownOutcomeError{Err: errors.New("обрыв")}
+	key := rkey("unknown")
+	before := w.count()
+	wantProblem(t, post(ok, key), 504, "outcome_unknown")
+	wantProblem(t, post(ok, key), 504, "outcome_unknown")
+	if w.count() != before+1 {
+		t.Fatalf("слепой повтор записи: %d вызовов", w.count()-before)
+	}
+}

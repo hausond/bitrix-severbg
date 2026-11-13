@@ -102,6 +102,12 @@ func writeKind(err error) string {
 // begin — общее начало записи: исполнитель есть, защита записи разрешает, роутер свободен, защиты 10.18 пройдены.
 // Возвращает роутер, прошедший защиты, и функцию освобождения (замок и место в очереди параллельности).
 func (s *Service) begin(ctx context.Context, who Who, id, action string, skipInterval bool) (prepared, func(), error) {
+	return s.beginWith(ctx, who, id, action, skipInterval, true)
+}
+
+// beginWith — begin; guarded=false — действие без защиты записи (режим и read_only): единственная проверка — роль
+// машины (на dev на роутеры не пишем). Так устроена смена названия устройства из списка устройств.
+func (s *Service) beginWith(ctx context.Context, who Who, id, action string, skipInterval, guarded bool) (prepared, func(), error) {
 	if s.o.Writer == nil {
 		return prepared{}, nil, ErrWriteDisabled
 	}
@@ -109,7 +115,13 @@ func (s *Service) begin(ctx context.Context, who Who, id, action string, skipInt
 	if err != nil {
 		return prepared{}, nil, err
 	}
-	if gerr := s.o.Guard.AllowRouterWrite(r); gerr != nil {
+	var gerr error
+	if guarded {
+		gerr = s.o.Guard.AllowRouterWrite(r)
+	} else if !s.o.CommentEditAllowed {
+		gerr = &domain.GuardError{Reason: "роль машины dev: запись на роутеры разрешена только на эталоне и боевом сервере"}
+	}
+	if gerr != nil {
 		rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, RequestID: who.RequestID, Action: action, MachineID: id,
 			Result: domain.ResultDenied, Detail: "denied"}
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -240,6 +252,36 @@ func (s *Service) NATForward(ctx context.Context, who Who, id string, req domain
 	return s.simple(ctx, who, id, domain.ActionRouterNATForward, func(p prepared) (routeros.WriteResult, error) {
 		return s.o.Writer.NATForward(ctx, p.target(), req, s.hooks(id))
 	})
+}
+
+// SetClientComment меняет название устройства — comment его аренды DHCP на роутере (по MAC). Защита записи (режим и
+// read_only) на это действие не распространяется (решение владельца); остаются роль машины, пароль и пауза роутера,
+// проверка существования аренды и проверка результата. Снимок конфигурации «до» не снимается. После успеха название
+// обновляется и в сохранённом списке устройств.
+func (s *Service) SetClientComment(ctx context.Context, who Who, id string, req domain.ClientCommentRequest) (WriteOutcome, error) {
+	req, err := req.Validate()
+	if err != nil {
+		return WriteOutcome{}, err
+	}
+	p, done, err := s.beginWith(ctx, who, id, domain.ActionRouterClientComment, true, false)
+	if err != nil {
+		return WriteOutcome{}, err
+	}
+	res, cerr := s.o.Writer.ClientComment(ctx, p.target(), req)
+	done()
+	out := WriteOutcome{Status: res.Status, ObjectID: res.ObjectID, Items: res.Items}
+	router, timedOut, ferr := s.finish(ctx, p, id, domain.ActionRouterClientComment, res.Result, cerr, res.Status)
+	if ferr != nil {
+		return WriteOutcome{}, ferr
+	}
+	if cerr == nil && s.o.StoreHostnames && (res.Status == domain.WriteApplied || res.Status == domain.WriteAlreadyApplied) {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if uerr := s.o.Store.SetRouterClientName(sctx, id, req.MAC, req.Comment); uerr != nil {
+			s.o.Logger.WarnContext(ctx, "название устройства не обновлено в списке", "router_id", id, "err", uerr.Error())
+		}
+	}
+	return result(router, cerr, timedOut, out)
 }
 
 // DisableServices отключает лишние сервисы RouterOS.
