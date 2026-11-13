@@ -80,10 +80,12 @@ class PcAdminAdapter:
         idempotency_action: str = "",
         request_id: str | None = None,
         timeout: float | None = None,
+        text: bool = False,
     ) -> Any:
         """Выполняет запрос. Ответ — разобранный JSON (None для 204). Ошибка — PcAdminError.
 
         timeout — свой срок запроса (медленные опросы брандмауэра и команды записи над службами); пусто — общий.
+        text — ответ отдаётся строкой, без разбора JSON (скачивание текста конфигурации).
         """
         if not self.configured:
             raise PcAdminError(
@@ -104,7 +106,7 @@ class PcAdminAdapter:
             resp = self._send(method, path, headers, params, json, content, timeout)
         except httpx.HTTPError:
             raise PcAdminError(502, "upstream_unavailable", "Сервис pc-admin недоступен") from None
-        return self._parse(resp)
+        return self._parse(resp, text)
 
     def _send(
         self,
@@ -129,8 +131,10 @@ class PcAdminAdapter:
             return client.request(method, path, **kwargs)
 
     @staticmethod
-    def _parse(resp: httpx.Response) -> Any:
+    def _parse(resp: httpx.Response, text: bool = False) -> Any:
         if resp.status_code < 400:
+            if text:
+                return resp.text
             return resp.json() if resp.content else None
         try:
             body = resp.json()

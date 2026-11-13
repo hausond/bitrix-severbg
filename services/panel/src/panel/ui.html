@@ -1753,10 +1753,14 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <input type="file" id="pc-rt-file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="rtImportFile(this)">
         <button class="sec sm" id="pc-rt-check-sel" onclick="rtCheckSelected()">Проверить выбранные</button>
         <button class="sec sm" id="pc-rt-collect-sel">Собрать с выбранных</button>
+        <button class="sec sm" id="pc-rt-refresh-sel" title="Устройства и разделы данных (как в Winbox), только чтение">Обновить данные у выбранных</button>
+        <button class="sec sm" id="pc-rt-install-sel" title="Запись на роутеры: пользователь pcadmin и вход по ключу (до 10, по одному)">Установить доступ по ключу</button>
         <button class="sec sm" onclick="rtLoad()"><svg class="i"><use href="#i-refresh"/></svg>Обновить список</button>
       </div>
       <div class="hint" id="pc-rt-batch" style="display:none"></div>
       <div class="hint" id="pc-rt-cbatch" style="display:none"></div>
+      <div class="hint" id="pc-rt-rbatch" style="display:none"></div>
+      <div class="hint" id="pc-rt-ibatch" style="display:none"></div>
       <div class="hint" id="pc-rt-notice" style="display:none"></div>
       <div class="tablebox">
         <table>
@@ -1769,10 +1773,11 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
               <th style="width:190px">Проверка</th>
               <th style="width:230px">Подключено</th>
               <th style="width:200px">Устройство</th>
-              <th style="width:300px">Действия</th>
+              <th style="width:110px">Версия RouterOS</th>
+              <th style="width:340px">Действия</th>
             </tr>
           </thead>
-          <tbody id="pc-rt-rows"><tr><td colspan="8" class="empty">Загрузка…</td></tr></tbody>
+          <tbody id="pc-rt-rows"><tr><td colspan="9" class="empty">Загрузка…</td></tr></tbody>
         </table>
       </div>
       <div class="hint" data-no-collapse="1">Проверка связи — один вход по SSH и три команды только на чтение (идентификатор, ресурсы, плата); ничего на роутере не меняется. Пароль хранится зашифрованным, показать его нельзя — только задать новый. Ключ хоста запоминается при первой удачной проверке; при смене ключа роутер встаёт на паузу до вашего подтверждения.</div>
@@ -4382,7 +4387,7 @@ const RT_PAUSE={
   auth_failed:'пароль не принят — задайте новый пароль',
   host_key_mismatch:'ключ хоста сменился — подтвердите новый ключ'
 };
-const RT_STOP={auth_failed_twice:'остановлено: два отказа пароля подряд'};
+const RT_STOP={auth_failed_twice:'остановлено: два отказа пароля подряд',install_failed:'остановлено: сбой на одном из роутеров, остальные не тронуты'};
 const RT_MAX_BATCH=50;
 let RT_ITEMS=[];
 let RT_SEL=new Set();
@@ -4480,6 +4485,14 @@ function rtStateCell(r){
     td.appendChild(document.createTextNode(' '));
     td.appendChild(rtText('span',why,'mut'));
   }
+  if(r.access_mode==='key'){
+    td.appendChild(document.createTextNode(' '));
+    td.appendChild(rtBadge('b-mut','ключ'));
+  }
+  if(r.read_only===false){
+    td.appendChild(document.createTextNode(' '));
+    td.appendChild(rtBadge('b-rev','запись разрешена'));
+  }
   return td;
 }
 function rtBadge(cls,text){return rtText('span',text,'badge '+cls)}
@@ -4492,7 +4505,7 @@ function rtRender(){
   if(!RT_ITEMS.length){
     const tr=document.createElement('tr');
     const td=rtText('td','Роутеров нет. Добавьте вручную или импортируйте CSV.','empty');
-    td.colSpan=8;
+    td.colSpan=9;
     tr.appendChild(td);
     tb.appendChild(tr);
     return;
@@ -4520,15 +4533,16 @@ function rtRender(){
     tr.appendChild(chk);
     tr.appendChild(rtCollectCell(r));
     const dev=document.createElement('td');
-    const parts=[r.identity,r.model,r.ros_version?('RouterOS '+r.ros_version):null,
+    const parts=[r.identity,r.model,
       (r.uptime_seconds!=null)?('работает '+pcUptime(r.uptime_seconds)):null].filter(Boolean);
     dev.appendChild(parts.length?rtText('span',parts.join(' · ')):rtText('span','—','mut'));
     tr.appendChild(dev);
+    tr.appendChild(r.ros_version?rtText('td',r.ros_version):rtText('td','—','mut'));
     const act=document.createElement('td');
     const actBox=document.createElement('div');
     actBox.style.cssText='display:flex;flex-wrap:wrap;gap:4px';
     act.appendChild(actBox);
-    const noCheck=r.state==='paused'||r.state==='no_password'||r.password_state!=='set';
+    const noCheck=r.state==='paused'||r.state==='no_password'||(r.password_state!=='set'&&r.access_mode!=='key');
     const bCheck=rtButton('Проверить',b=>rtCheckOne(b,r),'sec sm',noCheck?'Роутер на паузе или без пароля: сначала задайте пароль':'Один вход по SSH, три команды чтения');
     bCheck.disabled=noCheck;
     actBox.appendChild(bCheck);
@@ -4536,8 +4550,12 @@ function rtRender(){
     actBox.appendChild(rtButton('Изменить',()=>rtOpenForm(r.id)));
     const bCol=rtButton('Собрать устройства',b=>rtCollectOne(b,r),'sec sm',noCheck?'Роутер на паузе или без пароля: сначала задайте пароль':'Один вход по SSH, только команды чтения');
     bCol.disabled=noCheck;
-    rtCooldown(r,[bCheck,bCol],noCheck);
+    const bRef=rtButton('Обновить данные',b=>rtRefreshOne(b,r),'sec sm',noCheck?'Роутер на паузе или без пароля: сначала задайте пароль':'Один вход по SSH, устройства и разделы данных, только чтение');
+    bRef.disabled=noCheck;
+    rtCooldown(r,[bCheck,bCol,bRef],noCheck);
     actBox.appendChild(bCol);
+    actBox.appendChild(bRef);
+    actBox.appendChild(rtButton('Карточка',()=>rcOpen(r),'sec sm','Разделы данных, журнал и конфигурация (только чтение)'));
     actBox.appendChild(rtButton('Устройства',()=>rtOpenDevices(r),'sec sm','Показать сохранённый снимок'));
     if(r.host_key_pending)actBox.appendChild(rtButton('Принять ключ',()=>rtOpenAcceptKey(r)));
     actBox.appendChild(rtButton('Удалить',()=>rtDelete(r),'sec sm'));
@@ -4835,10 +4853,13 @@ function rtOpen(){
     RT_DEV_READY=true;
     rtDevInit();
     rtEl('pc-rt-collect-sel').addEventListener('click',rtCollectSelected);
+    rtEl('pc-rt-refresh-sel').addEventListener('click',rtRefreshSelected);
+    rtEl('pc-rt-install-sel').addEventListener('click',rtInstallSelected);
   }
   rtLoad();
   rtBatchPoll();
   rtCollectPoll();
+  rtRefreshPoll();
 }
 /* ---- устройства за роутерами (шаг 10.18b): сбор и просмотр снимков ---- */
 const RT_COLLECT={
@@ -5171,6 +5192,731 @@ function rtDevInit(){
   rtEl('pc-rt-devmore').addEventListener('click',()=>rtDevLoad(false));
   rtEl('pc-rt-tab-dev').addEventListener('click',()=>rtDevShowTab('dev'));
   rtEl('pc-rt-tab-nb').addEventListener('click',()=>rtDevShowTab('nb'));
+}
+
+
+/* ---- карточка роутера «как в Winbox» (шаг 10.19a): разделы данных, журнал, конфигурация; только чтение ----
+   Всё, что пришло от роутера (имена, адреса, строки журнала, текст конфигурации), выводится через textContent. */
+const RC_TABS=[['overview','Обзор'],['interfaces','Интерфейсы'],['addr','Адреса и маршруты'],['dhcp','DHCP'],
+  ['firewall','Firewall'],['queues','Очереди'],['svc','Сервисы и пользователи'],['log','Журнал'],['config','Конфиг'],['write','Запись']];
+const RC_SEC_STATE={ok:['b-ok','актуально'],stale:['b-rev','устарело'],failed:['b-err','нет данных']};
+const RC_CMD_ERR={command_failed:'роутер отклонил команду',output_too_large:'слишком большой ответ',timeout:'нет ответа (таймаут)',
+  secrets_unavailable:RT_NOKEY};
+const RC_LOG_TOPICS=['system','info','error','warning','critical','account','firewall','dhcp','interface','ssh','wireless','dns',
+  'route','ppp','ipsec','script','caps','bridge','health'];
+const RC_REASON={manual:'вручную',scheduled:'по расписанию','pre-change':'перед изменением'};
+let RC={r:null,tab:'overview',seq:0};
+
+function rcBase(){return '/api/v1/pcadmin/routers/'+encodeURIComponent(RC.r.id)}
+function rcBody(){return rtEl('rc-body')}
+function rcYN(v){return v===true?'да':(v===false?'—':(v==null?'—':String(v)))}
+function rcNote(text,cls){
+  const d=rtText('div',text,'hint '+(cls||''));
+  d.setAttribute('data-no-collapse','1');
+  return d;
+}
+function rcTitle(text){return rtText('h3',text,'sec')}
+
+/* Таблица по описанию колонок [ключ, заголовок]; логические значения — «да»/«—». */
+function rcTable(cols,rows,emptyText){
+  /* Колонка comment показывается, только если в данных есть хотя бы один комментарий (чтение комментариев объектов выключено по умолчанию). */
+  cols=cols.filter(c=>c[0]!=='comment'||rows.some(r=>r.comment));
+  const box=document.createElement('div');
+  box.className='tablebox';
+  const t=document.createElement('table');
+  const th=document.createElement('thead');
+  const hr=document.createElement('tr');
+  cols.forEach(c=>hr.appendChild(rtText('th',c[1])));
+  th.appendChild(hr);
+  t.appendChild(th);
+  const tb=document.createElement('tbody');
+  if(!rows.length){
+    const tr=document.createElement('tr');
+    const td=rtText('td',emptyText||'Нет записей','empty');
+    td.colSpan=cols.length;
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  }
+  rows.forEach(r=>{
+    const tr=document.createElement('tr');
+    cols.forEach(c=>tr.appendChild(rtText('td',rcYN(r[c[0]]))));
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb);
+  box.appendChild(t);
+  return box;
+}
+/* Одиночный объект «колонка → значение» как таблица из двух столбцов; labels — подписи нужных колонок. */
+function rcKv(obj,labels){
+  const rows=[];
+  Object.keys(labels).forEach(k=>{if(obj&&obj[k]!=null&&obj[k]!=='')rows.push({k:labels[k],v:obj[k]})});
+  return rcTable([['k','Параметр'],['v','Значение']],rows,'Нет данных');
+}
+
+async function rcSection(name){
+  return pcCall(rcBase()+'/sections/'+encodeURIComponent(name),null,true);
+}
+/* Строка состояния раздела: актуально / устарело (последний сбор не удался) / нет данных. */
+function rcStateLine(sec){
+  const box=document.createElement('div');
+  box.className='toolbar';
+  const m=RC_SEC_STATE[sec&&sec.state]||RC_SEC_STATE.failed;
+  box.appendChild(rtBadge(m[0],m[1]));
+  let t='';
+  if(!sec||!sec.data_at)t=' Данных ещё нет: нажмите «Обновить данные».';
+  else{
+    t=' данные от '+pcTime(sec.data_at)+' ('+pcAgo(sec.data_at)+')';
+    if(sec.state!=='ok')t+='; последнее обновление раздела не удалось'+(sec.error_code?' ('+(RC_CMD_ERR[sec.error_code]||sec.error_code)+')':'')+', показаны прежние данные';
+  }
+  box.appendChild(rtText('span',t,'mut'));
+  return box;
+}
+function rcPartNotes(data){
+  const parts=[];
+  if(data.truncated&&data.truncated.length)parts.push('Часть данных обрезана пределом строк: '+data.truncated.join(', ')+'.');
+  if(data.unavailable&&data.unavailable.length)parts.push('Роутер не поддерживает: '+data.unavailable.join(', ')+'.');
+  return parts.length?rcNote(parts.join(' ')):null;
+}
+function rcRows(data,key){return (data&&Array.isArray(data[key]))?data[key]:[]}
+
+/* Раздел целиком: state-строка, потом блоки; blocks = [[заголовок, ключ части, колонки]] */
+async function rcRenderSections(seq,sections){
+  const body=rcBody();
+  body.textContent='';
+  for(const s of sections){
+    const sec=await rcSection(s.name);
+    if(seq!==RC.seq)return;
+    if(sections.length>1||s.title)body.appendChild(rcTitle(s.title||s.name));
+    body.appendChild(rcStateLine(sec));
+    const data=(sec&&sec.data)||{};
+    if(s.render)s.render(body,data,sec);
+    else(s.blocks||[]).forEach(b=>{
+      if(b[0])body.appendChild(rtText('div',b[0],'mut'));
+      body.appendChild(rcTable(b[2],rcRows(data,b[1]),sec&&sec.data_at?'Записей нет':'Данных нет'));
+    });
+    const n=rcPartNotes(data);
+    if(n)body.appendChild(n);
+  }
+}
+
+const RC_VIEWS={
+  overview:seq=>rcRenderSections(seq,[
+    {name:'system',title:'Система',render:(box,d)=>{
+      box.appendChild(rcKv(d.identity,{name:'Имя (identity)'}));
+      box.appendChild(rcKv(d.resource,{version:'Версия RouterOS','board-name':'Плата','architecture-name':'Архитектура',platform:'Платформа',
+        uptime:'Работает','cpu-load':'Загрузка процессора, %',cpu:'Процессор','cpu-count':'Ядер','cpu-frequency':'Частота, МГц',
+        'free-memory':'Свободно ОЗУ','total-memory':'Всего ОЗУ','free-hdd-space':'Свободно на диске','total-hdd-space':'Всего на диске'}));
+      if(d.routerboard&&Object.keys(d.routerboard).length)box.appendChild(rcKv(d.routerboard,{routerboard:'RouterBOARD',model:'Модель',
+        'current-firmware':'Прошивка','upgrade-firmware':'Доступна прошивка','factory-firmware':'Заводская прошивка'}));
+      if(d.health&&Object.keys(d.health).length){
+        const lab={};Object.keys(d.health).forEach(k=>{lab[k]=k});
+        box.appendChild(rtText('div','Датчики','mut'));
+        box.appendChild(rcKv(d.health,lab));
+      }
+      if(d.update&&Object.keys(d.update).length){
+        box.appendChild(rtText('div','Обновления (состояние, проверка не запускалась)','mut'));
+        box.appendChild(rcKv(d.update,{channel:'Канал','installed-version':'Установлена','latest-version':'Последняя известная',status:'Статус'}));
+      }
+      box.appendChild(rtText('div','Пакеты','mut'));
+      box.appendChild(rcTable([['name','Пакет'],['version','Версия'],['disabled','Отключён']],rcRows(d,'packages'),'Нет данных'));
+    }},
+    {name:'dns',title:'DNS',render:(box,d)=>box.appendChild(rcKv(d.settings,{servers:'Серверы','dynamic-servers':'Динамические серверы',
+      'allow-remote-requests':'Разрешены внешние запросы','cache-size':'Размер кэша','cache-used':'Занято в кэше'}))}
+  ]),
+  interfaces:seq=>rcRenderSections(seq,[{name:'interfaces',blocks:[['','interfaces',[['name','Имя'],['type','Тип'],['running','Работает'],
+    ['disabled','Отключён'],['mtu','MTU'],['rx-byte','Принято, байт'],['tx-byte','Отправлено, байт'],['rx-packet','Пакетов принято'],
+    ['tx-packet','Пакетов отправлено'],['comment','Комментарий']]]]}]),
+  addr:seq=>rcRenderSections(seq,[
+    {name:'addresses',title:'Адреса',blocks:[['','addresses',[['address','Адрес'],['network','Сеть'],['interface','Интерфейс'],
+      ['disabled','Отключён'],['dynamic','Динамический'],['comment','Комментарий']]]]},
+    {name:'routes',title:'Маршруты',blocks:[['','routes',[['dst-address','Назначение'],['gateway','Шлюз'],['distance','Дистанция'],
+      ['active','Активный'],['dynamic','Динамический'],['disabled','Отключён'],['comment','Комментарий']]]]}]),
+  dhcp:seq=>rcRenderSections(seq,[{name:'dhcp',blocks:[
+    ['DHCP-серверы','servers',[['name','Имя'],['interface','Интерфейс'],['address-pool','Пул'],['lease-time','Срок аренды'],['disabled','Отключён']]],
+    ['Пулы адресов','pools',[['name','Имя'],['ranges','Диапазоны']]],
+    ['Сети DHCP','networks',[['address','Сеть'],['gateway','Шлюз'],['dns-server','DNS']]]]}]),
+  firewall:seq=>rcRenderSections(seq,[
+    {name:'firewall_filter',title:'Правила filter',blocks:[['','rules',[['chain','Цепочка'],['action','Действие'],['protocol','Протокол'],
+      ['src-address','Откуда'],['dst-address','Куда'],['src-port','Порт отправителя'],['dst-port','Порт назначения'],['in-interface','Входящий'],
+      ['out-interface','Исходящий'],['connection-state','Состояние'],['disabled','Отключено'],['dynamic','Динамическое'],['bytes','Байт'],['packets','Пакетов'],
+      ['comment','Комментарий']]]]},
+    {name:'firewall_nat',title:'Правила NAT',blocks:[['','rules',[['chain','Цепочка'],['action','Действие'],['protocol','Протокол'],
+      ['src-address','Откуда'],['dst-address','Куда'],['src-port','Порт отправителя'],['dst-port','Порт назначения'],['in-interface','Входящий'],
+      ['out-interface','Исходящий'],['to-addresses','На адрес'],['to-ports','На порт'],['disabled','Отключено'],['dynamic','Динамическое'],['bytes','Байт'],
+      ['packets','Пакетов'],['comment','Комментарий']]]]}]),
+  queues:seq=>rcRenderSections(seq,[{name:'queues',blocks:[
+    ['Simple queues','simple',[['name','Имя'],['target','Цель'],['max-limit','Лимит'],['disabled','Отключена'],['comment','Комментарий']]],
+    ['Queue tree','tree',[['name','Имя'],['parent','Родитель'],['max-limit','Лимит'],['disabled','Отключена'],['comment','Комментарий']]]]}]),
+  svc:seq=>rcRenderSections(seq,[
+    {name:'services',title:'Сервисы IP',blocks:[['','services',[['name','Сервис'],['port','Порт'],['address','Разрешённые адреса'],['disabled','Отключён']]]]},
+    {name:'users',title:'Пользователи роутера',blocks:[['','users',[['name','Имя'],['group','Группа'],['disabled','Отключён'],
+      ['last-logged-in','Последний вход'],['address','Разрешённые адреса']]]]}]),
+  log:seq=>rcViewLog(seq),
+  config:seq=>rcViewConfig(seq),
+  write:seq=>rcViewWrite(seq)
+};
+
+function rcShowTab(tab){
+  RC.tab=tab;
+  RC.seq++;
+  const seq=RC.seq;
+  document.querySelectorAll('#rc-tabs button').forEach(b=>{b.className=(b.dataset.tab===tab)?'sm':'sec sm'});
+  rtEl('rc-body').textContent='';
+  rcBody().appendChild(rtText('div','Загрузка…','empty'));
+  Promise.resolve(RC_VIEWS[tab](seq)).catch(()=>{});
+}
+
+function rcHeader(){
+  const r=RC.r;
+  rtEl('rc-title').textContent='Роутер: '+r.name+' · '+r.host;
+  const st=rtEl('rc-state');
+  st.textContent='';
+  const m=RT_STATE[r.state]||['b-mut',r.state];
+  st.appendChild(rtBadge(m[0],m[1]));
+  const parts=[r.identity,r.model,r.ros_version?('RouterOS '+r.ros_version):null].filter(Boolean);
+  rtEl('rc-meta').textContent=parts.join(' · ');
+}
+
+function rcOpen(r){
+  RC={r:r,tab:'overview',seq:0};
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec" id="rc-title"></h2>
+      <button class="sm ghost icon-btn" id="rc-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="toolbar"><span id="rc-state"></span><span class="mut" id="rc-meta"></span><span class="sp"></span>
+      <button class="sm" id="rc-refresh" title="Один вход по SSH и только команды чтения: устройства и все разделы">Обновить данные</button></div>
+    <div class="toolbar" id="rc-tabs"></div>
+    <div class="hint" id="rc-note" style="display:none"></div>
+    <div id="rc-body"></div>
+    <div class="hint" data-no-collapse="1">На всех вкладках, кроме «Запись», на роутере ничего не меняется. Данные разделов хранятся в базе pc-admin; журнал не хранится вообще, конфигурация хранится шифрованной. Комментарии объектов и пользователей показываются, только если их чтение включено в настройке сервиса; комментарии аренд DHCP, ARP, Wi-Fi и пользователей не читаются никогда.</div>`,true);
+  const tabs=rtEl('rc-tabs');
+  RC_TABS.forEach(t=>{
+    const b=rtButton(t[1],()=>rcShowTab(t[0]),'sec sm');
+    b.dataset.tab=t[0];
+    tabs.appendChild(b);
+  });
+  rtEl('rc-x').addEventListener('click',rcClose);
+  rtEl('rc-refresh').addEventListener('click',rcRefresh);
+  rcHeader();
+  const noRefresh=r.state==='paused'||r.state==='no_password'||(r.password_state!=='set'&&r.access_mode!=='key');
+  if(noRefresh){rtEl('rc-refresh').disabled=true;rtEl('rc-refresh').title='Роутер на паузе или без пароля: сначала задайте пароль'}
+  rcShowTab('overview');
+}
+function rcClose(){
+  RC.seq++;
+  rtCloseModal();
+}
+function rcInfo(text){
+  const n=rtEl('rc-note');
+  if(!n)return;
+  n.textContent=text;
+  n.style.display=text?'block':'none';
+}
+
+async function rcRefresh(){
+  const r=RC.r;
+  const res=await btnLoad(rtEl('rc-refresh'),()=>rtCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/refresh',{method:'POST'}));
+  await rtLoad(true);
+  if(!rtEl('rc-title'))return;
+  const fresh=RT_ITEMS.find(x=>x.id===r.id);
+  if(fresh)RC.r=fresh;
+  rcHeader();
+  if(res){
+    const bad=(res.sections||[]).filter(s=>s.state!=='ok').map(s=>s.section+(s.error_code?' ('+(RC_CMD_ERR[s.error_code]||s.error_code)+')':''));
+    let t=res.result==='failed'?'Обновление не удалось: '+(RT_ERR[res.error_code]||res.error_code||'нет ответа')+'. Прежние данные сохранены.'
+      :'Данные обновлены.';
+    if(res.result!=='failed'&&bad.length)t+=' Не обновились разделы: '+bad.join(', ')+' — показаны прежние данные.';
+    rcInfo(t);
+  }else rcInfo('');
+  if(RC_VIEWS[RC.tab])rcShowTab(RC.tab);
+}
+
+/* ---- журнал: читается с роутера по запросу и нигде не сохраняется ---- */
+async function rcViewLog(seq){
+  const body=rcBody();
+  body.textContent='';
+  body.appendChild(rcNote('Журнал читается с роутера при нажатии кнопки: один вход по SSH и команда чтения. Строки нигде не сохраняются — ни в базе, ни в журнале сервиса, ни в аудите (там только число строк). Журнал может содержать адреса и имена клиентов.'));
+  const bar=document.createElement('div');
+  bar.className='toolbar';
+  const lines=document.createElement('select');
+  [100,200,500,1000].forEach(n=>{const o=document.createElement('option');o.value=String(n);o.textContent='последние '+n;lines.appendChild(o)});
+  lines.value='200';
+  const topic=document.createElement('select');
+  const all=document.createElement('option');all.value='';all.textContent='все темы';topic.appendChild(all);
+  RC_LOG_TOPICS.forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent=t;topic.appendChild(o)});
+  const out=document.createElement('pre');
+  out.style.cssText='white-space:pre-wrap;word-break:break-all;max-height:60vh;overflow:auto;margin-top:10px';
+  out.textContent='Нажмите «Прочитать журнал».';
+  const go=rtButton('Прочитать журнал',async b=>{
+    const q=new URLSearchParams({lines:lines.value});
+    if(topic.value)q.set('topic',topic.value);
+    const res=await btnLoad(b,()=>rtCall(rcBase()+'/log?'+q.toString()));
+    if(seq!==RC.seq)return;
+    await rtLoad(true);
+    if(!res){out.textContent='Журнал не получен.';return}
+    if(res.error_code){out.textContent='Роутер не отдал журнал: '+(RC_CMD_ERR[res.error_code]||res.error_code);return}
+    out.textContent=(res.lines&&res.lines.length)?res.lines.join(String.fromCharCode(10)):'Строк нет.';
+  },'sm','Один вход по SSH, только чтение');
+  [lines,topic,go].forEach(e=>bar.appendChild(e));
+  body.appendChild(bar);
+  body.appendChild(out);
+}
+
+/* ---- конфигурация: снимки, версии, дифф, скачивание ---- */
+function rcDiffBox(text){
+  const box=document.createElement('pre');
+  box.style.cssText='white-space:pre-wrap;word-break:break-all;max-height:55vh;overflow:auto;margin-top:10px';
+  if(!text){box.textContent='Различий нет.';return box}
+  text.split(String.fromCharCode(10)).forEach(l=>{
+    const d=document.createElement('div');
+    d.textContent=l;
+    if(l.startsWith('+ '))d.style.color='var(--ok)';
+    else if(l.startsWith('- '))d.style.color='var(--err)';
+    else if(l.startsWith('@@'))d.style.color='var(--mut)';
+    box.appendChild(d);
+  });
+  return box;
+}
+async function rcViewConfig(seq){
+  const body=rcBody();
+  const res=await pcCall(rcBase()+'/config/snapshots',null,true);
+  if(seq!==RC.seq)return;
+  body.textContent='';
+  body.appendChild(rcNote('Конфигурация снимается командой экспорта без чувствительных данных (вывод в stdout, файл на роутере не создаётся) и хранится шифрованной. Новая версия появляется, только если текст изменился (заголовок с датой не считается). Хранится последних версий: '+((res&&res.keep)||'—')+'.'));
+  const bar=document.createElement('div');
+  bar.className='toolbar';
+  const view=document.createElement('div');
+  const snap=rtButton('Снять конфигурацию сейчас',async b=>{
+    const r2=await btnLoad(b,()=>rtCall(rcBase()+'/config/snapshot',{method:'POST'}));
+    await rtLoad(true);
+    if(seq!==RC.seq||!r2)return;
+    if(r2.error_code)rcInfo('Конфигурацию снять не удалось: '+(RC_CMD_ERR[r2.error_code]||r2.error_code));
+    else rcInfo(r2.changed?'Сохранена новая версия конфигурации.':'Конфигурация не изменилась: новая версия не создана.');
+    rcShowTab('config');
+  },'sm','Один вход по SSH, только чтение');
+  bar.appendChild(snap);
+  body.appendChild(bar);
+  const items=(res&&res.items)||[];
+  const tbl=document.createElement('div');
+  tbl.className='tablebox';
+  const t=document.createElement('table');
+  const hr=document.createElement('tr');
+  ['№','Снята','Причина','Размер','RouterOS','Проверена','Действия'].forEach(h=>hr.appendChild(rtText('th',h)));
+  const th=document.createElement('thead');th.appendChild(hr);t.appendChild(th);
+  const tb=document.createElement('tbody');
+  if(!items.length){
+    const tr=document.createElement('tr');const td=rtText('td','Версий нет: снимите конфигурацию.','empty');td.colSpan=7;tr.appendChild(td);tb.appendChild(tr);
+  }
+  items.forEach((v,i)=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(rtText('td',v.id));
+    tr.appendChild(rtText('td',pcTime(v.taken_at)));
+    tr.appendChild(rtText('td',RC_REASON[v.reason]||v.reason));
+    tr.appendChild(rtText('td',v.size+' Б'));
+    tr.appendChild(rtText('td',v.ros_version||'—'));
+    tr.appendChild(rtText('td',pcAgo(v.last_checked_at)));
+    const act=document.createElement('td');
+    act.appendChild(rtButton('Открыть',async b=>{
+      const c=await btnLoad(b,()=>pcCall(rcBase()+'/config/snapshots/'+v.id,null,false));
+      if(seq!==RC.seq||!c)return;
+      view.textContent='';
+      view.appendChild(rtText('div','Версия '+c.id+' от '+pcTime(c.taken_at),'mut'));
+      const pre=document.createElement('pre');
+      pre.style.cssText='white-space:pre-wrap;word-break:break-all;max-height:55vh;overflow:auto;margin-top:6px';
+      pre.textContent=c.content;
+      view.appendChild(pre);
+    },'sec sm'));
+    const dl=document.createElement('a');
+    dl.className='btn sec sm';
+    dl.textContent='Скачать';
+    dl.href=apiUrl(rcBase()+'/config/snapshots/'+v.id+'/download');
+    dl.title='Файл .rsc; скачивание пишется в журнал действий';
+    act.appendChild(dl);
+    if(i+1<items.length)act.appendChild(rtButton('Сравнить с предыдущей',async b=>{
+      const d=await btnLoad(b,()=>rtCall(rcBase()+'/config/diff?from='+items[i+1].id+'&to='+v.id));
+      if(seq!==RC.seq)return;
+      view.textContent='';
+      if(!d){view.appendChild(rcNote('Сравнить версии не удалось: слишком много различий или версия недоступна.'));return}
+      view.appendChild(rtText('div','Версия '+d.from+' → '+d.to+': добавлено '+d.added+', удалено '+d.removed,'mut'));
+      view.appendChild(rcDiffBox(d.text));
+    },'sec sm'));
+    tr.appendChild(act);
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb);
+  tbl.appendChild(t);
+  body.appendChild(tbl);
+  body.appendChild(view);
+}
+
+/* ---- обновление данных у выбранных роутеров ---- */
+function rtRefreshSelected(){
+  const ids=RT_ITEMS.filter(r=>RT_SEL.has(r.id)).map(r=>r.id);
+  if(!ids.length){alert('Отметьте роутеры в списке');return}
+  if(ids.length>RT_MAX_BATCH){alert('За один раз можно обновить не больше '+RT_MAX_BATCH+' роутеров. Отмечено: '+ids.length);return}
+  pcShowModal(`
+    <div class="modal-h">
+      <h2 class="sec">Обновить данные выбранных роутеров</h2>
+      <button class="sm ghost icon-btn" id="pc-rt-m-x" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="alert err" style="display:block;margin-top:10px" id="pc-rt-m-warn"></div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="pc-rt-m-ok"> Понимаю, что неверный пароль может заблокировать адрес на роутере</label>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-m-go" disabled>Обновить данные</button>
+      <button class="sm sec" id="pc-rt-m-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-m-warn').textContent='Будет выполнен вход по SSH на роутеры: '+ids.length+' и прочитаны устройства и разделы данных (только чтение, ничего не меняется). Роутеры без пароля, на паузе и опрошенные меньше минуты назад пропускаются. После двух отказов пароля подряд обновление останавливается. Роутер, не принявший пароль, ставится на паузу.';
+  rtEl('pc-rt-m-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-m-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-m-ok').addEventListener('change',e=>{rtEl('pc-rt-m-go').disabled=!e.target.checked});
+  rtEl('pc-rt-m-go').addEventListener('click',async()=>{
+    const btn=rtEl('pc-rt-m-go');
+    const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/refresh',
+      {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})},false));
+    if(!res)return;
+    rtCloseModal();
+    RT_SEL.clear();
+    const skipped=res.skipped_paused+res.skipped_no_password+res.skipped_too_soon;
+    if(skipped)alert('Принято к обновлению: '+res.accepted+String.fromCharCode(10)+'пропущено: '+skipped+' (на паузе: '+res.skipped_paused+', без пароля: '+res.skipped_no_password+', слишком рано: '+res.skipped_too_soon+')');
+    rtRefreshPoll();
+  });
+}
+let RT_RPOLL_TIMER=null;
+async function rtRefreshPoll(){
+  clearTimeout(RT_RPOLL_TIMER);
+  RT_RPOLL_TIMER=null;
+  const box=rtEl('pc-rt-rbatch');
+  if(!box)return;
+  const st=await pcCall('/api/v1/pcadmin/routers/refresh',null,true);
+  if(!st){box.style.display='none';return}
+  if(st.total>0&&(st.running||st.finished_at)){
+    let t='Пакетное обновление данных: обработано '+st.checked+' из '+st.total+' (успешно '+st.ok+', с ошибками '+st.failed+(st.skipped?', пропущено '+st.skipped:'')+')';
+    if(st.stopped_reason)t+=' — '+(RT_STOP[st.stopped_reason]||st.stopped_reason);
+    else if(st.running)t+=' — идёт…';
+    box.textContent=t;
+    box.style.display='block';
+  }else box.style.display='none';
+  await rtLoad(true);
+  if(st.running&&MODULE==='pcadmin'&&rtEl('v-prouters').classList.contains('active')){
+    RT_RPOLL_TIMER=setTimeout(rtRefreshPoll,5000);
+  }
+}
+async function rtRefreshOne(btn,r){
+  const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/'+encodeURIComponent(r.id)+'/refresh',{method:'POST'}));
+  await rtLoad(true);
+  if(!res)return;
+  if(res.result==='failed')alert('Обновление не удалось: '+(RT_ERR[res.error_code]||res.error_code||'нет ответа')+'. Прежние данные сохранены.');
+}
+
+/* ---- запись на роутеры (шаг 10.19b/c) ----
+   Запись работает, только когда в pc-admin включён режим записи (PC_ADMIN_ROUTER_WRITE_MODE=all на эталоне или боевом
+   сервере) и у роутера снята защита read_only; иначе pc-admin отвечает отказом защиты. Перед каждой записью сервис
+   сохраняет конфигурацию («перед изменением») и после проверяет результат. Всё, что пришло от роутера или введено
+   пользователем, выводится через textContent. */
+const WR_SVC=['telnet','ftp','www','api','api-ssl'];
+const WR_STATUS={applied:'выполнено',already_applied:'уже было так, на роутере ничего не менялось',
+  dry_run:'пробный прогон: проверка пройдена, на роутере ничего не менялось',
+  pending_confirmation:'ограничение выставлено и ждёт подтверждения: до указанного времени роутер сам вернёт прежний адрес SSH'};
+const WR_RESTRICT={none:'не ограничен',pending:'ограничен, ждёт подтверждения',confirmed:'ограничен адресами сервиса'};
+const WR_SVC_ITEM={applied:'отключён',already_applied:'уже был отключён',absent:'такого сервиса нет'};
+
+function wrJson(body){return {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}}
+function wrIsAdmin(){return !!(CURRENT_USER&&CURRENT_USER.role==='admin')}
+function wrInput(ph,max,w){
+  const i=document.createElement('input');
+  i.type='text';
+  i.placeholder=ph;
+  i.maxLength=max;
+  i.autocomplete='off';
+  i.style.maxWidth=(w||170)+'px';
+  return i;
+}
+function wrSelect(opts){
+  const s=document.createElement('select');
+  opts.forEach(o=>{const e=document.createElement('option');e.value=o[0];e.textContent=o[1];s.appendChild(e)});
+  return s;
+}
+function wrBar(){
+  const b=document.createElement('div');
+  b.className='toolbar';
+  b.style.flexWrap='wrap';
+  return b;
+}
+/* Итог записи: статус, номер созданного объекта, итог по сервисам, ключ, срок отката. */
+function wrReport(out,res){
+  out.textContent='';
+  if(!res)return;
+  const lines=[WR_STATUS[res.status]||res.status];
+  if(res.object_id)lines.push('номер объекта на роутере: '+res.object_id);
+  if(res.items)Object.keys(res.items).forEach(k=>lines.push(k+': '+(WR_SVC_ITEM[res.items[k]]||res.items[k])));
+  if(res.key_type)lines.push('ключ '+res.key_type+(res.fingerprint?', отпечаток '+res.fingerprint:'')+(res.password_erased?'; пароль администратора стёрт в реестре сервиса (на самом роутере не менялся)':''));
+  if(res.restrict_until)lines.push('таймер отката: до '+pcTime(res.restrict_until)+'; подтвердите ограничение кнопкой «Подтвердить ограничение»');
+  lines.forEach(l=>out.appendChild(rtText('div',l)));
+}
+/* Выполнить запись: подтверждение (кроме пробного прогона), запрос, обновление карточки роутера. */
+async function wrRun(btn,path,body,what,out){
+  if(!body.dry_run&&!confirm(what+String.fromCharCode(10)+String.fromCharCode(10)+'Перед записью сервис сохранит конфигурацию роутера (версия «перед изменением») и после проверит результат. Продолжить?'))return null;
+  const res=await btnLoad(btn,()=>rtCall(rcBase()+path,wrJson(body)));
+  await rtLoad(true);
+  if(rtEl('rc-title')){
+    const fresh=(res&&res.router)||RT_ITEMS.find(x=>x.id===RC.r.id);
+    if(fresh){RC.r=fresh;rcHeader()}
+  }
+  if(out)wrReport(out,res);
+  return res;
+}
+/* Две кнопки действия: пробный прогон (только проверка на роутере) и выполнение. */
+function wrButtons(bar,out,path,build,what,danger){
+  const run=(b,dry)=>{
+    const body=build();
+    if(!body)return;
+    body.dry_run=dry;
+    wrRun(b,path,body,typeof what==='function'?what(body):what,out).then(()=>{if(RC.tab==='write'&&!dry)rcShowTab('write')});
+  };
+  bar.appendChild(rtButton('Пробный прогон',b=>run(b,true),'sec sm','Только проверка на роутере: ничего не пишется'));
+  bar.appendChild(rtButton('Выполнить',b=>run(b,false),danger?'sm danger':'sm','Запись на роутер'));
+}
+
+function wrStateTable(r){
+  const rows=[
+    {k:'Защита записи',v:r.read_only?'включена: запись на этот роутер запрещена':'снята: запись разрешена (если в сервисе включён режим записи)'},
+    {k:'Вход сервиса',v:r.access_mode==='key'?'по ключу'+(r.access_fingerprint?' ('+r.access_fingerprint+')':''):'по паролю администратора из реестра'},
+    {k:'SSH роутера',v:(WR_RESTRICT[r.restrict_ssh]||r.restrict_ssh)+(r.restrict_ssh==='pending'&&r.restrict_until?' до '+pcTime(r.restrict_until):'')}
+  ];
+  return rcTable([['k','Параметр'],['v','Значение']],rows,'');
+}
+
+async function wrToggleReadOnly(btn){
+  const r=RC.r;
+  const want=!r.read_only;
+  if(!want&&!confirm('Снять защиту записи с роутера «'+r.name+'»? После этого действия на нём (DHCP, проброс портов, отключение сервисов, доступ по ключу) станут возможны, если в сервисе включён режим записи.'))return;
+  const res=await btnLoad(btn,()=>rtCall(rcBase(),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({read_only:want})}));
+  if(!res)return;
+  await rtLoad(true);
+  const fresh=RT_ITEMS.find(x=>x.id===r.id);
+  if(fresh)RC.r=fresh;
+  rcHeader();
+  rcShowTab('write');
+}
+
+function wrDhcpForm(box){
+  box.appendChild(rcTitle('Аренды DHCP'));
+  box.appendChild(rcNote('Номер аренды — внутренний номер объекта на роутере вида *1A. Комментарии у аренд не задаются и не читаются никогда.'));
+  const act=wrSelect([['make_static','Сделать статической (динамическую аренду)'],['add','Добавить статическую'],['disable','Отключить'],['enable','Включить'],['delete','Удалить']]);
+  const id=wrInput('№ аренды, например *1A',12,150);
+  const addr=wrInput('IP-адрес',15,130);
+  const mac=wrInput('MAC AA:BB:CC:DD:EE:FF',17,170);
+  const srv=wrInput('DHCP-сервер',32,130);
+  const out=document.createElement('div');
+  out.className='hint';
+  const bar=wrBar();
+  [act,id,addr,mac,srv].forEach(e=>bar.appendChild(e));
+  const sync=()=>{
+    const add=act.value==='add';
+    id.style.display=add?'none':'';
+    [addr,mac,srv].forEach(e=>{e.style.display=add?'':'none'});
+  };
+  act.addEventListener('change',sync);
+  sync();
+  const bar2=wrBar();
+  wrButtons(bar2,out,'/dhcp/lease-action',()=>{
+    if(act.value==='add'){
+      if(!addr.value.trim()||!mac.value.trim()||!srv.value.trim()){alert('Укажите адрес, MAC и имя DHCP-сервера');return null}
+      return {action:'add',address:addr.value.trim(),mac_address:mac.value.trim(),server:srv.value.trim()};
+    }
+    if(!id.value.trim()){alert('Укажите номер аренды');return null}
+    return {action:act.value,lease_id:id.value.trim()};
+  },b=>'DHCP: '+({make_static:'сделать аренду статической',add:'добавить статическую аренду',disable:'отключить аренду',enable:'включить аренду',delete:'удалить аренду'})[b.action]+'.',false);
+  box.appendChild(bar);
+  box.appendChild(bar2);
+  box.appendChild(out);
+}
+
+function wrNatForm(box){
+  box.appendChild(rcTitle('Проброс портов (NAT)'));
+  box.appendChild(rcNote('Создаётся правило dstnat → dst-nat с меткой сервиса. Изменять и удалять можно только правила с этой меткой. Порты управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) пробрасывать нельзя. Правила firewall forward сервис не меняет: проброс может не работать, если они его запрещают.'));
+  const act=wrSelect([['add','Добавить проброс'],['disable','Отключить правило'],['enable','Включить правило'],['delete','Удалить правило']]);
+  const rule=wrInput('№ правила, например *1A',12,150);
+  const proto=wrSelect([['tcp','tcp'],['udp','udp']]);
+  const port=wrInput('Внешний порт или 8000-8010',11,170);
+  const to=wrInput('Адрес внутри сети',15,140);
+  const toPort=wrInput('Порт назначения',5,120);
+  const iface=wrInput('Интерфейс (необязательно)',32,160);
+  const out=document.createElement('div');
+  out.className='hint';
+  const bar=wrBar();
+  [act,rule,proto,port,to,toPort,iface].forEach(e=>bar.appendChild(e));
+  const sync=()=>{
+    const add=act.value==='add';
+    rule.style.display=add?'none':'';
+    [proto,port,to,toPort,iface].forEach(e=>{e.style.display=add?'':'none'});
+  };
+  act.addEventListener('change',sync);
+  sync();
+  const bar2=wrBar();
+  wrButtons(bar2,out,'/nat/forward',()=>{
+    if(act.value==='add'){
+      if(!port.value.trim()||!to.value.trim()){alert('Укажите внешний порт и адрес внутри сети');return null}
+      const b={action:'add',protocol:proto.value,dst_port:port.value.trim(),to_address:to.value.trim()};
+      if(toPort.value.trim()){
+        const n=Number(toPort.value.trim());
+        if(!Number.isInteger(n)||n<0||n>65535){alert('Порт назначения: число от 0 до 65535');return null}
+        b.to_port=n;
+      }
+      if(iface.value.trim())b.in_interface=iface.value.trim();
+      return b;
+    }
+    if(!rule.value.trim()){alert('Укажите номер правила');return null}
+    return {action:act.value,rule_id:rule.value.trim()};
+  },b=>'NAT: '+({add:'добавить проброс порта',disable:'отключить правило',enable:'включить правило',delete:'удалить правило'})[b.action]+'.',false);
+  box.appendChild(bar);
+  box.appendChild(bar2);
+  box.appendChild(out);
+}
+
+function wrServicesForm(box){
+  box.appendChild(rcTitle('Лишние сервисы RouterOS'));
+  box.appendChild(rcNote('Отключаются только telnet, ftp, www, api и api-ssl. SSH и Winbox этим действием не отключаются.'));
+  const bar=wrBar();
+  const checks={};
+  WR_SVC.forEach(s=>{
+    const l=document.createElement('label');
+    l.className='check';
+    const c=document.createElement('input');
+    c.type='checkbox';
+    checks[s]=c;
+    l.appendChild(c);
+    l.appendChild(document.createTextNode(' '+s));
+    bar.appendChild(l);
+  });
+  const out=document.createElement('div');
+  out.className='hint';
+  const bar2=wrBar();
+  wrButtons(bar2,out,'/services/disable',()=>{
+    const list=WR_SVC.filter(s=>checks[s].checked);
+    if(!list.length){alert('Отметьте хотя бы один сервис');return null}
+    return {services:list};
+  },b=>'Отключить сервисы: '+b.services.join(', ')+'.',false);
+  box.appendChild(bar);
+  box.appendChild(bar2);
+  box.appendChild(out);
+}
+
+function wrAccessForm(box){
+  const r=RC.r;
+  box.appendChild(rcTitle('Доступ сервиса по ключу'));
+  box.appendChild(rcNote('Сервис создаёт собственную пару ключей для этого роутера и пользователя pcadmin с минимальными правами (ssh, read, write) со случайным паролем, который нигде не сохраняется. Открытый ключ загружается только командами RouterOS. Роутер записывается в реестр как «вход по ключу» только после проверочного входа новым подключением; пароль администратора в реестре сервиса при этом стирается, на самом роутере он не меняется. Не получилось — созданное на роутере удаляется.'));
+  const out=document.createElement('div');
+  out.className='hint';
+  const bar=wrBar();
+  if(r.access_mode==='key')bar.appendChild(rtText('span','Доступ по ключу установлен.','mut'));
+  else{
+    const b=rtButton('Установить доступ по ключу',async btn=>{
+      if(!confirm('Установить доступ по ключу на роутер «'+r.name+'»? Будут созданы группа и пользователь pcadmin; пароль администратора в реестре сервиса после успеха будет стёрт.'))return;
+      const res=await btnLoad(btn,()=>rtCall(rcBase()+'/access/install',{method:'POST'}));
+      await rtLoad(true);
+      const fresh=(res&&res.router)||RT_ITEMS.find(x=>x.id===r.id);
+      if(fresh){RC.r=fresh;rcHeader()}
+      wrReport(out,res);
+      if(res&&RC.tab==='write')rcShowTab('write');
+    },'sm','Один сеанс записи и проверочный вход по ключу');
+    bar.appendChild(b);
+  }
+  box.appendChild(bar);
+  box.appendChild(out);
+  if(r.access_mode!=='key')return;
+  box.appendChild(rcTitle('Ограничение SSH адресами сервиса'));
+  if(!wrIsAdmin()){box.appendChild(rcNote('Ограничение SSH доступно только роли «администратор».'));return}
+  box.appendChild(rcNote('Адрес SSH на роутере ограничивается адресами сервиса (PC_ADMIN_ROUTER_SOURCE_ADDRS). Перед этим на роутере создаётся разовое задание, которое само вернёт прежний адрес через заданное время; пока вы не подтвердите ограничение, оно считается временным. Если проверочный вход после ограничения не удался, роутер вернёт прежний адрес сам.'));
+  const out2=document.createElement('div');
+  out2.className='hint';
+  const word=wrInput('Слово подтверждения: restrict-ssh',40,260);
+  const bar2=wrBar();
+  bar2.appendChild(word);
+  wrButtons(bar2,out2,'/access/restrict-ssh',()=>{
+    if(word.value.trim()!=='restrict-ssh'){alert('Введите слово restrict-ssh');return null}
+    return {confirm:word.value.trim()};
+  },'Ограничить SSH роутера адресами сервиса с таймером отката.',true);
+  if(r.restrict_ssh==='pending'){
+    bar2.appendChild(rtButton('Подтвердить ограничение',async btn=>{
+      const res=await btnLoad(btn,()=>rtCall(rcBase()+'/access/restrict-ssh/confirm',{method:'POST'}));
+      await rtLoad(true);
+      const fresh=(res&&res.router)||RT_ITEMS.find(x=>x.id===r.id);
+      if(fresh){RC.r=fresh;rcHeader()}
+      wrReport(out2,res);
+      if(RC.tab==='write')rcShowTab('write');
+    },'sm','Снять таймер отката: ограничение остаётся'));
+  }
+  box.appendChild(bar2);
+  box.appendChild(out2);
+}
+
+async function rcViewWrite(seq){
+  const body=rcBody();
+  body.textContent='';
+  const r=RC.r;
+  body.appendChild(rcNote('Запись на роутер. Каждое действие — отдельная операция: сначала проверка состояния на роутере, затем снимок конфигурации «перед изменением», команда и проверка результата. Если исход записи неизвестен (обрыв после отправки команды), сервис не повторяет её сам: нажмите «Обновить данные» и посмотрите состояние.'));
+  body.appendChild(wrStateTable(r));
+  const bar=wrBar();
+  bar.appendChild(rtButton(r.read_only?'Снять защиту записи':'Включить защиту записи',b=>wrToggleReadOnly(b),r.read_only?'sm':'sec sm','Флаг read_only этого роутера'));
+  body.appendChild(bar);
+  if(r.read_only){
+    body.appendChild(rcNote('Пока защита записи включена, действия ниже вернут отказ. Включённый режим записи в самом сервисе — вторая, отдельная защита.'));
+  }
+  wrDhcpForm(body);
+  wrNatForm(body);
+  wrServicesForm(body);
+  wrAccessForm(body);
+}
+
+/* Пачка установки доступа по ключу: до 10 роутеров, по одному, остановка на первом сбое. */
+let RT_IPOLL_TIMER=null;
+function rtInstallSelected(){
+  const ids=Array.from(RT_SEL);
+  if(!ids.length){alert('Отметьте роутеры');return}
+  if(ids.length>10){alert('В пачке установки доступа не больше 10 роутеров');return}
+  pcShowModal(`
+    <div class="modal-h"><h2 class="sec">Установить доступ по ключу</h2><button class="sm ghost icon-btn" id="pc-rt-i-x" aria-label="Закрыть">✕</button></div>
+    <div class="alert err" style="display:block" id="pc-rt-i-warn"></div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="pc-rt-i-ok"> Понимаю, что на этих роутерах будет создан пользователь pcadmin</label>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="pc-rt-i-go" disabled>Запустить</button>
+      <button class="sm sec" id="pc-rt-i-cancel">Отмена</button>
+    </div>`);
+  rtEl('pc-rt-i-warn').textContent='Выбрано роутеров: '+ids.length+'. На каждом выполняется запись (группа и пользователь pcadmin, открытый ключ) и проверочный вход по ключу; сохранённый пароль администратора в реестре сервиса после успеха стирается. Роутеры без пароля, на паузе, с уже установленным доступом и опрошенные меньше минуты назад пропускаются. Роутеры идут по одному; пачка останавливается на первом сбое. Запись возможна только у роутеров со снятой защитой и при включённом режиме записи в сервисе.';
+  rtEl('pc-rt-i-x').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-i-cancel').addEventListener('click',rtCloseModal);
+  rtEl('pc-rt-i-ok').addEventListener('change',e=>{rtEl('pc-rt-i-go').disabled=!e.target.checked});
+  rtEl('pc-rt-i-go').addEventListener('click',async()=>{
+    const btn=rtEl('pc-rt-i-go');
+    const res=await btnLoad(btn,()=>rtCall('/api/v1/pcadmin/routers/access/install',wrJson({ids:ids})));
+    if(!res)return;
+    rtCloseModal();
+    RT_SEL.clear();
+    const skipped=res.skipped_paused+res.skipped_no_password+res.skipped_too_soon+(res.skipped_installed||0);
+    if(skipped)alert('Принято: '+res.accepted+String.fromCharCode(10)+'пропущено: '+skipped+' (на паузе: '+res.skipped_paused+', без пароля: '+res.skipped_no_password+', слишком рано: '+res.skipped_too_soon+', доступ уже установлен: '+(res.skipped_installed||0)+')');
+    rtInstallPoll();
+  });
+}
+async function rtInstallPoll(){
+  clearTimeout(RT_IPOLL_TIMER);
+  RT_IPOLL_TIMER=null;
+  const box=rtEl('pc-rt-ibatch');
+  if(!box)return;
+  const st=await pcCall('/api/v1/pcadmin/routers/access/install',null,true);
+  if(!st){box.style.display='none';return}
+  if(st.total>0&&(st.running||st.finished_at)){
+    let t='Установка доступа по ключу: обработано '+st.checked+' из '+st.total+' (успешно '+st.ok+', с ошибками '+st.failed+(st.skipped?', не тронуто '+st.skipped:'')+')';
+    if(st.stopped_reason)t+=' — '+(RT_STOP[st.stopped_reason]||st.stopped_reason);
+    else if(st.running)t+=' — идёт…';
+    box.textContent=t;
+    box.style.display='block';
+  }else box.style.display='none';
+  await rtLoad(true);
+  if(st.running&&MODULE==='pcadmin'&&rtEl('v-prouters').classList.contains('active')){
+    RT_IPOLL_TIMER=setTimeout(rtInstallPoll,5000);
+  }
 }
 
 // --- конец Микротики ---
