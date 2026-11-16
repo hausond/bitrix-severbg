@@ -108,7 +108,7 @@ func TestAddrEntry(t *testing.T) {
 	if out, err := doAddrEntry(f, del); err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("delete: %+v %v", out, err)
 	}
-	f.wantWrites(addrRemoveCmd(del))
+	f.wantWrites(addrRemoveCmd("blocklist", "192.0.2.10"))
 	// Удалять нечего.
 	f = newFake(t).on(addrListCmd("blocklist"), "")
 	if out, err := doAddrEntry(f, del); err != nil || out.Status != domain.WriteAlreadyApplied {

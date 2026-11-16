@@ -197,8 +197,8 @@ func addrAddCmd(r domain.AddrEntryRequest) string {
 	return "/ip firewall address-list add list=" + r.List + " address=" + r.Address
 }
 
-func addrRemoveCmd(r domain.AddrEntryRequest) string {
-	return `/ip firewall address-list remove numbers=[find where list="` + r.List + `" address="` + r.Address + `"]`
+func addrRemoveCmd(list, address string) string {
+	return `/ip firewall address-list remove numbers=[find where list="` + list + `" address="` + address + `"]`
 }
 
 // addrMatches — запись с этим адресом (сравнение без маски /32).
@@ -212,10 +212,11 @@ func doAddrEntry(x rw, req domain.AddrEntryRequest) (WriteOutcome, error) {
 	if err != nil {
 		return WriteOutcome{}, err
 	}
-	found := 0
+	found, exact := 0, ""
 	for _, r := range recs(out) {
 		if addrMatches(r, req.Address) {
 			found++
+			exact = r.kv["address"]
 		}
 	}
 	switch req.Action {
@@ -242,7 +243,7 @@ func doAddrEntry(x rw, req domain.AddrEntryRequest) (WriteOutcome, error) {
 		if found > 1 {
 			return WriteOutcome{}, refuse(domain.RefuseConflict, "в списке несколько одинаковых записей: правка в Winbox")
 		}
-		return runWrite(x, req.DryRun, addrRemoveCmd(req), false, func() (bool, error) {
+		return runWrite(x, req.DryRun, addrRemoveCmd(req.List, exact), false, func() (bool, error) {
 			out, err := x.Read(addrListCmd(req.List))
 			if err != nil {
 				return false, err
