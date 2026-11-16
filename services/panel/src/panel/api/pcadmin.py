@@ -1507,7 +1507,6 @@ class RouterLeaseBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["make_static", "add", "disable", "enable", "delete"]
-    lease_id: str | None = Field(default=None, max_length=12)
     address: str | None = Field(default=None, max_length=15)
     mac_address: str | None = Field(default=None, max_length=17)
     server: str | None = Field(default=None, max_length=32)

@@ -5751,31 +5751,27 @@ async function wrToggleReadOnly(btn){
 
 function wrDhcpForm(box){
   box.appendChild(rcTitle('Аренды DHCP'));
-  box.appendChild(rcNote('Номер аренды — внутренний номер объекта на роутере вида *1A. Комментарии у аренд не задаются и не читаются никогда.'));
+  box.appendChild(rcNote('Аренда задаётся парой «адрес + MAC» — так же, как в списке устройств. Внутренние номера объектов (*1A) не нужны. Комментарии у аренд не задаются и не читаются никогда.'));
   const act=wrSelect([['make_static','Сделать статической (динамическую аренду)'],['add','Добавить статическую'],['disable','Отключить'],['enable','Включить'],['delete','Удалить']]);
-  const id=wrInput('№ аренды, например *1A',12,150);
   const addr=wrInput('IP-адрес',15,130);
   const mac=wrInput('MAC AA:BB:CC:DD:EE:FF',17,170);
   const srv=wrInput('DHCP-сервер',32,130);
   const out=document.createElement('div');
   out.className='hint';
   const bar=wrBar();
-  [act,id,addr,mac,srv].forEach(e=>bar.appendChild(e));
-  const sync=()=>{
-    const add=act.value==='add';
-    id.style.display=add?'none':'';
-    [addr,mac,srv].forEach(e=>{e.style.display=add?'':'none'});
-  };
+  [act,addr,mac,srv].forEach(e=>bar.appendChild(e));
+  const sync=()=>{srv.style.display=act.value==='add'?'':'none'};
   act.addEventListener('change',sync);
   sync();
   const bar2=wrBar();
   wrButtons(bar2,out,'/dhcp/lease-action',()=>{
+    if(!addr.value.trim()||!mac.value.trim()){alert('Укажите адрес и MAC аренды');return null}
+    const b={action:act.value,address:addr.value.trim(),mac_address:mac.value.trim()};
     if(act.value==='add'){
-      if(!addr.value.trim()||!mac.value.trim()||!srv.value.trim()){alert('Укажите адрес, MAC и имя DHCP-сервера');return null}
-      return {action:'add',address:addr.value.trim(),mac_address:mac.value.trim(),server:srv.value.trim()};
+      if(!srv.value.trim()){alert('Укажите имя DHCP-сервера');return null}
+      b.server=srv.value.trim();
     }
-    if(!id.value.trim()){alert('Укажите номер аренды');return null}
-    return {action:act.value,lease_id:id.value.trim()};
+    return b;
   },b=>'DHCP: '+({make_static:'сделать аренду статической',add:'добавить статическую аренду',disable:'отключить аренду',enable:'включить аренду',delete:'удалить аренду'})[b.action]+'.',false);
   box.appendChild(bar);
   box.appendChild(bar2);

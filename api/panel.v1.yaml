@@ -3461,7 +3461,8 @@ paths:
         `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
         `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
         идемпотентности уникален). Проксирует POST /v1/routers/{id}/dhcp/lease-action: make_static, add, disable,
-        enable, delete. Номер аренды — вида *1A. Комментарии аренд не задаются и не читаются. Роли pc_admin и admin.
+        enable, delete. Аренда задаётся парой address + mac_address (номеров вида *1A нет). Комментарии аренд не
+        задаются и не читаются. Роли pc_admin и admin.
         Аудит панели — `pcadmin_router_dhcp_lease` (действие и итог, без адресов и MAC).
       parameters:
         - $ref: '#/components/parameters/PcAdminRouterId'
@@ -4007,19 +4008,18 @@ components:
         action:
           type: string
           enum: [make_static, add, disable, enable, delete]
-        lease_id:
-          type: string
-          maxLength: 12
-          description: Номер аренды на роутере вида *1A (все действия, кроме add).
         address:
           type: string
           maxLength: 15
+          description: IPv4-адрес аренды; вместе с `mac_address` задаёт искомую аренду (для `add` — адрес новой).
         mac_address:
           type: string
           maxLength: 17
+          description: MAC вида AA:BB:CC:DD:EE:FF; вместе с `address` задаёт искомую аренду (для `add` — MAC новой).
         server:
           type: string
           maxLength: 32
+          description: Имя DHCP-сервера (только `add`).
         dry_run:
           type: boolean
           default: false

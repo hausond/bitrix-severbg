@@ -26,7 +26,11 @@ NAT = {"action": "add", "protocol": "tcp", "dst_port": "18080", "to_address": "1
 SECRETS = ("192.0.2.77", "AA:BB:CC:DD:EE:77", "dhcp-example", "192.0.2.78", "18080")
 
 OPEN: list[tuple[str, str, dict[str, Any] | None]] = [  # доступны ролям pc_admin и admin
-    ("post", f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "make_static", "lease_id": "*1A"}),
+    (
+        "post",
+        f"/routers/{ROUTER_ID}/dhcp/lease-action",
+        {"action": "make_static", "address": "192.0.2.77", "mac_address": "AA:BB:CC:DD:EE:77"},
+    ),
     ("post", f"/routers/{ROUTER_ID}/nat/forward", NAT),
     ("post", f"/routers/{ROUTER_ID}/clients/comment", {"mac": "AA:BB:CC:DD:EE:77", "comment": "Кв. 15"}),
     ("post", f"/routers/{ROUTER_ID}/services/disable", {"services": ["telnet", "ftp"]}),
@@ -97,7 +101,7 @@ def test_batch_route_is_not_shadowed_by_router_id(env: Env) -> None:
 def test_headers_body_and_unique_idempotency_keys(env: Env) -> None:
     client, _, upstream, _ = env
     login(client, "ivan.petrov", "example-pcadmin-password")
-    body = {"action": "make_static", "lease_id": "*1A", "dry_run": True}
+    body = {"action": "make_static", "address": "192.0.2.77", "mac_address": "AA:BB:CC:DD:EE:77", "dry_run": True}
     send(client, "post", f"/routers/{ROUTER_ID}/dhcp/lease-action", body)
     req = upstream.requests[-1]
     assert req.headers["authorization"] == f"Bearer {PC_TOKEN}"
@@ -143,7 +147,7 @@ def test_patch_read_only_is_proxied_and_audited_with_value(env: Env) -> None:
     ("path", "body"),
     [
         (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "wipe"}),
-        (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "lease_id": "*" + "1" * 20}),
+        (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "address": "192.0.2." + "1" * 20}),
         (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "extra": 1}),
         (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "dry_run": "yes"}),
         (f"/routers/{ROUTER_ID}/nat/forward", {"action": "add", "protocol": "icmp"}),
@@ -158,7 +162,10 @@ def test_patch_read_only_is_proxied_and_audited_with_value(env: Env) -> None:
         ("/routers/access/install", {"ids": [ROUTER_ID, ROUTER_ID]}),
         ("/routers/access/install", {"ids": [str(uuid.uuid4()) for _ in range(11)]}),
         ("/routers/access/install", {"ids": [ROUTER_ID], "all": True}),
-        ("/routers/not-a-uuid/dhcp/lease-action", {"action": "delete", "lease_id": "*1"}),
+        (
+            "/routers/not-a-uuid/dhcp/lease-action",
+            {"action": "delete", "address": "192.0.2.10", "mac_address": "AA:BB:CC:DD:EE:01"},
+        ),
         ("/routers/not-a-uuid/nat/forward", NAT),
         ("/routers/not-a-uuid/services/disable", {"services": ["ftp"]}),
         ("/routers/not-a-uuid/access/install", None),
