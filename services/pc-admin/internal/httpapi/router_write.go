@@ -161,7 +161,7 @@ func (s *Server) RouterDhcpLease(ctx context.Context, req gen.RouterDhcpLeaseReq
 	if req.Body == nil {
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
-	lr := domain.DHCPLeaseRequest{Action: req.Body.Action, LeaseID: deref(req.Body.LeaseId), Address: deref(req.Body.Address),
+	lr := domain.DHCPLeaseRequest{Action: req.Body.Action, Address: deref(req.Body.Address),
 		MAC: deref(req.Body.MacAddress), Server: deref(req.Body.Server), DryRun: boolOr(req.Body.DryRun)}
 	checked, err := lr.Validate()
 	if err != nil {

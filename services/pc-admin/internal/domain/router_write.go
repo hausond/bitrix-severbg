@@ -16,7 +16,7 @@ import (
 
 // Запись на роутеры MikroTik (шаг 10.19b/c). Каждое действие — узкая операция со строгой проверкой входных значений:
 // произвольной команды и свободного comment нет. Значения, пришедшие от пользователя, проходят только через
-// проверки этого файла и попадают на роутер лишь в виде IP-адреса, MAC, номера порта, числового .id или имени из
+// проверки этого файла и попадают на роутер лишь в виде IP-адреса, MAC, номера порта или имени из
 // ограниченного алфавита.
 
 // Действия аудита записи на роутеры. В записи — id роутера и итог; без адресов, MAC, имён и значений параметров.
@@ -94,10 +94,10 @@ var (
 	routerNameRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 )
 
-// DHCPLeaseRequest — действие над арендой. Адрес, MAC и имя сервера нужны только для add; id — для остальных.
+// DHCPLeaseRequest — действие над арендой. Аренда задаётся парой «адрес + MAC» (номера объектов `*1A` не используются);
+// имя DHCP-сервера нужно только для add.
 type DHCPLeaseRequest struct {
 	Action  string
-	LeaseID string
 	Address string
 	MAC     string
 	Server  string
@@ -108,16 +108,19 @@ type DHCPLeaseRequest struct {
 func (r DHCPLeaseRequest) Validate() (DHCPLeaseRequest, error) {
 	switch r.Action {
 	case LeaseMakeStatic, LeaseDisable, LeaseEnable, LeaseDelete:
-		if err := CheckRouterObjectID("lease_id", r.LeaseID); err != nil {
+		addr, err := CheckClientIPv4("address", r.Address)
+		if err != nil {
 			return r, err
 		}
-		if r.Address != "" || r.MAC != "" || r.Server != "" {
-			return r, &FieldError{Field: "action", Reason: "address, mac_address и server задаются только для add"}
+		mac, err := CheckMAC("mac_address", r.MAC)
+		if err != nil {
+			return r, err
 		}
+		if r.Server != "" {
+			return r, &FieldError{Field: "action", Reason: "server задаётся только для add"}
+		}
+		r.Address, r.MAC = addr, mac
 	case LeaseAdd:
-		if r.LeaseID != "" {
-			return r, &FieldError{Field: "lease_id", Reason: "не задаётся для add"}
-		}
 		addr, err := CheckClientIPv4("address", r.Address)
 		if err != nil {
 			return r, err

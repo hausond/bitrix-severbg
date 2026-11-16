@@ -16,10 +16,10 @@ func isField(err error, field string) bool {
 
 func TestDHCPLeaseValidate(t *testing.T) {
 	good := []DHCPLeaseRequest{
-		{Action: LeaseMakeStatic, LeaseID: "*1A"},
-		{Action: LeaseDisable, LeaseID: "*0"},
-		{Action: LeaseEnable, LeaseID: "*FFFFFFFF"},
-		{Action: LeaseDelete, LeaseID: "*a1b2"},
+		{Action: LeaseMakeStatic, Address: "192.168.88.10", MAC: "AA:BB:CC:DD:EE:01"},
+		{Action: LeaseDisable, Address: "192.168.88.11", MAC: "aa-bb-cc-dd-ee-02"},
+		{Action: LeaseEnable, Address: "10.0.0.7", MAC: "AA:BB:CC:DD:EE:03"},
+		{Action: LeaseDelete, Address: "192.168.88.12", MAC: "AA:BB:CC:DD:EE:04"},
 		{Action: LeaseAdd, Address: "192.168.88.10", MAC: "aa-bb-cc-dd-ee-ff", Server: "dhcp1", DryRun: true},
 	}
 	for _, r := range good {
@@ -31,14 +31,21 @@ func TestDHCPLeaseValidate(t *testing.T) {
 	if out.MAC != "AA:BB:CC:DD:EE:FF" {
 		t.Errorf("MAC не приведён к верхнему регистру: %q", out.MAC)
 	}
+	// Аренда для остальных действий тоже задаётся парой «адрес + MAC», MAC нормализуется.
+	sel, _ := DHCPLeaseRequest{Action: LeaseDisable, Address: "192.168.88.11", MAC: "aa-bb-cc-dd-ee-02"}.Validate()
+	if sel.MAC != "AA:BB:CC:DD:EE:02" || sel.Address != "192.168.88.11" {
+		t.Errorf("селектор аренды не нормализован: %+v", sel)
+	}
 	bad := map[string]DHCPLeaseRequest{
-		"без действия":               {LeaseID: "*1A"},
-		"неизвестное действие":       {Action: "wipe", LeaseID: "*1A"},
-		"номер без звёздочки":        {Action: LeaseDelete, LeaseID: "1A"},
-		"номер длиннее":              {Action: LeaseDelete, LeaseID: "*123456789"},
-		"номер пустой":               {Action: LeaseDelete},
-		"лишний адрес у delete":      {Action: LeaseDelete, LeaseID: "*1A", Address: "192.168.1.1"},
-		"add с номером":              {Action: LeaseAdd, LeaseID: "*1A", Address: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
+		"без действия":               {Address: "192.168.88.10", MAC: "AA:BB:CC:DD:EE:01"},
+		"неизвестное действие":       {Action: "wipe", Address: "192.168.88.10", MAC: "AA:BB:CC:DD:EE:01"},
+		"delete без адреса":          {Action: LeaseDelete, MAC: "AA:BB:CC:DD:EE:01"},
+		"delete без MAC":             {Action: LeaseDelete, Address: "192.168.88.10"},
+		"delete нулевой адрес":       {Action: LeaseDelete, Address: "0.0.0.0", MAC: "AA:BB:CC:DD:EE:01"},
+		"delete широковещательный":   {Action: LeaseDelete, Address: "255.255.255.255", MAC: "AA:BB:CC:DD:EE:01"},
+		"delete IPv6":                {Action: LeaseDelete, Address: "fe80::1", MAC: "AA:BB:CC:DD:EE:01"},
+		"delete MAC с мусором":       {Action: LeaseDelete, Address: "192.168.88.10", MAC: "ZZ:BB:CC:DD:EE:01"},
+		"delete с сервером":          {Action: LeaseDelete, Address: "192.168.88.10", MAC: "AA:BB:CC:DD:EE:01", Server: "dhcp1"},
 		"add без адреса":             {Action: LeaseAdd, MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
 		"add нулевой адрес":          {Action: LeaseAdd, Address: "0.0.0.0", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
 		"add широковещательный":      {Action: LeaseAdd, Address: "255.255.255.255", MAC: "AA:BB:CC:DD:EE:FF", Server: "d"},
@@ -58,8 +65,11 @@ func TestDHCPLeaseValidate(t *testing.T) {
 		if _, err := r.Validate(); err == nil {
 			t.Errorf("символ %q в имени сервера принят", c)
 		}
-		if _, err := (DHCPLeaseRequest{Action: LeaseDelete, LeaseID: "*1" + c}).Validate(); err == nil {
-			t.Errorf("символ %q в номере принят", c)
+		if _, err := (DHCPLeaseRequest{Action: LeaseDelete, Address: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:0" + c}).Validate(); err == nil {
+			t.Errorf("символ %q в MAC принят", c)
+		}
+		if _, err := (DHCPLeaseRequest{Action: LeaseDelete, Address: "192.168.1.1" + c, MAC: "AA:BB:CC:DD:EE:FF"}).Validate(); err == nil {
+			t.Errorf("символ %q в адресе принят", c)
 		}
 	}
 }

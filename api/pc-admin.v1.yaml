@@ -3674,8 +3674,9 @@ paths:
       summary: Действие над арендой DHCP роутера (запись)
       description: |
         Шаг 10.19b. `action`: `make_static` (сделать динамическую аренду статической), `add` (создать статическую:
-        `address`, `mac_address`, `server`), `disable`, `enable`, `delete` (для них — `lease_id`, номер вида `*1A` из
-        раздела `dhcp`). `comment` у аренд не задаётся и не читается никогда.
+        `address`, `mac_address`, `server`), `disable`, `enable`, `delete` (для них аренда задаётся парой `address`
+        и `mac_address` — так же, как в списке устройств; внутренние номера объектов `*1A` не используются).
+        `comment` у аренд не задаётся и не читается никогда.
 
         Порядок: защита записи (`PC_ADMIN_ROUTER_WRITE_MODE=all` и роутер без `read_only`, иначе `403 forbidden_by_guard`)
         → защиты сеанса (пауза, пароль, интервал, один сеанс) → проверка на роутере (`409 write_refused_*`: нет аренды,
@@ -6875,16 +6876,16 @@ components:
         action:
           type: string
           description: "`make_static`, `add`, `disable`, `enable` или `delete`."
-        lease_id:
-          type: string
-          pattern: "^\\*[0-9A-Fa-f]{1,8}$"
-          description: Номер аренды на роутере вида `*1A` (для всех действий, кроме `add`).
         address:
           type: string
-          description: IPv4-адрес аренды (только `add`).
+          description: |
+            IPv4-адрес аренды. Для `add` — адрес новой аренды, для остальных действий — вместе с `mac_address`
+            задаёт искомую аренду (номера объектов `*1A` не используются).
         mac_address:
           type: string
-          description: MAC-адрес вида `AA:BB:CC:DD:EE:FF` (только `add`).
+          description: |
+            MAC-адрес вида `AA:BB:CC:DD:EE:FF`. Для `add` — MAC новой аренды, для остальных действий — вместе с
+            `address` задаёт искомую аренду.
         server:
           type: string
           maxLength: 32

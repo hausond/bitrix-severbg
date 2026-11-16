@@ -2109,16 +2109,15 @@ type RouterDhcpLeaseRequest struct {
 	// Action `make_static`, `add`, `disable`, `enable` или `delete`.
 	Action string `json:"action"`
 
-	// Address IPv4-адрес аренды (только `add`).
+	// Address IPv4-адрес аренды. Для `add` — адрес новой аренды, для остальных действий — вместе с `mac_address`
+	// задаёт искомую аренду (номера объектов `*1A` не используются).
 	Address *string `json:"address,omitempty"`
 
 	// DryRun Только проверить на роутере, ничего не писать.
 	DryRun *bool `json:"dry_run,omitempty"`
 
-	// LeaseId Номер аренды на роутере вида `*1A` (для всех действий, кроме `add`).
-	LeaseId *string `json:"lease_id,omitempty"`
-
-	// MacAddress MAC-адрес вида `AA:BB:CC:DD:EE:FF` (только `add`).
+	// MacAddress MAC-адрес вида `AA:BB:CC:DD:EE:FF`. Для `add` — MAC новой аренды, для остальных действий — вместе с
+	// `address` задаёт искомую аренду.
 	MacAddress *string `json:"mac_address,omitempty"`
 
 	// Server Имя DHCP-сервера на роутере (только `add`).

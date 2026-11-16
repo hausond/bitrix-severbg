@@ -758,7 +758,10 @@ outcome_unknown`, ответ сохраняется под ключом идем
 
 **Действия:**
 - `POST /v1/routers/{id}/dhcp/lease-action`: `make_static` (`/ip dhcp-server lease make-static`), `add` (адрес + MAC + сервер),
-  `disable`, `enable`, `delete`. Номер аренды вида `*1A`. `comment` аренд не задаётся и не читается.
+  `disable`, `enable`, `delete`. Аренда задаётся парой `address` + `mac_address` — как в списке устройств; номера объектов `*1A`
+  не используются: чтение идёт по MAC (`where mac-address=…`, адрес сверяется в коде), запись — `numbers=[find where
+  mac-address=… address=…]`. Несколько аренд с одинаковой парой — отказ `409 write_refused_conflict`. `comment` аренд не
+  задаётся и не читается.
 - `POST /v1/routers/{id}/nat/forward`: `add` — правило `dstnat` (`tcp`/`udp`, порт или диапазон до 100 портов, частный адрес
   назначения) с меткой `pcadmin:<8 hex>`; `disable`/`enable`/`delete` — **только правила с такой меткой** (метка читается фильтром
   `comment~"^pcadmin:"`, чужие комментарии не читаются). Нельзя пробрасывать порты управления (21, 22, 23, 80, 443, 8291, 8728,
@@ -799,8 +802,9 @@ access_login_failed`). Ключ — отдельный на роутер (ed2551
 конфигураций и вывода в журнал, метрики и аудит не попадают.
 
 **Проверить на живом тестовом роутере до боевого включения** (не проверялось — только поддельный SSH-сервер):
-- `lease disable|enable|remove numbers=*ID` (в документации перечислены не все); `lease set … comment="…"` — в том числе у
-  динамических аренд и с русским текстом (RouterOS 6: кодировка комментария в Winbox);
+- `lease disable|enable|remove numbers=[find where mac-address=… address=…]` (форма `find where` с двумя условиями в
+  документации MikroTik не перечислена); `lease set … comment="…"` — в том числе у динамических аренд и с русским текстом
+  (RouterOS 6: кодировка комментария в Winbox);
 - **RouterOS 7.14.2 не принимает `.id` в `proplist`** (`input does not match any value of value-name`, проверено на живом
   роутере 2026-11-13): **ни одна команда чтения `.id` в `proplist` не запрашивает.** Аренды читаются
   `proplist=address,mac-address,server,dynamic,disabled`, правила NAT — `proplist=chain,action,…,comment`, проверка
@@ -815,8 +819,9 @@ access_login_failed`). Ключ — отдельный на роутер (ed2551
   разовая задача с датой в прошлом;
 - фильтры `where .id=*ID` и `where comment~"^pcadmin:"`; вывод `*HEX` у `add`; `/ip service set NAME disabled=yes`.
 
-**Не сделано:** обнаружение внутренних номеров объектов (`*1A`) — разделы данных `.id` не содержат, номер аренды и правила
-вводится вручную; правила firewall filter, интерфейсы, адреса, маршруты — только чтение.
+**Не сделано:** обнаружение внутренних номеров объектов (`*1A`) — разделы данных `.id` не содержат. Аренды DHCP номеров не
+требуют (адрес + MAC), у проброса NAT номер правила по-прежнему вводится вручную; правила firewall filter, интерфейсы,
+адреса, маршруты — только чтение.
 
 ## Защиты
 

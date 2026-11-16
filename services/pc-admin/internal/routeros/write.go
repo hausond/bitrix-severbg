@@ -273,19 +273,20 @@ func (c *Client) DisableServices(ctx context.Context, t Target, req domain.Disab
 // ---- DHCP ----
 
 // leaseProps — колонки аренды без «.id»: RouterOS 7.14+ отвечает «input does not match any value of value-name» на «.id»
-// в proplist (проверено на живом роутере 2026-11-13). Номер в выводе не нужен: он приходит только в фильтре where .id=…,
-// состояние проверяется по dynamic/disabled, после make-static аренда ищется по MAC.
+// в proplist (проверено на живом роутере 2026-11-13). Аренда задаётся парой «адрес + MAC», номера объектов `*1A` не
+// используются ни в чтении, ни в записи.
 const leaseProps = "proplist=address,mac-address,server,dynamic,disabled"
 
-func leaseByIDCmd(id string) string {
-	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where .id=" + id
-}
 func leaseByAddrCmd(addr string) string {
 	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where address=" + addr
 }
+
+// leaseByMACCmd — аренды устройства по MAC; адрес нужной сверяется в коде (составной фильтр where на живых RouterOS
+// не проверен). Комментарии аренд не читаются.
 func leaseByMACCmd(mac string) string {
 	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where mac-address=" + mac
 }
+
 func dhcpServerCmd(name string) string {
 	return "/ip dhcp-server print terse without-paging proplist=name where name=" + name
 }
@@ -293,17 +294,24 @@ func leaseAddCmd(r domain.DHCPLeaseRequest) string {
 	return "/ip dhcp-server lease add address=" + r.Address + " mac-address=" + r.MAC + " server=" + r.Server
 }
 
-// leaseCommentByMACCmd — аренда по MAC с комментарием. «.id» в proplist RouterOS 7 не принимает («input does not
-// match any value of value-name»), поэтому идентификатор не читается: запись идёт через find по тому же MAC.
+// leaseSelector — выбор аренды для команд записи: по MAC и адресу (номера объектов не используются).
+func leaseSelector(addr, mac string) string {
+	return "[find where mac-address=" + mac + " address=" + addr + "]"
+}
+func leaseVerbCmd(verb, addr, mac string) string {
+	return "/ip dhcp-server lease " + verb + " numbers=" + leaseSelector(addr, mac)
+}
+
+// leaseCommentByMACCmd — аренда по MAC с комментарием. «.id» в proplist RouterOS 7 не принимает, поэтому идентификатор
+// не читается: запись идёт через find по тому же MAC.
 func leaseCommentByMACCmd(mac string) string {
 	return "/ip dhcp-server lease print terse without-paging proplist=address,mac-address,comment,dynamic,disabled where mac-address=" + mac
 }
 func leaseSetCommentCmd(mac, comment string) string {
 	return "/ip dhcp-server lease set numbers=[find where mac-address=" + mac + "] comment=\"" + comment + "\""
 }
-func leaseVerbCmd(verb, id string) string { return "/ip dhcp-server lease " + verb + " numbers=" + id }
 
-// oneRec — первая запись вывода (запрос по .id возвращает не больше одной).
+// oneRec — первая запись вывода.
 func oneRec(x rw, cmd string) (record, bool, error) {
 	out, err := x.Read(cmd)
 	if err != nil {
@@ -316,18 +324,32 @@ func oneRec(x rw, cmd string) (record, bool, error) {
 	return rs[0], true, nil
 }
 
+// leaseByAddrMAC — аренды с таким адресом и MAC: читаются по MAC, адрес сверяется в коде. Возвращает первую запись и
+// их число (0 — аренды нет, больше одной — отказ: непонятно, какую менять).
+func leaseByAddrMAC(x rw, addr, mac string) (record, int, error) {
+	out, err := x.Read(leaseByMACCmd(mac))
+	if err != nil {
+		return record{}, 0, err
+	}
+	hit, n := record{}, 0
+	for _, r := range recs(out) {
+		if r.kv["address"] == addr {
+			hit, n = r, n+1
+		}
+	}
+	return hit, n, nil
+}
+
 func isDynamic(r record) bool  { return r.yes("dynamic", 'D') }
 func isDisabled(r record) bool { return r.yes("disabled", 'X') }
 
 func doDHCPLease(x rw, req domain.DHCPLeaseRequest) (WriteOutcome, error) {
-	var (
-		cmd      string
-		expectID bool
-		verify   func() (bool, error)
-	)
 	already := func(st string) (WriteOutcome, error) { return WriteOutcome{Status: st}, nil }
-	switch req.Action {
-	case domain.LeaseAdd:
+	var (
+		cmd    string
+		verify func() (bool, error)
+	)
+	if req.Action == domain.LeaseAdd {
 		if _, ok, err := oneRec(x, dhcpServerCmd(req.Server)); err != nil {
 			return WriteOutcome{}, err
 		} else if !ok {
@@ -353,8 +375,7 @@ func doDHCPLease(x rw, req domain.DHCPLeaseRequest) (WriteOutcome, error) {
 			}
 			return WriteOutcome{}, refuse(domain.RefuseConflict, "адрес или MAC уже заняты другой арендой")
 		}
-		cmd, expectID = leaseAddCmd(req), true
-		verify = func() (bool, error) {
+		return runWrite(x, req.DryRun, leaseAddCmd(req), true, func() (bool, error) {
 			out, err := x.Read(leaseByAddrCmd(req.Address))
 			if err != nil {
 				return false, err
@@ -365,57 +386,49 @@ func doDHCPLease(x rw, req domain.DHCPLeaseRequest) (WriteOutcome, error) {
 				}
 			}
 			return false, nil
+		})
+	}
+	rec, hits, err := leaseByAddrMAC(x, req.Address, req.MAC)
+	if err != nil {
+		return WriteOutcome{}, err
+	}
+	switch {
+	case hits == 0:
+		if req.Action == domain.LeaseDelete {
+			return already(domain.WriteAlreadyApplied)
 		}
-	default:
-		rec, found, err := oneRec(x, leaseByIDCmd(req.LeaseID))
-		if err != nil {
-			return WriteOutcome{}, err
+		return WriteOutcome{}, refuse(domain.RefuseNotFound, "аренда с таким адресом и MAC не найдена")
+	case hits > 1:
+		return WriteOutcome{}, refuse(domain.RefuseConflict, "на роутере несколько аренд с таким адресом и MAC: правка в Winbox")
+	}
+	switch req.Action {
+	case domain.LeaseMakeStatic:
+		if !isDynamic(rec) {
+			return already(domain.WriteAlreadyApplied)
 		}
-		if !found {
-			if req.Action == domain.LeaseDelete {
-				return already(domain.WriteAlreadyApplied)
-			}
-			return WriteOutcome{}, refuse(domain.RefuseNotFound, "аренда с таким номером не найдена")
+		cmd = leaseVerbCmd("make-static", req.Address, req.MAC)
+		verify = func() (bool, error) {
+			r, n, err := leaseByAddrMAC(x, req.Address, req.MAC)
+			return n == 1 && !isDynamic(r), err
 		}
-		mac, _ := domain.CheckMAC("mac", rec.kv["mac-address"])
-		switch req.Action {
-		case domain.LeaseMakeStatic:
-			if !isDynamic(rec) {
-				return already(domain.WriteAlreadyApplied)
-			}
-			cmd = leaseVerbCmd("make-static", req.LeaseID)
-			verify = func() (bool, error) {
-				// make-static может сменить номер записи: ищем по MAC, иначе — по номеру.
-				q := leaseByIDCmd(req.LeaseID)
-				if mac != "" {
-					q = leaseByMACCmd(mac)
-				}
-				out, err := x.Read(q)
-				if err != nil {
-					return false, err
-				}
-				rs := recs(out)
-				return len(rs) > 0 && !isDynamic(rs[0]), nil
-			}
-		case domain.LeaseDisable, domain.LeaseEnable:
-			want := req.Action == domain.LeaseDisable
-			if isDisabled(rec) == want {
-				return already(domain.WriteAlreadyApplied)
-			}
-			cmd = leaseVerbCmd(req.Action, req.LeaseID)
-			verify = func() (bool, error) {
-				r, ok, err := oneRec(x, leaseByIDCmd(req.LeaseID))
-				return ok && isDisabled(r) == want, err
-			}
-		case domain.LeaseDelete:
-			cmd = leaseVerbCmd("remove", req.LeaseID)
-			verify = func() (bool, error) {
-				_, ok, err := oneRec(x, leaseByIDCmd(req.LeaseID))
-				return !ok, err
-			}
+	case domain.LeaseDisable, domain.LeaseEnable:
+		want := req.Action == domain.LeaseDisable
+		if isDisabled(rec) == want {
+			return already(domain.WriteAlreadyApplied)
+		}
+		cmd = leaseVerbCmd(req.Action, req.Address, req.MAC)
+		verify = func() (bool, error) {
+			r, n, err := leaseByAddrMAC(x, req.Address, req.MAC)
+			return n == 1 && isDisabled(r) == want, err
+		}
+	case domain.LeaseDelete:
+		cmd = leaseVerbCmd("remove", req.Address, req.MAC)
+		verify = func() (bool, error) {
+			_, n, err := leaseByAddrMAC(x, req.Address, req.MAC)
+			return n == 0, err
 		}
 	}
-	return runWrite(x, req.DryRun, cmd, expectID, verify)
+	return runWrite(x, req.DryRun, cmd, false, verify)
 }
 
 // runWrite — общий хвост действия: сухой прогон, снимок «до», команда записи, проверка результата.
