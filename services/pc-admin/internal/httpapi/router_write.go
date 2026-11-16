@@ -23,6 +23,9 @@ type RouterWriter interface {
 	SetClientComment(ctx context.Context, who routers.Who, id string, req domain.ClientCommentRequest) (routers.WriteOutcome, error)
 	NATForward(ctx context.Context, who routers.Who, id string, req domain.NATForwardRequest) (routers.WriteOutcome, error)
 	DisableServices(ctx context.Context, who routers.Who, id string, req domain.DisableServicesRequest) (routers.WriteOutcome, error)
+	// Firewall filter и адресные списки (шаг 10.20).
+	FilterRule(ctx context.Context, who routers.Who, id string, req domain.FilterRuleRequest) (routers.WriteOutcome, error)
+	AddressEntry(ctx context.Context, who routers.Who, id string, req domain.AddrEntryRequest) (routers.WriteOutcome, error)
 	InstallAccess(ctx context.Context, who routers.Who, id string) (routers.WriteOutcome, error)
 	RestrictSSH(ctx context.Context, who routers.Who, id, confirm string, dryRun bool) (routers.WriteOutcome, error)
 	ConfirmRestrictSSH(ctx context.Context, who routers.Who, id string) (routers.WriteOutcome, error)
@@ -46,6 +49,14 @@ func (disabledRouterWriter) NATForward(context.Context, routers.Who, string, dom
 }
 
 func (disabledRouterWriter) DisableServices(context.Context, routers.Who, string, domain.DisableServicesRequest) (routers.WriteOutcome, error) {
+	return routers.WriteOutcome{}, routers.ErrWriteDisabled
+}
+
+func (disabledRouterWriter) FilterRule(context.Context, routers.Who, string, domain.FilterRuleRequest) (routers.WriteOutcome, error) {
+	return routers.WriteOutcome{}, routers.ErrWriteDisabled
+}
+
+func (disabledRouterWriter) AddressEntry(context.Context, routers.Who, string, domain.AddrEntryRequest) (routers.WriteOutcome, error) {
 	return routers.WriteOutcome{}, routers.ErrWriteDisabled
 }
 

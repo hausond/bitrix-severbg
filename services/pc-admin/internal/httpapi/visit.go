@@ -323,6 +323,22 @@ func (j jsonResponse) VisitGetRouterLogResponse(w http.ResponseWriter) error { r
 // VisitListRouterOwnedNatResponse пишет ответ.
 func (j jsonResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error { return j.visit(w) }
 
+// VisitRouterFilterRuleResponse пишет ответ.
+func (j jsonResponse) VisitRouterFilterRuleResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListRouterFilterRulesResponse пишет ответ.
+func (j jsonResponse) VisitListRouterFilterRulesResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitRouterAddressEntryResponse пишет ответ.
+func (j jsonResponse) VisitRouterAddressEntryResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitListRouterAddressListResponse пишет ответ.
+func (j jsonResponse) VisitListRouterAddressListResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
 // VisitSnapshotRouterConfigResponse пишет ответ.
 func (j jsonResponse) VisitSnapshotRouterConfigResponse(w http.ResponseWriter) error {
 	return j.visit(w)

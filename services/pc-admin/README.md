@@ -784,6 +784,15 @@ outcome_unknown`, ответ сохраняется под ключом идем
 - `GET /v1/routers/{id}/nat/owned`: свои правила `dstnat` с меткой сервиса (чтение с роутера по запросу, ничего не хранится):
   `label`, `chain`, `action`, `protocol`, `dst_port`, `to_addresses`, `to_ports`, `in_interface`, `disabled`. Строки с чужим
   комментарием отбрасываются; отказ команды чтения — `200` с `error_code`.
+- `POST /v1/routers/{id}/firewall/filter` (шаг 10.20): `add` (правило filter с меткой `pcadmin:<8 hex>`: `chain` — `input`,
+  `forward`, `output`; `rule_action` — `accept`, `drop`, `reject`; `protocol` — `tcp`, `udp`, `icmp` или пусто; `src_address`,
+  `dst_address` — IPv4 или подсеть; `src_port`, `dst_port` — порт или диапазон для tcp/udp; `in_interface`, `out_interface`;
+  `place` — `top` (перед первым правилом списка, `place-before=0`) или `bottom`), `enable`, `disable`, `delete` — по `label`.
+  Меняются только свои правила: чтение `where comment="pcadmin:…"`, действие `numbers=[find where comment="pcadmin:…"]`.
+- `GET /v1/routers/{id}/firewall/rules`: свои правила filter (`label`, `chain`, `action`, `protocol`, адреса/порты, интерфейсы,
+  `disabled`); чужие комментарии не читаются; отказ команды чтения — `200` с `error_code`.
+- `POST /v1/routers/{id}/firewall/address-list`: `add`/`delete` записи по паре «список + адрес» (имя списка проверяется,
+  адрес — IPv4 или подсеть); номера объектов не нужны. `GET …/firewall/address-list?list=<имя>` — записи списка.
 - `POST /v1/routers/{id}/services/disable`: `telnet`, `ftp`, `www`, `api`, `api-ssl` (`/ip service set … disabled=yes`).
   `ssh` и `winbox` валидатор не принимает.
 

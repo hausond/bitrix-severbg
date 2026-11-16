@@ -306,6 +306,10 @@ type Tools interface {
 	Log(ctx context.Context, t Target, req domain.LogRequest) (LogResult, error)
 	// OwnedNAT — правила dstnat с меткой сервиса (шаг 10.19b): выбор действия в панели без номеров объектов.
 	OwnedNAT(ctx context.Context, t Target) (OwnedNATResult, error)
+	// FilterRules — свои правила firewall filter (шаг 10.20).
+	FilterRules(ctx context.Context, t Target) (FilterRulesResult, error)
+	// AddressEntries — записи адресного списка по имени (шаг 10.20).
+	AddressEntries(ctx context.Context, t Target, list string) (AddrEntriesResult, error)
 }
 
 var _ Tools = (*Client)(nil)

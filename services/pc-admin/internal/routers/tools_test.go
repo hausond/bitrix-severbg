@@ -23,14 +23,18 @@ const (
 
 // fakeTools — поддельные экспорт, журнал и список своих правил NAT.
 type fakeTools struct {
-	mu      sync.Mutex
-	exports int
-	logs    int
-	natList int
-	export  func() (routeros.ExportResult, error)
-	logFn   func(domain.LogRequest) (routeros.LogResult, error)
-	ownedFn func() (routeros.OwnedNATResult, error)
-	lastReq domain.LogRequest
+	mu         sync.Mutex
+	exports    int
+	logs       int
+	natList    int
+	filterList int
+	addrList   int
+	export     func() (routeros.ExportResult, error)
+	logFn      func(domain.LogRequest) (routeros.LogResult, error)
+	ownedFn    func() (routeros.OwnedNATResult, error)
+	filterFn   func() (routeros.FilterRulesResult, error)
+	addrFn     func(string) (routeros.AddrEntriesResult, error)
+	lastReq    domain.LogRequest
 }
 
 func (f *fakeTools) Export(context.Context, routeros.Target) (routeros.ExportResult, error) {
@@ -59,6 +63,28 @@ func (f *fakeTools) OwnedNAT(context.Context, routeros.Target) (routeros.OwnedNA
 		return routeros.OwnedNATResult{Result: okResult()}, nil
 	}
 	return fn()
+}
+
+func (f *fakeTools) FilterRules(context.Context, routeros.Target) (routeros.FilterRulesResult, error) {
+	f.mu.Lock()
+	f.filterList++
+	fn := f.filterFn
+	f.mu.Unlock()
+	if fn == nil {
+		return routeros.FilterRulesResult{Result: okResult()}, nil
+	}
+	return fn()
+}
+
+func (f *fakeTools) AddressEntries(_ context.Context, _ routeros.Target, list string) (routeros.AddrEntriesResult, error) {
+	f.mu.Lock()
+	f.addrList++
+	fn := f.addrFn
+	f.mu.Unlock()
+	if fn == nil {
+		return routeros.AddrEntriesResult{Result: okResult()}, nil
+	}
+	return fn(list)
 }
 
 func exportOf(text string) func() (routeros.ExportResult, error) {

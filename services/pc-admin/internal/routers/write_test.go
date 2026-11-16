@@ -55,6 +55,14 @@ func (f *fakeWriter) DHCPLease(_ context.Context, t routeros.Target, _ domain.DH
 func (f *fakeWriter) NATForward(_ context.Context, t routeros.Target, _ domain.NATForwardRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
 	return f.run("nat", t, h)
 }
+
+func (f *fakeWriter) FilterRule(_ context.Context, t routeros.Target, _ domain.FilterRuleRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
+	return f.run("filter", t, h)
+}
+
+func (f *fakeWriter) AddressEntry(_ context.Context, t routeros.Target, _ domain.AddrEntryRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
+	return f.run("addr", t, h)
+}
 func (f *fakeWriter) DisableServices(_ context.Context, t routeros.Target, _ domain.DisableServicesRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
 	return f.run("services", t, h)
 }

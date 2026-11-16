@@ -35,6 +35,10 @@ type Routers interface {
 	ViewLog(ctx context.Context, who routers.Who, id string, req domain.LogRequest) (routers.LogOutcome, error)
 	// OwnedNAT — свои правила проброса (метка pcadmin:): выбор действия без номеров объектов.
 	OwnedNAT(ctx context.Context, who routers.Who, id string) (routers.OwnedNATOutcome, error)
+	// OwnedFilter — свои правила firewall filter (шаг 10.20).
+	OwnedFilter(ctx context.Context, who routers.Who, id string) (routers.FilterOutcome, error)
+	// AddressEntries — записи адресного списка по имени (шаг 10.20).
+	AddressEntries(ctx context.Context, who routers.Who, id, list string) (routers.AddressListOutcome, error)
 }
 
 // disabledRouters — проверка роутеров не подключена: реестр работает, проверки отвечают 501.
@@ -80,6 +84,14 @@ func (disabledRouters) ViewLog(context.Context, routers.Who, string, domain.LogR
 
 func (disabledRouters) OwnedNAT(context.Context, routers.Who, string) (routers.OwnedNATOutcome, error) {
 	return routers.OwnedNATOutcome{}, notImplemented("чтение правил NAT роутеров не подключено")
+}
+
+func (disabledRouters) OwnedFilter(context.Context, routers.Who, string) (routers.FilterOutcome, error) {
+	return routers.FilterOutcome{}, notImplemented("чтение правил filter роутеров не подключено")
+}
+
+func (disabledRouters) AddressEntries(context.Context, routers.Who, string, string) (routers.AddressListOutcome, error) {
+	return routers.AddressListOutcome{}, notImplemented("чтение адресных списков роутеров не подключено")
 }
 
 // defaultRouterCheckTimeout — срок одной проверки роутера вместе с очередью: сеанс SSH до 30 с, запас на ожидание

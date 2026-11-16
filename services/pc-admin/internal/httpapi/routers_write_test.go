@@ -50,6 +50,14 @@ func (w *fakeRouterWriter) NATForward(context.Context, routers.Who, string, doma
 	return w.call()
 }
 
+func (w *fakeRouterWriter) FilterRule(context.Context, routers.Who, string, domain.FilterRuleRequest) (routers.WriteOutcome, error) {
+	return w.call()
+}
+
+func (w *fakeRouterWriter) AddressEntry(context.Context, routers.Who, string, domain.AddrEntryRequest) (routers.WriteOutcome, error) {
+	return w.call()
+}
+
 func (w *fakeRouterWriter) DisableServices(context.Context, routers.Who, string, domain.DisableServicesRequest) (routers.WriteOutcome, error) {
 	return w.call()
 }

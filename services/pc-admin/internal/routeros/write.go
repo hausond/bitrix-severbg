@@ -76,6 +76,10 @@ type Writer interface {
 	ClientComment(ctx context.Context, t Target, req domain.ClientCommentRequest) (WriteResult, error)
 	NATForward(ctx context.Context, t Target, req domain.NATForwardRequest, h WriteHooks) (WriteResult, error)
 	DisableServices(ctx context.Context, t Target, req domain.DisableServicesRequest, h WriteHooks) (WriteResult, error)
+	// FilterRule — правило firewall filter (шаг 10.20).
+	FilterRule(ctx context.Context, t Target, req domain.FilterRuleRequest, h WriteHooks) (WriteResult, error)
+	// AddressEntry — запись адресного списка (шаг 10.20).
+	AddressEntry(ctx context.Context, t Target, req domain.AddrEntryRequest, h WriteHooks) (WriteResult, error)
 	// Установка доступа по ключу и ограничение SSH (access.go).
 	InstallAccess(ctx context.Context, t Target, spec AccessSpec, h WriteHooks) (WriteResult, error)
 	RollbackAccess(ctx context.Context, t Target) (Result, error)
@@ -694,4 +698,20 @@ func runWriteNoSnapshot(x rw, dryRun bool, cmd string, verify func() (bool, erro
 		return WriteOutcome{}, &VerifyError{}
 	}
 	return WriteOutcome{Status: domain.WriteApplied, ObjectID: objectID}, nil
+}
+
+// ---- Firewall filter и address-list (шаг 10.20) ----
+
+// FilterRule выполняет действие над своим правилом firewall filter.
+func (c *Client) FilterRule(ctx context.Context, t Target, req domain.FilterRuleRequest, h WriteHooks) (WriteResult, error) {
+	var out WriteOutcome
+	res, err := c.writeSession(ctx, t, h, func(x *wsession) (err error) { out, err = doFilterRule(x, req); return })
+	return WriteResult{Result: res, WriteOutcome: out}, err
+}
+
+// AddressEntry добавляет или удаляет запись адресного списка.
+func (c *Client) AddressEntry(ctx context.Context, t Target, req domain.AddrEntryRequest, h WriteHooks) (WriteResult, error) {
+	var out WriteOutcome
+	res, err := c.writeSession(ctx, t, h, func(x *wsession) (err error) { out, err = doAddrEntry(x, req); return })
+	return WriteResult{Result: res, WriteOutcome: out}, err
 }
