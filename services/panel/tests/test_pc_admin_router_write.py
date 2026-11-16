@@ -33,6 +33,18 @@ OPEN: list[tuple[str, str, dict[str, Any] | None]] = [  # доступны ро�
     ),
     ("post", f"/routers/{ROUTER_ID}/nat/forward", NAT),
     ("get", f"/routers/{ROUTER_ID}/nat/owned", None),
+    (
+        "post",
+        f"/routers/{ROUTER_ID}/firewall/filter",
+        {"action": "add", "chain": "input", "rule_action": "accept", "protocol": "tcp", "dst_port": "8080"},
+    ),
+    ("get", f"/routers/{ROUTER_ID}/firewall/rules", None),
+    (
+        "post",
+        f"/routers/{ROUTER_ID}/firewall/address-list",
+        {"action": "add", "list": "blocklist", "address": "192.0.2.10"},
+    ),
+    ("get", f"/routers/{ROUTER_ID}/firewall/address-list", None),
     ("post", f"/routers/{ROUTER_ID}/clients/comment", {"mac": "AA:BB:CC:DD:EE:77", "comment": "Кв. 15"}),
     ("post", f"/routers/{ROUTER_ID}/services/disable", {"services": ["telnet", "ftp"]}),
     ("post", f"/routers/{ROUTER_ID}/access/install", None),
@@ -165,6 +177,33 @@ def test_owned_nat_list_is_proxied(env: Env) -> None:
     assert upstream.requests[-1].url.path == f"/v1/routers/{ROUTER_ID}/nat/owned"
     assert upstream.requests[-1].headers["x-actor"] == "ivan.petrov"
     assert resp.json()["rules"][0]["label"] == "pcadmin:1a2b3c4d"
+
+
+def test_firewall_rule_and_address_list_proxied(env: Env) -> None:
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    body = {"action": "add", "chain": "input", "rule_action": "accept", "protocol": "tcp", "dst_port": "8080"}
+    send(client, "post", f"/routers/{ROUTER_ID}/firewall/filter", body)
+    req = upstream.requests[-1]
+    assert req.url.path == f"/v1/routers/{ROUTER_ID}/firewall/filter"
+    assert json.loads(req.content) == {**body, "dry_run": False}
+    assert req.headers["idempotency-key"].startswith("panel:pcadmin:router-filter-rule:")
+    send(
+        client,
+        "post",
+        f"/routers/{ROUTER_ID}/firewall/address-list",
+        {"action": "add", "list": "blocklist", "address": "192.0.2.10"},
+    )
+    assert json.loads(upstream.requests[-1].content) == {
+        "action": "add",
+        "list": "blocklist",
+        "address": "192.0.2.10",
+        "dry_run": False,
+    }
+    resp = send(client, "get", f"/routers/{ROUTER_ID}/firewall/address-list?list=blocklist")
+    assert resp.status_code == 200
+    assert upstream.requests[-1].url.path == f"/v1/routers/{ROUTER_ID}/firewall/address-list"
+    assert upstream.requests[-1].url.params["list"] == "blocklist"
 
 
 # --- проверка входных данных ----------------------------------------------------------------------------------

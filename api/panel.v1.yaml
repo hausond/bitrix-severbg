@@ -3586,6 +3586,145 @@ paths:
         '504':
           $ref: '#/components/responses/PcAdminProblem'
 
+  /pcadmin/routers/{router_id}/firewall/filter:
+    post:
+      tags: [PcAdmin]
+      summary: Правило firewall filter (запись)
+      description: >
+        Проксирует POST /v1/routers/{id}/firewall/filter: add, enable, disable, delete. Меняются только правила с меткой
+        сервиса. Перед записью — проверка, снимок «до», после — read-back; защита записи как у остальных действий. Роли
+        pc_admin и admin. Аудит — `pcadmin_router_filter_rule` (действие и итог).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterFilterRuleRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/firewall/rules:
+    get:
+      tags: [PcAdmin]
+      summary: Свои правила firewall filter (чтение)
+      description: >
+        Проксирует GET /v1/routers/{id}/firewall/rules: правила с меткой сервиса, только свои. Читается с роутера при
+        запросе, ничего не хранится. Роли pc_admin и admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/firewall/address-list:
+    get:
+      tags: [PcAdmin]
+      summary: Записи адресного списка (чтение)
+      description: >
+        Проксирует GET /v1/routers/{id}/firewall/address-list?list=…: записи одного списка. Читается с роутера, ничего не
+        хранится. Роли pc_admin и admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: list
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 32
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+    post:
+      tags: [PcAdmin]
+      summary: Запись адресного списка (запись)
+      description: >
+        Проксирует POST /v1/routers/{id}/firewall/address-list: add или delete по паре «список + адрес». Снимок «до» и
+        read-back как у остальных действий. Роли pc_admin и admin. Аудит — `pcadmin_router_address_list`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterAddressRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
   /pcadmin/routers/{router_id}/nat/owned:
     get:
       tags: [PcAdmin]
@@ -4096,6 +4235,65 @@ components:
         in_interface:
           type: string
           maxLength: 32
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterFilterRuleRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [add, enable, disable, delete]
+        label:
+          type: string
+          maxLength: 20
+        chain:
+          type: string
+          enum: [input, forward, output]
+        rule_action:
+          type: string
+          enum: [accept, drop, reject]
+        protocol:
+          type: string
+          enum: [tcp, udp, icmp]
+        src_address:
+          type: string
+          maxLength: 18
+        dst_address:
+          type: string
+          maxLength: 18
+        src_port:
+          type: string
+          maxLength: 11
+        dst_port:
+          type: string
+          maxLength: 11
+        in_interface:
+          type: string
+          maxLength: 32
+        out_interface:
+          type: string
+          maxLength: 32
+        place:
+          type: string
+          enum: [top, bottom]
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterAddressRequest:
+      type: object
+      required: [action, list, address]
+      properties:
+        action:
+          type: string
+          enum: [add, delete]
+        list:
+          type: string
+          maxLength: 32
+        address:
+          type: string
+          maxLength: 18
         dry_run:
           type: boolean
           default: false
