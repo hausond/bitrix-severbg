@@ -272,7 +272,10 @@ func (c *Client) DisableServices(ctx context.Context, t Target, req domain.Disab
 
 // ---- DHCP ----
 
-const leaseProps = "proplist=.id,address,mac-address,server,dynamic,disabled"
+// leaseProps — колонки аренды без «.id»: RouterOS 7.14+ отвечает «input does not match any value of value-name» на «.id»
+// в proplist (проверено на живом роутере 2026-11-13). Номер в выводе не нужен: он приходит только в фильтре where .id=…,
+// состояние проверяется по dynamic/disabled, после make-static аренда ищется по MAC.
+const leaseProps = "proplist=address,mac-address,server,dynamic,disabled"
 
 func leaseByIDCmd(id string) string {
 	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where .id=" + id
@@ -443,7 +446,8 @@ func runWrite(x rw, dryRun bool, cmd string, expectID bool, verify func() (bool,
 
 // ---- NAT ----
 
-const natProps = "proplist=.id,chain,action,protocol,dst-port,to-addresses,to-ports,in-interface,disabled,comment"
+// natProps — колонки правила без «.id» (та же причина, что у leaseProps): правило опознаётся меткой и фильтром where .id=….
+const natProps = "proplist=chain,action,protocol,dst-port,to-addresses,to-ports,in-interface,disabled,comment"
 
 func natByLabelCmd(label string) string {
 	return "/ip firewall nat print terse without-paging " + natProps + " where comment=" + label
@@ -453,8 +457,11 @@ func natByLabelCmd(label string) string {
 func natOwnedCmd(id string) string {
 	return "/ip firewall nat print terse without-paging " + natProps + ` where .id=` + id + ` comment~"^pcadmin:"`
 }
+
+// natExistsCmd — есть ли правило с таким номером. «.id» не запрашивается (RouterOS 7.14+ его не принимает в proplist),
+// достаточно любой колонки: используется disabled.
 func natExistsCmd(id string) string {
-	return "/ip firewall nat print terse without-paging proplist=.id where .id=" + id
+	return "/ip firewall nat print terse without-paging proplist=disabled where .id=" + id
 }
 func ifaceCmd(name string) string {
 	return "/interface print terse without-paging proplist=name where name=" + name

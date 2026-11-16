@@ -145,7 +145,7 @@ func TestLeaseDisableEnableDelete(t *testing.T) {
 
 func TestLeaseAdd(t *testing.T) {
 	req := domain.DHCPLeaseRequest{Action: domain.LeaseAdd, Address: "192.0.2.50", MAC: "AA:BB:CC:00:00:50", Server: "dhcp1"}
-	created := "0 .id=*2F address=192.0.2.50 mac-address=AA:BB:CC:00:00:50 server=dhcp1 dynamic=no disabled=no\n"
+	created := "0 address=192.0.2.50 mac-address=AA:BB:CC:00:00:50 server=dhcp1 dynamic=no disabled=no\n"
 	f := newFake(t).on(dhcpServerCmd("dhcp1"), "0 name=dhcp1\n").on(leaseByAddrCmd("192.0.2.50"), "", created).on(leaseByMACCmd("AA:BB:CC:00:00:50"), "")
 	f.writeOut["/ip dhcp-server lease add address=192.0.2.50 mac-address=AA:BB:CC:00:00:50 server=dhcp1"] = "*2F"
 	out, err := doDHCPLease(f, req)
@@ -160,7 +160,7 @@ func TestLeaseAdd(t *testing.T) {
 		t.Fatalf("повтор: %+v %v", out, err)
 	}
 	// Адрес занят другим MAC.
-	other := "0 .id=*30 address=192.0.2.50 mac-address=AA:BB:CC:00:00:99 server=dhcp1 dynamic=no disabled=no\n"
+	other := "0 address=192.0.2.50 mac-address=AA:BB:CC:00:00:99 server=dhcp1 dynamic=no disabled=no\n"
 	f = newFake(t).on(dhcpServerCmd("dhcp1"), "0 name=dhcp1\n").on(leaseByAddrCmd("192.0.2.50"), other).on(leaseByMACCmd("AA:BB:CC:00:00:50"), "")
 	_, err = doDHCPLease(f, req)
 	wantRefusal(t, err, domain.RefuseConflict)
@@ -223,8 +223,10 @@ func natReq() domain.NATForwardRequest {
 		ToAddress: "192.168.1.10", ToPort: 80, InInterface: "ether1"}
 }
 
-func natLine(id, label, extra string) string {
-	return "0 .id=" + id + " chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 disabled=no comment=" + label + extra + "\n"
+// natLine — строка правила ровно в тех колонках, которые запрашивает natProps: без «.id» (он в proplist не запрашивается,
+// RouterOS 7.14+ его там не принимает).
+func natLine(label, extra string) string {
+	return "0 chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 disabled=no comment=" + label + extra + "\n"
 }
 
 func TestNATLabelDeterministic(t *testing.T) {
@@ -241,7 +243,7 @@ func TestNATLabelDeterministic(t *testing.T) {
 func TestNATAdd(t *testing.T) {
 	req := natReq()
 	label := req.Label()
-	f := newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), "", natLine("*5", label, ""))
+	f := newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), "", natLine(label, ""))
 	f.writeOut["/ip firewall nat add chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 comment="+label] = "*5"
 	out, err := doNATForward(f, req)
 	if err != nil || out.Status != domain.WriteApplied || out.ObjectID != "*5" {
@@ -250,12 +252,12 @@ func TestNATAdd(t *testing.T) {
 	f.wantWrites("/ip firewall nat add chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 comment=" + label)
 
 	// Повтор: правило с той же меткой уже есть.
-	f = newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), natLine("*5", label, ""))
+	f = newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), natLine(label, ""))
 	if out, err = doNATForward(f, req); err != nil || out.Status != domain.WriteAlreadyApplied || len(f.writes) != 0 || f.snaps != 0 {
 		t.Fatalf("повтор: %+v %v", out, err)
 	}
 	// Метка есть, но правило другое.
-	other := strings.Replace(natLine("*5", label, ""), "to-ports=80", "to-ports=81", 1)
+	other := strings.Replace(natLine(label, ""), "to-ports=80", "to-ports=81", 1)
 	f = newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), other)
 	_, err = doNATForward(f, req)
 	wantRefusal(t, err, domain.RefuseConflict)
@@ -276,14 +278,14 @@ func TestNATAddWithoutOptionalParts(t *testing.T) {
 func TestNATOwnership(t *testing.T) {
 	label := natReq().Label()
 	// Disable своего правила.
-	f := newFake(t).on(natOwnedCmd("*5"), natLine("*5", label, ""), strings.Replace(natLine("*5", label, ""), "disabled=no", "disabled=yes", 1))
+	f := newFake(t).on(natOwnedCmd("*5"), natLine(label, ""), strings.Replace(natLine(label, ""), "disabled=no", "disabled=yes", 1))
 	out, err := doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleID: "*5"})
 	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("disable: %+v %v", out, err)
 	}
 	f.wantWrites("/ip firewall nat disable numbers=*5")
 	// Чужое правило: фильтр по метке ничего не вернул, но правило существует.
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "0 .id=*9\n")
+	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "0 disabled=no\n")
 	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*9"})
 	wantRefusal(t, err, domain.RefuseNotOwned)
 	if len(f.writes) != 0 {
@@ -298,7 +300,7 @@ func TestNATOwnership(t *testing.T) {
 	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleID: "*9"})
 	wantRefusal(t, err, domain.RefuseNotFound)
 	// Delete своего.
-	f = newFake(t).on(natOwnedCmd("*5"), natLine("*5", label, "")).on(natExistsCmd("*5"), "")
+	f = newFake(t).on(natOwnedCmd("*5"), natLine(label, "")).on(natExistsCmd("*5"), "")
 	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*5"}); err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("delete: %+v %v", out, err)
 	}
@@ -356,6 +358,44 @@ func TestCommandsHaveNoShellMeta(t *testing.T) {
 }
 
 func regexpMeta() *regexp.Regexp { return regexp.MustCompile(`[;$\[\]{}\\"']`) }
+
+// «.id» в proplist RouterOS 7.14+ не принимает («input does not match any value of value-name», проверено на живом
+// роутере 2026-11-13). Номер объекта остаётся только в фильтре where .id=… — фильтр проверяется отдельно, на живом.
+func TestNoDotIDInProplist(t *testing.T) {
+	cmds := []string{
+		leaseByIDCmd("*1A"), leaseByAddrCmd("192.0.2.1"), leaseByMACCmd("AA:BB:CC:00:00:01"),
+		leaseCommentByMACCmd("AA:BB:CC:00:00:01"), dhcpServerCmd("dhcp-1"),
+		natByLabelCmd(natReq().Label()), natOwnedCmd("*1A"), natExistsCmd("*1A"),
+		ifaceCmd("ether1"), serviceGetCmd("telnet"),
+	}
+	for _, c := range cmds {
+		i := strings.Index(c, "proplist=")
+		if i < 0 {
+			t.Errorf("команда чтения без proplist: %s", c)
+			continue
+		}
+		cols := c[i+len("proplist="):]
+		if j := strings.IndexAny(cols, " \t"); j >= 0 {
+			cols = cols[:j]
+		}
+		for _, col := range strings.Split(cols, ",") {
+			if col == ".id" {
+				t.Errorf("«.id» в proplist: %s", c)
+			}
+		}
+	}
+}
+
+// Номер объекта в выводе (старые версии, другой формат) не мешает: разбор не опирается на «.id».
+func TestUnexpectedIDInRowIsIgnored(t *testing.T) {
+	dyn := "0 .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=yes disabled=no\n"
+	static := strings.Replace(dyn, "dynamic=yes", "dynamic=no", 1)
+	f := newFake(t).on(leaseByIDCmd("*1A"), dyn).on(leaseByMACCmd("AA:BB:CC:00:00:01"), static)
+	out, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	if err != nil || out.Status != domain.WriteApplied {
+		t.Fatalf("итог %+v, ошибка %v", out, err)
+	}
+}
 
 // ---- Название устройства (comment аренды) ----
 

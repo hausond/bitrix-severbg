@@ -802,10 +802,11 @@ access_login_failed`). Ключ — отдельный на роутер (ed2551
 - `lease disable|enable|remove numbers=*ID` (в документации перечислены не все); `lease set … comment="…"` — в том числе у
   динамических аренд и с русским текстом (RouterOS 6: кодировка комментария в Winbox);
 - **RouterOS 7.14.2 не принимает `.id` в `proplist`** (`input does not match any value of value-name`, проверено на живом
-  роутере 2026-11-13): команды чтения с `proplist=.id,…` (`leaseProps`, `natProps`, `nat print … proplist=.id`) на нём
-  отказывают. Смена названия устройства (`POST …/clients/comment`) переписана без `.id`: чтение `proplist=address,mac-address,
-  comment,…` и запись `lease set numbers=[find where mac-address=…] comment="…"`; остальные команды записи (аренды, NAT)
-  с `.id` в `proplist` ещё не переписаны;
+  роутере 2026-11-13): **ни одна команда чтения `.id` в `proplist` не запрашивает.** Аренды читаются
+  `proplist=address,mac-address,server,dynamic,disabled`, правила NAT — `proplist=chain,action,…,comment`, проверка
+  существования правила — `proplist=disabled`; номер объекта остаётся только в фильтре `where .id=*ID`. Смена названия
+  устройства (`POST …/clients/comment`) пишет `lease set numbers=[find where mac-address=…] comment="…"`; фильтры
+  `where .id=*ID` и `where comment~"^pcadmin:"` проверяются на живом роутере (ниже);
 - загрузка ключа командой `/file add name=… contents="…"` (RouterOS 7) и запасной путь RouterOS 6 (`/file print file=…` +
   `/file set … contents=`, суффикс `.txt`); запасной `/user ssh-keys add … key=`;
 - вход ed25519 на RouterOS 6 (иначе только RSA); достаточность политик `ssh,read,write` для `/export` и `/log print`, а также
