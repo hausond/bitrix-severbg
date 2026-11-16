@@ -90,8 +90,11 @@ type Store interface {
 	ListRoutersForPoll(ctx context.Context) ([]domain.Router, error)
 }
 
-// Who — кто запросил проверку (для аудита).
-type Who struct{ Actor, Caller, RequestID string }
+// Who — кто запросил проверку (для аудита). Quiet — не писать запись аудита на каждую проверку (фоновый автоопрос).
+type Who struct {
+	Actor, Caller, RequestID string
+	Quiet                    bool
+}
 
 // Options — зависимости и настройки сервиса.
 type Options struct {
@@ -294,6 +297,11 @@ func (s *Service) prepareWith(ctx context.Context, who Who, id, action string, s
 		}
 	}
 	rec := domain.AuditRecord{Actor: who.Actor, Caller: who.Caller, RequestID: who.RequestID, Action: action, MachineID: id}
+	if who.Quiet {
+		// Фоновый автоопрос не пишет запись на каждую проверку: иначе аудит забивается рутиной. Заметные события
+		// (первый ключ хоста, отказ пароля) пишутся отдельными записями как обычно.
+		rec.Action = ""
+	}
 
 	var (
 		pw     domain.Secret

@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,24 @@ func TestPollTick(t *testing.T) {
 		s := &Service{o: Options{PollInterval: tc.interval}}
 		if got := s.pollTick(); got != tc.want {
 			t.Errorf("интервал %s: тик %s, ожидалось %s", tc.interval, got, tc.want)
+		}
+	}
+}
+
+// TestQuietCheckWritesNoAudit — фоновый автоопрос не забивает аудит: остаётся только первое запоминание ключа хоста.
+func TestQuietCheckWritesNoAudit(t *testing.T) {
+	e := newWEnv(t, nil)
+	id := e.add(pwOne)
+	who := Who{Actor: domain.ActorSystem, Caller: domain.CallerSystem, Quiet: true}
+	if _, err := e.svc.Check(context.Background(), who, id); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.get(id).State; st != domain.RouterOK {
+		t.Fatalf("проверка не прошла: %s", st)
+	}
+	for _, a := range e.auditActions(id) {
+		if strings.HasPrefix(a, domain.ActionRouterCheck) {
+			t.Fatalf("автоопрос записал аудит: %s", a)
 		}
 	}
 }

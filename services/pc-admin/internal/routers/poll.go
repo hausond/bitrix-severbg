@@ -107,7 +107,7 @@ func (s *Service) pollOnce(now time.Time) {
 		go func(id string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			who := Who{Actor: domain.ActorSystem, Caller: domain.CallerSystem, RequestID: reqid.New()}
+			who := Who{Actor: domain.ActorSystem, Caller: domain.CallerSystem, RequestID: reqid.New(), Quiet: true}
 			if _, err := s.Check(s.ctx, who, id); err != nil {
 				var tooSoon *TooSoonError
 				switch {

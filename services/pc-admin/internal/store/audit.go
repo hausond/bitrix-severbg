@@ -36,6 +36,10 @@ func (s *Store) AppendAudit(ctx context.Context, a domain.AuditRecord, now time.
 
 // appendAudit пишет запись в транзакции tx; machineID пуст — действие над реестром целиком.
 func appendAudit(ctx context.Context, tx *sql.Tx, a domain.AuditRecord, machineID string, now time.Time) error {
+	// Пустое действие — «тихая» запись (фоновый автоопрос): в журнал не пишем.
+	if a.Action == "" {
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log
 		(at, actor, caller, action, machine_id, result, detail, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		formatTime(now), a.Actor, a.Caller, a.Action, nullString(machineID), a.Result, nullString(a.Detail), a.RequestID); err != nil {
