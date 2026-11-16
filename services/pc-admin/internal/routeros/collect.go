@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
@@ -442,9 +443,9 @@ func decodeHexEscapes(s string) string {
 }
 
 // decodeHostname раскрывает имя хоста, которое RouterOS 7 печатает в terse-выводе hex-парами для не-ASCII байт:
-// «D09CD0BED0BDD0BED0B1D0BBD0BED0BA» → «Моноблок», «D0BCD0BAD1806» → «мкр6» (ASCII-байты идут как есть).
-// Обычные ASCII-имена не меняются; строка, которая раскодируется в непечатный или невалидный UTF-8, остаётся как есть —
-// иначе имя вида «BEEF» превратилось бы в мусор. Кавычки и \XX разбираются раньше (parseRecord/readQuoted).
+// «D09CD0BED0BDD0BED0B1D0BBD0BED0BA» → «Моноблок» (UTF-8), «ECEEEDEEE1EBEEEA» → «Моноблок» (Windows-1251).
+// Обычные ASCII-имена не меняются; строка, которая раскодируется в непечатное, остаётся как есть — иначе имя вида «BEEF»
+// превратилось бы в мусор. Кавычки и \XX разбираются раньше (parseRecord/readQuoted).
 func decodeHostname(s string) string {
 	if s == "" || !hasHexPair(s) {
 		return s
@@ -460,11 +461,63 @@ func decodeHostname(s string) string {
 		b = append(b, s[i])
 		i++
 	}
-	text := string(b)
-	if !utf8.ValidString(text) || !printableText(text) || !hasNonASCII(text) {
-		return s
+	if t, ok := utf8Text(b); ok {
+		return t
 	}
-	return text
+	if t, ok := cp1251Text(b); ok {
+		return t
+	}
+	return s
+}
+
+// utf8Text — байты как UTF-8: печатный текст с хотя бы одним не-ASCII символом.
+func utf8Text(b []byte) (string, bool) {
+	t := string(b)
+	if !utf8.ValidString(t) || !printableText(t) || !hasNonASCII(t) {
+		return "", false
+	}
+	return t, true
+}
+
+// cp1251Text — байты как Windows-1251 (так приходят имена с русских Windows). Берём только «словесные» строки:
+// не меньше четырёх байт, все печатные, минимум три кириллические буквы (0xC0–0xFF). Иначе короткое ASCII-имя вроде
+// «CAFE» или «DEADBEEF» превратилось бы в мусор.
+func cp1251Text(b []byte) (string, bool) {
+	if len(b) < 4 {
+		return "", false
+	}
+	high, sb := 0, strings.Builder{}
+	for _, c := range b {
+		if c < 0x20 || c == 0x7F || c == 0x98 {
+			return "", false
+		}
+		if c >= 0xC0 {
+			high++
+			sb.WriteRune(cp1251High[c-0x80])
+			continue
+		}
+		if c >= 0x80 {
+			sb.WriteRune(cp1251High[c-0x80])
+			continue
+		}
+		sb.WriteByte(c)
+	}
+	if high < 3 || !printableText(sb.String()) {
+		return "", false
+	}
+	return sb.String(), true
+}
+
+// cp1251High — Windows-1251 для байтов 0x80–0xFF.
+var cp1251High = [128]rune{
+	'Ђ', 'Ѓ', '‚', 'ѓ', '„', '…', '†', '‡', '€', '‰', 'Љ', '‹', 'Њ', 'Ќ', 'Ћ', 'Џ',
+	'ђ', '‘', '’', '“', '”', '•', '–', '—', '\uFFFD', '™', 'љ', '›', 'њ', 'ќ', 'ћ', 'џ',
+	'\u00A0', 'Ў', 'ў', 'Ј', '¤', 'Ґ', '¦', '§', 'Ё', '©', 'Є', '«', '¬', '\u00AD', '®', 'Ї',
+	'°', '±', 'І', 'і', 'ґ', 'µ', '¶', '·', 'ё', '№', 'є', '»', 'ј', 'Ѕ', 'ѕ', 'ї',
+	'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П',
+	'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я',
+	'а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п',
+	'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
 }
 
 // hasHexPair — есть ли в строке хотя бы одна hex-пара (иначе раскодировать нечего).
@@ -477,10 +530,10 @@ func hasHexPair(s string) bool {
 	return false
 }
 
-// printableText — в строке нет управляющих символов (признак того, что hex-раскодирование было ложным).
+// printableText — все символы печатные (управляющие и форматные — признак ложного раскодирования).
 func printableText(s string) bool {
 	for _, r := range s {
-		if r < 0x20 || r == 0x7F {
+		if !unicode.IsPrint(r) {
 			return false
 		}
 	}
