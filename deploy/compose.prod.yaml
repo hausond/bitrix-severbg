@@ -62,6 +62,11 @@ services:
       PC_ADMIN_POLL_SOFTWARE_INTERVAL: "24h"
       PC_ADMIN_POLL_FIREWALL_INTERVAL: "0"
       PC_ADMIN_POLL_CONCURRENCY: "3"
+      # Автоопрос роутеров по расписанию (шаг 10.18c, на роутерах только чтение: вход и три команды print). Устройства и
+      # разделы не собираются; роутер на паузе и без пароля не опрашивается, после неудачи — пауза до 2 часов.
+      PC_ADMIN_ROUTER_POLL_ENABLED: "true"
+      PC_ADMIN_ROUTER_POLL_INTERVAL: "30m"
+      PC_ADMIN_ROUTER_POLL_BACKOFF_MAX: "2h"
       PC_ADMIN_POLL_BACKOFF_MAX: "1h"
     volumes:
       - type: bind
