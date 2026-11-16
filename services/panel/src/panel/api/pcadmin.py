@@ -1527,7 +1527,7 @@ class RouterNatBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["add", "disable", "enable", "delete"]
-    rule_id: str | None = Field(default=None, max_length=12)
+    label: str | None = Field(default=None, max_length=20)
     protocol: Literal["tcp", "udp"] | None = None
     dst_port: str | None = Field(default=None, max_length=11)
     to_address: str | None = Field(default=None, max_length=15)
@@ -1652,6 +1652,13 @@ def router_nat_forward(
         payload=body.model_dump(exclude_none=True),
         verb=body.action + _dry(body.dry_run),
     )
+
+
+@router.get("/routers/{router_id}/nat/owned")
+def get_router_owned_nat(router_id: str, session: Session, pc: Pc) -> Any:
+    """Свои правила проброса (метка pcadmin:) — выбор действия без номеров объектов. Ничего не пишет и не аудируется."""
+    rid = _router_id(router_id)
+    return _call(pc, session, "GET", f"/v1/routers/{rid}/nat/owned", timeout=SLOW_TIMEOUT + 30.0)
 
 
 @router.post("/routers/{router_id}/services/disable")

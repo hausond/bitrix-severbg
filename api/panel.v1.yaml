@@ -3550,9 +3550,10 @@ paths:
         `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
         `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
         идемпотентности уникален). Проксирует POST /v1/routers/{id}/nat/forward: add (правило dstnat с меткой
-        сервиса), disable, enable, delete. Менять и удалять можно только правила с меткой сервиса (409
-        `write_refused_not_owned`). Порты управления роутером и порт SSH роутера пробрасывать нельзя (400). Роли
-        pc_admin и admin. Аудит — `pcadmin_router_nat_forward` (без портов и адресов).
+        сервиса), disable, enable, delete (по метке из GET …/nat/owned). Действия идут только по своим правилам:
+        чужие комментарии не читаются и не меняются, номера объектов не используются. Порты управления роутером и
+        порт SSH роутера пробрасывать нельзя (400). Роли pc_admin и admin. Аудит — `pcadmin_router_nat_forward`
+        (без портов и адресов).
       parameters:
         - $ref: '#/components/parameters/PcAdminRouterId'
       requestBody:
@@ -3580,6 +3581,34 @@ paths:
           $ref: '#/components/responses/PcAdminProblem'
         '502':
           $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/nat/owned:
+    get:
+      tags: [PcAdmin]
+      summary: Свои правила проброса на роутере (чтение)
+      description: >
+        Проксирует GET /v1/routers/{id}/nat/owned: правила dstnat с меткой сервиса (pcadmin:<8 знаков>), только свои.
+        Читается с роутера при запросе, нигде не хранится; записей нет. Список нужен, чтобы выбрать правило для
+        disable/enable/delete без внутренних номеров *1A. Отказ команды чтения — 200 с error_code. Роли pc_admin и admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
         '503':
           $ref: '#/components/responses/PcAdminUnavailable'
         '504':
@@ -4046,9 +4075,10 @@ components:
         action:
           type: string
           enum: [add, disable, enable, delete]
-        rule_id:
+        label:
           type: string
-          maxLength: 12
+          maxLength: 20
+          description: Метка правила из GET …/nat/owned (pcadmin:<8 знаков>); для disable/enable/delete.
         protocol:
           type: string
           enum: [tcp, udp]

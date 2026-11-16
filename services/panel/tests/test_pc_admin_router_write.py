@@ -32,6 +32,7 @@ OPEN: list[tuple[str, str, dict[str, Any] | None]] = [  # доступны ро�
         {"action": "make_static", "address": "192.0.2.77", "mac_address": "AA:BB:CC:DD:EE:77"},
     ),
     ("post", f"/routers/{ROUTER_ID}/nat/forward", NAT),
+    ("get", f"/routers/{ROUTER_ID}/nat/owned", None),
     ("post", f"/routers/{ROUTER_ID}/clients/comment", {"mac": "AA:BB:CC:DD:EE:77", "comment": "Кв. 15"}),
     ("post", f"/routers/{ROUTER_ID}/services/disable", {"services": ["telnet", "ftp"]}),
     ("post", f"/routers/{ROUTER_ID}/access/install", None),
@@ -140,6 +141,30 @@ def test_patch_read_only_is_proxied_and_audited_with_value(env: Env) -> None:
     assert send(client, "patch", f"/routers/{ROUTER_ID}", {"name": "Новое название"}).status_code == 200
     details = {e["details"] for e in store.list_audit(20) if e["action"] == "pcadmin_router_update"}
     assert details == {"выполнено; read_only=нет", "выполнено"}
+
+
+def test_owned_nat_list_is_proxied(env: Env) -> None:
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    rule = {
+        "label": "pcadmin:1a2b3c4d",
+        "chain": "dstnat",
+        "action": "dst-nat",
+        "protocol": "tcp",
+        "dst_port": "8080",
+        "to_addresses": "192.0.2.9",
+        "to_ports": "80",
+        "in_interface": "",
+        "disabled": False,
+    }
+    upstream.responses[("GET", f"/v1/routers/{ROUTER_ID}/nat/owned")] = httpx.Response(
+        200, json={"rules": [rule], "error_code": None}
+    )
+    resp = send(client, "get", f"/routers/{ROUTER_ID}/nat/owned")
+    assert resp.status_code == 200
+    assert upstream.requests[-1].url.path == f"/v1/routers/{ROUTER_ID}/nat/owned"
+    assert upstream.requests[-1].headers["x-actor"] == "ivan.petrov"
+    assert resp.json()["rules"][0]["label"] == "pcadmin:1a2b3c4d"
 
 
 # --- проверка входных данных ----------------------------------------------------------------------------------

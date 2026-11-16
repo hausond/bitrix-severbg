@@ -5780,9 +5780,9 @@ function wrDhcpForm(box){
 
 function wrNatForm(box){
   box.appendChild(rcTitle('Проброс портов (NAT)'));
-  box.appendChild(rcNote('Создаётся правило dstnat → dst-nat с меткой сервиса. Изменять и удалять можно только правила с этой меткой. Порты управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) пробрасывать нельзя. Правила firewall forward сервис не меняет: проброс может не работать, если они его запрещают.'));
+  box.appendChild(rcNote('Создаётся правило dstnat → dst-nat с меткой сервиса. Действия над существующими правилами идут по этой метке — правило выбирается из списка своих правил, номера объектов не нужны. Порты управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) пробрасывать нельзя. Правила firewall forward сервис не меняет: проброс может не работать, если они его запрещают.'));
   const act=wrSelect([['add','Добавить проброс'],['disable','Отключить правило'],['enable','Включить правило'],['delete','Удалить правило']]);
-  const rule=wrInput('№ правила, например *1A',12,150);
+  const rule=wrSelect([]);
   const proto=wrSelect([['tcp','tcp'],['udp','udp']]);
   const port=wrInput('Внешний порт или 8000-8010',11,170);
   const to=wrInput('Адрес внутри сети',15,140);
@@ -5790,12 +5790,46 @@ function wrNatForm(box){
   const iface=wrInput('Интерфейс (необязательно)',32,160);
   const out=document.createElement('div');
   out.className='hint';
+  const sel=document.createElement('div');
+  sel.className='hint';
   const bar=wrBar();
   [act,rule,proto,port,to,toPort,iface].forEach(e=>bar.appendChild(e));
+  const reload=document.createElement('button');
+  reload.type='button';
+  reload.textContent='Обновить список';
+  bar.appendChild(reload);
+  let owned=[];
+  const labelOf=r=>r.label+' · '+r.protocol+' '+r.dst_port+' → '+r.to_addresses+(r.to_ports?':'+r.to_ports:'')+(r.in_interface?' · '+r.in_interface:'')+(r.disabled?' · выключено':'');
+  const showSelected=()=>{
+    const r=owned.find(x=>x.label===rule.value);
+    sel.textContent=r?'Выбрано: '+labelOf(r):'';
+  };
+  const loadOwned=async()=>{
+    const res=await pcCall(rcBase()+'/nat/owned',null,true);
+    owned=(res&&Array.isArray(res.rules))?res.rules:[];
+    rule.textContent='';
+    owned.forEach(r=>{
+      const o=document.createElement('option');
+      o.value=r.label;
+      o.textContent=labelOf(r);
+      rule.appendChild(o);
+    });
+    if(!owned.length){
+      const o=document.createElement('option');
+      o.value='';
+      o.textContent='Своих правил нет';
+      rule.appendChild(o);
+    }
+    showSelected();
+  };
+  rule.addEventListener('change',showSelected);
+  reload.addEventListener('click',()=>{loadOwned()});
   const sync=()=>{
     const add=act.value==='add';
-    rule.style.display=add?'none':'';
+    [rule,sel].forEach(e=>{e.style.display=add?'none':''});
+    reload.style.display=add?'none':'';
     [proto,port,to,toPort,iface].forEach(e=>{e.style.display=add?'':'none'});
+    if(!add&&!owned.length)loadOwned();
   };
   act.addEventListener('change',sync);
   sync();
@@ -5812,10 +5846,11 @@ function wrNatForm(box){
       if(iface.value.trim())b.in_interface=iface.value.trim();
       return b;
     }
-    if(!rule.value.trim()){alert('Укажите номер правила');return null}
-    return {action:act.value,rule_id:rule.value.trim()};
+    if(!rule.value){alert('Выберите правило из списка');return null}
+    return {action:act.value,label:rule.value};
   },b=>'NAT: '+({add:'добавить проброс порта',disable:'отключить правило',enable:'включить правило',delete:'удалить правило'})[b.action]+'.',false);
   box.appendChild(bar);
+  box.appendChild(sel);
   box.appendChild(bar2);
   box.appendChild(out);
 }
