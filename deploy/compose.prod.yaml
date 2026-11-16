@@ -43,13 +43,15 @@ services:
   # Сбор устройств (шаг 10.18b): тоже только чтение; PC_ADMIN_ROUTER_STORE_HOSTNAMES=false — не хранить имена хостов (ФИО).
   # Данные роутера (шаг 10.19a): разделы, журнал по запросу, конфигурация (хранится шифрованной ключом secret_key) — только
   # чтение; PC_ADMIN_ROUTER_COLLECT_OBJECT_COMMENTS=false (по умолчанию) — комментарии объектов не читаются.
-  # Запись на роутеры и доступ по ключу (шаги 10.19b/c) ВЫКЛЮЧЕНЫ: PC_ADMIN_ROUTER_WRITE_MODE=off по умолчанию, у роутеров
-  # read_only=true. Включать только по решению владельца: PC_ADMIN_ROUTER_WRITE_MODE, PC_ADMIN_ROUTER_KEY_DIR (на томе /data),
-  # PC_ADMIN_ROUTER_SOURCE_ADDRS — в services/pc-admin/.env (см. deploy/README.md).
+  # Запись на роутеры (шаги 10.19b/c) включена по решению владельца: PC_ADMIN_ROUTER_WRITE_MODE=all. У каждого роутера
+  # защита read_only снимается отдельно (по умолчанию true) — тогда действия в панели доступны. Доступ по ключу —
+  # PC_ADMIN_ROUTER_KEY_DIR (на томе /data), ограничение SSH — PC_ADMIN_ROUTER_SOURCE_ADDRS (в services/pc-admin/.env).
   # Первое время задачи идут по одной (1): нагрузка на обменку и на сеть офиса минимальна, сбой виден сразу.
   pc-admin:
     environment:
       PC_ADMIN_WRITE_MODE: "all"
+      # Запись на роутеры MikroTik (шаги 10.19b/c): только при снятом read_only у роутера.
+      PC_ADMIN_ROUTER_WRITE_MODE: "all"
       PC_ADMIN_1C_UPDATE_CONCURRENCY: "1"
       PC_ADMIN_AUTO_INSTALL_KEY: "true"
       PC_ADMIN_SSH_KEY_FILE: /run/secrets/pc-admin-ssh-key
