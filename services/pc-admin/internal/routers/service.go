@@ -86,6 +86,8 @@ type Store interface {
 	AppendAudit(ctx context.Context, a domain.AuditRecord, now time.Time) error
 	// SetRouterClientName обновляет название устройства в сохранённом списке (после смены comment аренды на роутере).
 	SetRouterClientName(ctx context.Context, routerID, mac, name string) error
+	// ListRoutersForPoll — все роутеры для фонового автоопроса (шаг 10.18c).
+	ListRoutersForPoll(ctx context.Context) ([]domain.Router, error)
 }
 
 // Who — кто запросил проверку (для аудита).
@@ -125,15 +127,21 @@ type Options struct {
 	MinInterval time.Duration
 	// Concurrency — сколько проверок идёт одновременно (на все роутеры вместе).
 	Concurrency int
-	Metrics     *metrics.Registry
-	Logger      *slog.Logger
+	// Автоопрос по расписанию (шаг 10.18c): выключатель, интервал для успешных проверок и пауза для роутеров, чья
+	// прошлая попытка не удалась.
+	PollEnabled    bool
+	PollInterval   time.Duration
+	PollBackoffMax time.Duration
+	Metrics        *metrics.Registry
+	Logger         *slog.Logger
 	// Now — часы; nil — time.Now.
 	Now func() time.Time
 }
 
 const (
-	metricChecks  = "pc_admin_router_checks_total"
-	metricActions = "pc_admin_router_actions_total"
+	metricChecks    = "pc_admin_router_checks_total"
+	metricActions   = "pc_admin_router_actions_total"
+	metricPollTicks = "pc_admin_router_poll_ticks_total"
 )
 
 // Service — проверка связи с роутерами. Безопасен для горутин.
@@ -160,6 +168,8 @@ func New(o Options) (*Service, error) {
 		return nil, errors.New("routers: минимальный интервал не может быть отрицательным")
 	case o.Concurrency < 1:
 		return nil, errors.New("routers: предел параллельности должен быть не меньше 1")
+	case o.PollEnabled && o.PollInterval < time.Minute:
+		return nil, errors.New("routers: интервал автоопроса не может быть меньше минуты")
 	}
 	if o.Now == nil {
 		o.Now = time.Now

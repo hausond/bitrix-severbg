@@ -37,6 +37,11 @@ const (
 	EnvRouterEraseAfterKey = Prefix + "_ROUTER_ERASE_PASSWORD_AFTER_KEY"
 	EnvRouterRevertTimeout = Prefix + "_ROUTER_REVERT_TIMEOUT"
 	EnvRouterSourceAddrs   = Prefix + "_ROUTER_SOURCE_ADDRS"
+
+	// Автоопрос по расписанию (шаг 10.18c).
+	EnvRouterPollEnabled    = Prefix + "_ROUTER_POLL_ENABLED"
+	EnvRouterPollInterval   = Prefix + "_ROUTER_POLL_INTERVAL"
+	EnvRouterPollBackoffMax = Prefix + "_ROUTER_POLL_BACKOFF_MAX"
 )
 
 // Значения по умолчанию и границы проверки роутеров. Минимальный интервал — защита от блокировки адреса на роутере
@@ -70,6 +75,12 @@ const (
 	DefaultRouterRevertTimeout = 5 * time.Minute
 	MinRouterRevertTimeout     = time.Minute
 	MaxRouterRevertTimeout     = 30 * time.Minute
+
+	// Автоопрос (шаг 10.18c). Минимум интервала — защита от частых входов на роутеры.
+	DefaultRouterPollInterval   = 30 * time.Minute
+	MinRouterPollInterval       = time.Minute
+	DefaultRouterPollBackoffMax = 2 * time.Hour
+	MaxRouterPollBackoffMax     = 12 * time.Hour
 )
 
 // Routers — настройки проверки роутеров.
@@ -116,6 +127,12 @@ type Routers struct {
 	RevertTimeout time.Duration
 	// SourceAddrs — адреса сервиса, с которых разрешён SSH после ограничения (IP или сети); пусто — ограничивать нельзя.
 	SourceAddrs []string
+
+	// Автоопрос по расписанию (шаг 10.18c): выключатель (по умолчанию выключен), интервал для успешных проверок и
+	// пауза для роутеров, чья прошлая попытка не удалась.
+	PollEnabled    bool
+	PollInterval   time.Duration
+	PollBackoffMax time.Duration
 }
 
 // LoadRouters читает настройки проверки роутеров. Ошибка называет параметр, но не значение.
@@ -134,6 +151,8 @@ func LoadRouters(getenv func(string) string) (Routers, error) {
 		{&r.CollectTimeout, EnvRouterCollectTimeout, DefaultRouterCollectTimeout},
 		{&r.ActiveWindow, EnvRouterActiveWindow, DefaultRouterActiveWindow},
 		{&r.RefreshTimeout, EnvRouterRefreshTimeout, DefaultRouterRefreshTimeout},
+		{&r.PollInterval, EnvRouterPollInterval, DefaultRouterPollInterval},
+		{&r.PollBackoffMax, EnvRouterPollBackoffMax, DefaultRouterPollBackoffMax},
 	} {
 		if *d.dst, err = durationEnv(getenv, d.name, d.def); err != nil {
 			return Routers{}, err
@@ -196,6 +215,13 @@ func LoadRouters(getenv func(string) string) (Routers, error) {
 		}
 		r.StoreHostnames = b
 	}
+	if v := strings.TrimSpace(getenv(EnvRouterPollEnabled)); v != "" {
+		b, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return Routers{}, fmt.Errorf("%s: ожидается true или false", EnvRouterPollEnabled)
+		}
+		r.PollEnabled = b
+	}
 	return r, nil
 }
 
@@ -206,6 +232,12 @@ func (r Routers) Validate() error {
 		return fmt.Errorf("%s: ожидаются латинские буквы, цифры, «_», «.», «-», до 64 символов", EnvRouterDefaultUser)
 	case r.MinInterval < MinRouterMinInterval:
 		return fmt.Errorf("%s: не меньше %s", EnvRouterMinInterval, MinRouterMinInterval)
+	case r.PollInterval < MinRouterPollInterval:
+		return fmt.Errorf("%s: не меньше %s", EnvRouterPollInterval, MinRouterPollInterval)
+	case r.PollBackoffMax < r.PollInterval:
+		return fmt.Errorf("%s: не меньше %s", EnvRouterPollBackoffMax, EnvRouterPollInterval)
+	case r.PollBackoffMax > MaxRouterPollBackoffMax:
+		return fmt.Errorf("%s: не больше %s", EnvRouterPollBackoffMax, MaxRouterPollBackoffMax)
 	case r.Concurrency < 1 || r.Concurrency > MaxRouterConcurrency:
 		return fmt.Errorf("%s: ожидается число от 1 до %d", EnvRouterConcurrency, MaxRouterConcurrency)
 	case r.DialTimeout < time.Second || r.DialTimeout > maxRouterTimeout:

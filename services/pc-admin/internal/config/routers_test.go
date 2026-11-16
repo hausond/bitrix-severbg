@@ -20,12 +20,16 @@ func TestLoadRouters_Defaults(t *testing.T) {
 		r.CmdTimeout != 15*time.Second || r.SessionTimeout != 30*time.Second {
 		t.Fatalf("значения по умолчанию: %+v", r)
 	}
+	if r.PollEnabled || r.PollInterval != 30*time.Minute || r.PollBackoffMax != 2*time.Hour {
+		t.Fatalf("автоопрос по умолчанию: %+v", r)
+	}
 }
 
 func TestLoadRouters_Custom(t *testing.T) {
 	c, err := Load(env(map[string]string{
 		EnvRouterDefaultUser: "mt-example", EnvRouterMinInterval: "5m", EnvRouterConcurrency: "2",
 		EnvRouterDialTimeout: "5s", EnvRouterCmdTimeout: "8s", EnvRouterSessionLimit: "20s",
+		EnvRouterPollEnabled: "true", EnvRouterPollInterval: "15m", EnvRouterPollBackoffMax: "4h",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +39,9 @@ func TestLoadRouters_Custom(t *testing.T) {
 		r.CmdTimeout != 8*time.Second || r.SessionTimeout != 20*time.Second {
 		t.Fatalf("значения: %+v", r)
 	}
+	if !r.PollEnabled || r.PollInterval != 15*time.Minute || r.PollBackoffMax != 4*time.Hour {
+		t.Fatalf("автоопрос: %+v", r)
+	}
 }
 
 func TestLoadRouters_Errors(t *testing.T) {
@@ -42,15 +49,19 @@ func TestLoadRouters_Errors(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		"логин с пробелом":         {map[string]string{EnvRouterDefaultUser: "a b"}, EnvRouterDefaultUser},
-		"интервал слишком мал":     {map[string]string{EnvRouterMinInterval: "1s"}, EnvRouterMinInterval},
-		"интервал не длительность": {map[string]string{EnvRouterMinInterval: "минута"}, EnvRouterMinInterval},
-		"параллельность 0":         {map[string]string{EnvRouterConcurrency: "0"}, EnvRouterConcurrency},
-		"параллельность 11":        {map[string]string{EnvRouterConcurrency: "11"}, EnvRouterConcurrency},
-		"параллельность не число":  {map[string]string{EnvRouterConcurrency: "много"}, EnvRouterConcurrency},
-		"соединение 0":             {map[string]string{EnvRouterDialTimeout: "0s"}, EnvRouterDialTimeout},
-		"команда 10m":              {map[string]string{EnvRouterCmdTimeout: "10m"}, EnvRouterCmdTimeout},
-		"сеанс короче соединения":  {map[string]string{EnvRouterDialTimeout: "20s", EnvRouterSessionLimit: "10s"}, EnvRouterSessionLimit},
+		"логин с пробелом":            {map[string]string{EnvRouterDefaultUser: "a b"}, EnvRouterDefaultUser},
+		"интервал слишком мал":        {map[string]string{EnvRouterMinInterval: "1s"}, EnvRouterMinInterval},
+		"интервал не длительность":    {map[string]string{EnvRouterMinInterval: "минута"}, EnvRouterMinInterval},
+		"параллельность 0":            {map[string]string{EnvRouterConcurrency: "0"}, EnvRouterConcurrency},
+		"параллельность 11":           {map[string]string{EnvRouterConcurrency: "11"}, EnvRouterConcurrency},
+		"параллельность не число":     {map[string]string{EnvRouterConcurrency: "много"}, EnvRouterConcurrency},
+		"соединение 0":                {map[string]string{EnvRouterDialTimeout: "0s"}, EnvRouterDialTimeout},
+		"команда 10m":                 {map[string]string{EnvRouterCmdTimeout: "10m"}, EnvRouterCmdTimeout},
+		"сеанс короче соединения":     {map[string]string{EnvRouterDialTimeout: "20s", EnvRouterSessionLimit: "10s"}, EnvRouterSessionLimit},
+		"автоопрос: флаг не bool":     {map[string]string{EnvRouterPollEnabled: "да"}, EnvRouterPollEnabled},
+		"автоопрос: интервал 1s":      {map[string]string{EnvRouterPollInterval: "1s"}, EnvRouterPollInterval},
+		"автоопрос: пауза < интервал": {map[string]string{EnvRouterPollInterval: "1h", EnvRouterPollBackoffMax: "30m"}, EnvRouterPollBackoffMax},
+		"автоопрос: пауза > предела":  {map[string]string{EnvRouterPollBackoffMax: "48h"}, EnvRouterPollBackoffMax},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(env(tc.env))
