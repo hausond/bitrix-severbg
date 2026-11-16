@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 
@@ -440,6 +441,62 @@ func decodeHexEscapes(s string) string {
 	return string(b)
 }
 
+// decodeHostname раскрывает имя хоста, которое RouterOS 7 печатает в terse-выводе hex-парами для не-ASCII байт:
+// «D09CD0BED0BDD0BED0B1D0BBD0BED0BA» → «Моноблок», «D0BCD0BAD1806» → «мкр6» (ASCII-байты идут как есть).
+// Обычные ASCII-имена не меняются; строка, которая раскодируется в непечатный или невалидный UTF-8, остаётся как есть —
+// иначе имя вида «BEEF» превратилось бы в мусор. Кавычки и \XX разбираются раньше (parseRecord/readQuoted).
+func decodeHostname(s string) string {
+	if s == "" || !hasHexPair(s) {
+		return s
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		if i+1 < len(s) && isHex(s[i]) && isHex(s[i+1]) {
+			v, _ := strconv.ParseUint(s[i:i+2], 16, 8)
+			b = append(b, byte(v))
+			i += 2
+			continue
+		}
+		b = append(b, s[i])
+		i++
+	}
+	text := string(b)
+	if !utf8.ValidString(text) || !printableText(text) || !hasNonASCII(text) {
+		return s
+	}
+	return text
+}
+
+// hasHexPair — есть ли в строке хотя бы одна hex-пара (иначе раскодировать нечего).
+func hasHexPair(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if isHex(s[i]) && isHex(s[i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// printableText — в строке нет управляющих символов (признак того, что hex-раскодирование было ложным).
+func printableText(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7F {
+			return false
+		}
+	}
+	return true
+}
+
+// hasNonASCII — раскодированное имя содержит хотя бы один не-ASCII символ (ради них раскодирование и делается).
+func hasNonASCII(s string) bool {
+	for _, r := range s {
+		if r > 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
 func isHex(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
@@ -461,7 +518,7 @@ func parseLease(r record) (domain.RawLease, bool) {
 	l := domain.RawLease{
 		MAC:      mac,
 		Address:  validIP(r.kv["address"]),
-		Hostname: r.kv["host-name"],
+		Hostname: decodeHostname(r.kv["host-name"]),
 		Comment:  r.kv["comment"],
 		Status:   r.kv["status"],
 		Dynamic:  r.yes("dynamic", 'D'),
