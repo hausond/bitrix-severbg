@@ -21,13 +21,15 @@ const (
 	logLine    = "12:00:00 system,info,account user ivanov-example logged in from 192.0.2.77 via ssh"
 )
 
-// fakeTools — поддельные экспорт и журнал.
+// fakeTools — поддельные экспорт, журнал и список своих правил NAT.
 type fakeTools struct {
 	mu      sync.Mutex
 	exports int
 	logs    int
+	natList int
 	export  func() (routeros.ExportResult, error)
 	logFn   func(domain.LogRequest) (routeros.LogResult, error)
+	ownedFn func() (routeros.OwnedNATResult, error)
 	lastReq domain.LogRequest
 }
 
@@ -46,6 +48,17 @@ func (f *fakeTools) Log(_ context.Context, _ routeros.Target, req domain.LogRequ
 	fn := f.logFn
 	f.mu.Unlock()
 	return fn(req)
+}
+
+func (f *fakeTools) OwnedNAT(context.Context, routeros.Target) (routeros.OwnedNATResult, error) {
+	f.mu.Lock()
+	f.natList++
+	fn := f.ownedFn
+	f.mu.Unlock()
+	if fn == nil {
+		return routeros.OwnedNATResult{Result: okResult()}, nil
+	}
+	return fn()
 }
 
 func exportOf(text string) func() (routeros.ExportResult, error) {

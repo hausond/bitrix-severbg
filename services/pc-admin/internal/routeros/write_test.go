@@ -299,36 +299,50 @@ func TestNATAddWithoutOptionalParts(t *testing.T) {
 	}
 }
 
-func TestNATOwnership(t *testing.T) {
-	label := natReq().Label()
-	// Disable своего правила.
-	f := newFake(t).on(natOwnedCmd("*5"), natLine(label, ""), strings.Replace(natLine(label, ""), "disabled=no", "disabled=yes", 1))
-	out, err := doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleID: "*5"})
+func TestNATLabelActions(t *testing.T) {
+	req := natReq()
+	label := req.Label()
+	owned := natLine(label, "")
+	off := strings.Replace(owned, "disabled=no", "disabled=yes", 1)
+	// Disable по метке.
+	f := newFake(t).on(natByLabelCmd(label), owned, off)
+	out, err := doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleLabel: label})
 	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("disable: %+v %v", out, err)
 	}
-	f.wantWrites("/ip firewall nat disable numbers=*5")
-	// Чужое правило: фильтр по метке ничего не вернул, но правило существует.
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "0 disabled=no\n")
-	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*9"})
-	wantRefusal(t, err, domain.RefuseNotOwned)
-	if len(f.writes) != 0 {
-		t.Fatalf("чужое правило тронуто: %v", f.writes)
+	f.wantWrites(`/ip firewall nat disable numbers=[find where comment="` + label + `"]`)
+	// Enable по метке.
+	f = newFake(t).on(natByLabelCmd(label), off, owned)
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleLabel: label}); err != nil || out.Status != domain.WriteApplied {
+		t.Fatalf("enable: %+v %v", out, err)
 	}
-	// Нет вовсе: delete — уже выполнено, disable — отказ.
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "")
-	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*9"}); err != nil || out.Status != domain.WriteAlreadyApplied {
+	f.wantWrites(`/ip firewall nat enable numbers=[find where comment="` + label + `"]`)
+	// Уже выключено — без записи.
+	f = newFake(t).on(natByLabelCmd(label), off)
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleLabel: label}); err != nil || out.Status != domain.WriteAlreadyApplied {
+		t.Fatalf("disable повторно: %+v %v", out, err)
+	}
+	// Правила с меткой нет: delete — уже выполнено, enable — отказ.
+	f = newFake(t).on(natByLabelCmd(label), "")
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleLabel: label}); err != nil || out.Status != domain.WriteAlreadyApplied {
 		t.Fatalf("delete нет: %+v %v", out, err)
 	}
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "")
-	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleID: "*9"})
+	f = newFake(t).on(natByLabelCmd(label), "")
+	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleLabel: label})
 	wantRefusal(t, err, domain.RefuseNotFound)
-	// Delete своего.
-	f = newFake(t).on(natOwnedCmd("*5"), natLine(label, "")).on(natExistsCmd("*5"), "")
-	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*5"}); err != nil || out.Status != domain.WriteApplied {
+	// Удаление своего правила.
+	f = newFake(t).on(natByLabelCmd(label), owned, "")
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleLabel: label}); err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("delete: %+v %v", out, err)
 	}
-	f.wantWrites("/ip firewall nat remove numbers=*5")
+	f.wantWrites(`/ip firewall nat remove numbers=[find where comment="` + label + `"]`)
+	// Несколько правил с одной меткой — непонятно, какое менять: отказ без записи.
+	f = newFake(t).on(natByLabelCmd(label), owned+owned)
+	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleLabel: label})
+	wantRefusal(t, err, domain.RefuseConflict)
+	if len(f.writes) != 0 {
+		t.Fatalf("запись при неоднозначной метке: %v", f.writes)
+	}
 }
 
 // ---- Сервисы ----
@@ -370,15 +384,19 @@ func TestCommandsHaveNoShellMeta(t *testing.T) {
 	reqs := []string{
 		leaseByAddrCmd("192.0.2.1"), leaseByMACCmd("AA:BB:CC:00:00:01"), dhcpServerCmd("dhcp-1"),
 		leaseAddCmd(domain.DHCPLeaseRequest{Address: "192.0.2.50", MAC: "AA:BB:CC:00:00:50", Server: "dhcp1"}),
-		leaseVerbCmd("make-static", leaseAddr, leaseMAC), natAddCmd(natReq()), natByLabelCmd(natReq().Label()), natExistsCmd("*1A"),
-		natVerbCmd("remove", "*1A"), ifaceCmd("ether1"), serviceGetCmd("telnet"), serviceDisableCmd("api-ssl"),
+		leaseVerbCmd("make-static", leaseAddr, leaseMAC), natAddCmd(natReq()), natByLabelCmd(natReq().Label()), NatOwnedListCmd,
+		natVerbCmd("remove", natReq().Label()), ifaceCmd("ether1"), serviceGetCmd("telnet"), serviceDisableCmd("api-ssl"),
 	}
 	bad := regexpMeta()
-	// «[find where …]» — штатная конструкция RouterOS (выбор объектов: leaseVerbCmd, leaseSetCommentCmd):
-	// её скобки допустимы, значения внутри уже прошли валидаторы.
+	// «[find where …]» — штатная конструкция RouterOS (выбор объектов: leaseVerbCmd, leaseSetCommentCmd,
+	// natVerbCmd): её скобки допустимы, значения внутри уже прошли валидаторы.
 	findSel := regexp.MustCompile(`\[find where [^\]]*\]`)
+	// Фильтр по метке сервиса: кавычки вокруг проверенной метки (pcadmin:<8 hex>) — часть шаблона.
+	labelFilter := regexp.MustCompile(` where comment(~|=)"(\^pcadmin:|pcadmin:[0-9a-f]{8})"`)
 	for _, c := range reqs {
-		if bad.MatchString(findSel.ReplaceAllString(c, "")) {
+		c = findSel.ReplaceAllString(c, "")
+		c = labelFilter.ReplaceAllString(c, "")
+		if bad.MatchString(c) {
 			t.Errorf("служебный символ в команде: %s", c)
 		}
 	}
@@ -393,7 +411,7 @@ func TestNoDotIDInProplist(t *testing.T) {
 	cmds := []string{
 		leaseByAddrCmd("192.0.2.1"), leaseByMACCmd("AA:BB:CC:00:00:01"),
 		leaseCommentByMACCmd("AA:BB:CC:00:00:01"), dhcpServerCmd("dhcp-1"),
-		natByLabelCmd(natReq().Label()), natOwnedCmd("*1A"), natExistsCmd("*1A"),
+		natByLabelCmd(natReq().Label()), NatOwnedListCmd,
 		ifaceCmd("ether1"), serviceGetCmd("telnet"),
 	}
 	for _, c := range cmds {

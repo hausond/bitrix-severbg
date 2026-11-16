@@ -33,6 +33,8 @@ type Routers interface {
 	RefreshBatchStatus() routers.BatchStatus
 	SnapshotConfig(ctx context.Context, who routers.Who, id, reason string) (routers.ConfigOutcome, error)
 	ViewLog(ctx context.Context, who routers.Who, id string, req domain.LogRequest) (routers.LogOutcome, error)
+	// OwnedNAT — свои правила проброса (метка pcadmin:): выбор действия без номеров объектов.
+	OwnedNAT(ctx context.Context, who routers.Who, id string) (routers.OwnedNATOutcome, error)
 }
 
 // disabledRouters — проверка роутеров не подключена: реестр работает, проверки отвечают 501.
@@ -74,6 +76,10 @@ func (disabledRouters) SnapshotConfig(context.Context, routers.Who, string, stri
 
 func (disabledRouters) ViewLog(context.Context, routers.Who, string, domain.LogRequest) (routers.LogOutcome, error) {
 	return routers.LogOutcome{}, notImplemented("чтение журнала роутеров не подключено")
+}
+
+func (disabledRouters) OwnedNAT(context.Context, routers.Who, string) (routers.OwnedNATOutcome, error) {
+	return routers.OwnedNATOutcome{}, notImplemented("чтение правил NAT роутеров не подключено")
 }
 
 // defaultRouterCheckTimeout — срок одной проверки роутера вместе с очередью: сеанс SSH до 30 с, запас на ожидание

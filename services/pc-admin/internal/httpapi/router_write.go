@@ -204,7 +204,7 @@ func (s *Server) RouterNatForward(ctx context.Context, req gen.RouterNatForwardR
 	if req.Body == nil {
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
-	nr := domain.NATForwardRequest{Action: req.Body.Action, RuleID: deref(req.Body.RuleId), Protocol: deref(req.Body.Protocol),
+	nr := domain.NATForwardRequest{Action: req.Body.Action, RuleLabel: deref(req.Body.Label), Protocol: deref(req.Body.Protocol),
 		ToAddress: deref(req.Body.ToAddress), InInterface: deref(req.Body.InInterface), DryRun: boolOr(req.Body.DryRun)}
 	if req.Body.ToPort != nil {
 		nr.ToPort = *req.Body.ToPort
@@ -224,6 +224,25 @@ func (s *Server) RouterNatForward(ctx context.Context, req gen.RouterNatForwardR
 	return s.runRouterWrite(ctx, m, func(ctx context.Context, who routers.Who) (routers.WriteOutcome, error) {
 		return s.o.RouterWrite.NATForward(ctx, who, id, nr)
 	})
+}
+
+// ListRouterOwnedNat — свои правила проброса (метка pcadmin:): выбор действия в панели без номеров объектов.
+func (s *Server) ListRouterOwnedNat(ctx context.Context, req gen.ListRouterOwnedNatRequestObject) (gen.ListRouterOwnedNatResponseObject, error) {
+	if err := domain.CheckActor(req.Params.XActor); err != nil {
+		return nil, err
+	}
+	out, err := s.o.Routers.OwnedNAT(ctx, routerWhoCtx(ctx, req.Params.XActor), routerID(req.RouterId))
+	if err != nil {
+		return nil, routerErr(err)
+	}
+	res := gen.RouterOwnedNat{Rules: make([]gen.RouterNatRule, 0, len(out.Rules)), ErrorCode: optString(out.ErrorCode)}
+	for _, r := range out.Rules {
+		res.Rules = append(res.Rules, gen.RouterNatRule{
+			Label: r.Label, Chain: r.Chain, Action: r.Action, Protocol: r.Protocol, DstPort: r.DstPort,
+			ToAddresses: r.ToAddresses, ToPorts: r.ToPorts, InInterface: r.InInterface, Disabled: r.Disabled,
+		})
+	}
+	return newJSON(http.StatusOK, res)
 }
 
 // DisableRouterServices — отключение лишних сервисов RouterOS.

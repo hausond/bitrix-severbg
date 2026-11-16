@@ -2192,17 +2192,47 @@ type RouterNatForwardRequest struct {
 	// InInterface Имя входящего интерфейса на роутере; нет — любой (только `add`).
 	InInterface *string `json:"in_interface,omitempty"`
 
+	// Label Метка правила, созданного сервисом (для всех действий, кроме `add`); список — в `GET …/nat/owned`.
+	Label *string `json:"label,omitempty"`
+
 	// Protocol `tcp` или `udp` (только `add`).
 	Protocol *string `json:"protocol,omitempty"`
-
-	// RuleId Номер правила вида `*1A` (для всех действий, кроме `add`).
-	RuleId *string `json:"rule_id,omitempty"`
 
 	// ToAddress Частный IPv4-адрес назначения (только `add`).
 	ToAddress *string `json:"to_address,omitempty"`
 
 	// ToPort Порт назначения; 0 или нет — тот же (только `add`).
 	ToPort *int `json:"to_port,omitempty"`
+}
+
+// RouterNatRule defines model for RouterNatRule.
+type RouterNatRule struct {
+	// Action Действие (`dst-nat`).
+	Action string `json:"action"`
+
+	// Chain Цепочка (`dstnat`).
+	Chain string `json:"chain"`
+
+	// Disabled Правило отключено.
+	Disabled bool `json:"disabled"`
+
+	// DstPort Внешний порт или диапазон.
+	DstPort string `json:"dst_port"`
+
+	// InInterface Входящий интерфейс (пусто — любой).
+	InInterface string `json:"in_interface"`
+
+	// Label Метка правила (comment) — по ней выполняются `disable`/`enable`/`delete`.
+	Label string `json:"label"`
+
+	// Protocol `tcp` или `udp`.
+	Protocol string `json:"protocol"`
+
+	// ToAddresses Адрес назначения внутри сети.
+	ToAddresses string `json:"to_addresses"`
+
+	// ToPorts Порт назначения (пусто — тот же).
+	ToPorts string `json:"to_ports"`
 }
 
 // RouterNeighbor defines model for RouterNeighbor.
@@ -2219,6 +2249,15 @@ type RouterNeighbor struct {
 // RouterNeighborList defines model for RouterNeighborList.
 type RouterNeighborList struct {
 	Items []RouterNeighbor `json:"items"`
+}
+
+// RouterOwnedNat defines model for RouterOwnedNat.
+type RouterOwnedNat struct {
+	// ErrorCode Код отказа команды чтения; `null` — чтение удалось.
+	ErrorCode *string `json:"error_code"`
+
+	// Rules Правила dstnat с меткой сервиса (может быть пусто).
+	Rules []RouterNatRule `json:"rules"`
 }
 
 // RouterPatch defines model for RouterPatch.
@@ -3832,6 +3871,16 @@ type RouterNatForwardParams struct {
 	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
 }
 
+// ListRouterOwnedNatParams defines parameters for ListRouterOwnedNat.
+type ListRouterOwnedNatParams struct {
+	// XActor Личная учётная запись администратора в панели, от имени которого выполняется действие. Панель проверяет
+	// вход и роль `pc_admin`; сервис записывает имя в аудит.
+	XActor Actor `json:"X-Actor"`
+
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // ListRouterNeighborsParams defines parameters for ListRouterNeighbors.
 type ListRouterNeighborsParams struct {
 	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — сервис создаёт новый.
@@ -4306,6 +4355,9 @@ type ServerInterface interface {
 	// Проброс порта на роутере (запись)
 	// (POST /v1/routers/{router_id}/nat/forward)
 	RouterNatForward(w http.ResponseWriter, r *http.Request, routerId RouterID, params RouterNatForwardParams)
+	// Свои правила проброса на роутере (чтение)
+	// (GET /v1/routers/{router_id}/nat/owned)
+	ListRouterOwnedNat(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterOwnedNatParams)
 	// Соседи роутера (последний снимок)
 	// (GET /v1/routers/{router_id}/neighbors)
 	ListRouterNeighbors(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterNeighborsParams)
@@ -11638,6 +11690,84 @@ func (siw *ServerInterfaceWrapper) RouterNatForward(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListRouterOwnedNat operation middleware
+func (siw *ServerInterfaceWrapper) ListRouterOwnedNat(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "router_id" -------------
+	var routerId RouterID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "router_id", r.PathValue("router_id"), &routerId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "router_id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRouterOwnedNatParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Actor" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Actor")]; found {
+		var XActor Actor
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Actor", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Actor", valueList[0], &XActor, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Actor", Err: err})
+			return
+		}
+
+		params.XActor = XActor
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Actor is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Actor", Err: err})
+		return
+	}
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRouterOwnedNat(w, r, routerId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRouterNeighbors operation middleware
 func (siw *ServerInterfaceWrapper) ListRouterNeighbors(w http.ResponseWriter, r *http.Request) {
 
@@ -12632,6 +12762,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/host-key/accept", wrapper.AcceptRouterHostKey)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/log", wrapper.GetRouterLog)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/nat/forward", wrapper.RouterNatForward)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/nat/owned", wrapper.ListRouterOwnedNat)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/neighbors", wrapper.ListRouterNeighbors)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/routers/{router_id}/refresh", wrapper.RefreshRouter)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/routers/{router_id}/sections", wrapper.ListRouterSections)
@@ -20400,6 +20531,117 @@ func (response RouterNatForward504ApplicationProblemPlusJSONResponse) VisitRoute
 	return json.NewEncoder(w).Encode(response.Body)
 }
 
+type ListRouterOwnedNatRequestObject struct {
+	RouterId RouterID `json:"router_id"`
+	Params   ListRouterOwnedNatParams
+}
+
+type ListRouterOwnedNatResponseObject interface {
+	VisitListRouterOwnedNatResponse(w http.ResponseWriter) error
+}
+
+type ListRouterOwnedNat200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type ListRouterOwnedNat200JSONResponse struct {
+	Body    RouterOwnedNat
+	Headers ListRouterOwnedNat200ResponseHeaders
+}
+
+func (response ListRouterOwnedNat200JSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat401ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat404ApplicationProblemPlusJSONResponse struct {
+	RouterNotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat404ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat409ApplicationProblemPlusJSONResponse struct {
+	RouterConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat409ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat429ApplicationProblemPlusJSONResponse struct {
+	TooSoonApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat429ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat500ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat503ApplicationProblemPlusJSONResponse struct {
+	SecretsNotConfiguredApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat503ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type ListRouterOwnedNat504ApplicationProblemPlusJSONResponse struct {
+	SSHTimeoutApplicationProblemPlusJSONResponse
+}
+
+func (response ListRouterOwnedNat504ApplicationProblemPlusJSONResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(504)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
 type ListRouterNeighborsRequestObject struct {
 	RouterId RouterID `json:"router_id"`
 	Params   ListRouterNeighborsParams
@@ -21514,6 +21756,9 @@ type StrictServerInterface interface {
 	// Проброс порта на роутере (запись)
 	// (POST /v1/routers/{router_id}/nat/forward)
 	RouterNatForward(ctx context.Context, request RouterNatForwardRequestObject) (RouterNatForwardResponseObject, error)
+	// Свои правила проброса на роутере (чтение)
+	// (GET /v1/routers/{router_id}/nat/owned)
+	ListRouterOwnedNat(ctx context.Context, request ListRouterOwnedNatRequestObject) (ListRouterOwnedNatResponseObject, error)
 	// Соседи роутера (последний снимок)
 	// (GET /v1/routers/{router_id}/neighbors)
 	ListRouterNeighbors(ctx context.Context, request ListRouterNeighborsRequestObject) (ListRouterNeighborsResponseObject, error)
@@ -24145,6 +24390,33 @@ func (sh *strictHandler) RouterNatForward(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RouterNatForwardResponseObject); ok {
 		if err := validResponse.VisitRouterNatForwardResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRouterOwnedNat operation middleware
+func (sh *strictHandler) ListRouterOwnedNat(w http.ResponseWriter, r *http.Request, routerId RouterID, params ListRouterOwnedNatParams) {
+	var request ListRouterOwnedNatRequestObject
+
+	request.RouterId = routerId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRouterOwnedNat(ctx, request.(ListRouterOwnedNatRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRouterOwnedNat")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRouterOwnedNatResponseObject); ok {
+		if err := validResponse.VisitListRouterOwnedNatResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

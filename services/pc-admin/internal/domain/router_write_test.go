@@ -140,19 +140,24 @@ func TestNATForwardValidate(t *testing.T) {
 		t.Errorf("порт назначения 70000: %v", err)
 	}
 	req = natAdd(8080, 8080, "192.168.1.2")
-	req.RuleID = "*1"
-	if _, err := req.Validate(ssh); !isField(err, "rule_id") {
-		t.Errorf("add с номером правила: %v", err)
+	req.RuleLabel = "pcadmin:1a2b3c4d"
+	if _, err := req.Validate(ssh); !isField(err, "label") {
+		t.Errorf("add с меткой правила: %v", err)
 	}
-	// Действия над существующим правилом: нужен номер, параметры правила не задаются.
+	// Действия над существующим правилом: нужна метка сервиса, параметры правила не задаются.
 	for _, a := range []string{NATDisable, NATEnable, NATDelete} {
-		if _, err := (NATForwardRequest{Action: a, RuleID: "*1F"}).Validate(ssh); err != nil {
+		if _, err := (NATForwardRequest{Action: a, RuleLabel: "pcadmin:1a2b3c4d"}).Validate(ssh); err != nil {
 			t.Errorf("%s: %v", a, err)
 		}
-		if _, err := (NATForwardRequest{Action: a}).Validate(ssh); !isField(err, "rule_id") {
-			t.Errorf("%s без номера: %v", a, err)
+		if _, err := (NATForwardRequest{Action: a}).Validate(ssh); !isField(err, "label") {
+			t.Errorf("%s без метки: %v", a, err)
 		}
-		if _, err := (NATForwardRequest{Action: a, RuleID: "*1F", ToAddress: "192.168.1.2"}).Validate(ssh); !isField(err, "action") {
+		for _, bad := range []string{"*1F", "pcadmin:", "pcadmin:1A2B3C4D", "pcadmin:1a2b3c4", "other:1a2b3c4d"} {
+			if _, err := (NATForwardRequest{Action: a, RuleLabel: bad}).Validate(ssh); !isField(err, "label") {
+				t.Errorf("%s с меткой %q: %v", a, bad, err)
+			}
+		}
+		if _, err := (NATForwardRequest{Action: a, RuleLabel: "pcadmin:1a2b3c4d", ToAddress: "192.168.1.2"}).Validate(ssh); !isField(err, "action") {
 			t.Errorf("%s с параметрами: %v", a, err)
 		}
 	}

@@ -459,23 +459,17 @@ func runWrite(x rw, dryRun bool, cmd string, expectID bool, verify func() (bool,
 
 // ---- NAT ----
 
-// natProps — колонки правила без «.id» (та же причина, что у leaseProps): правило опознаётся меткой и фильтром where .id=….
+// natProps — колонки правила без «.id»: RouterOS 7.14+ его в proplist не принимает. Правило опознаётся меткой сервиса
+// pcadmin:<8 hex>, которая детерминирована от параметров; номера объектов `*1A` не используются.
 const natProps = "proplist=chain,action,protocol,dst-port,to-addresses,to-ports,in-interface,disabled,comment"
 
 func natByLabelCmd(label string) string {
-	return "/ip firewall nat print terse without-paging " + natProps + " where comment=" + label
+	return "/ip firewall nat print terse without-paging " + natProps + ` where comment="` + label + `"`
 }
 
-// natOwnedCmd — правило с номером id, только если у него метка сервиса (читаются только такие комментарии).
-func natOwnedCmd(id string) string {
-	return "/ip firewall nat print terse without-paging " + natProps + ` where .id=` + id + ` comment~"^pcadmin:"`
-}
+// NatOwnedListCmd — правила только с меткой сервиса: чужие комментарии не читаются и не возвращаются.
+const NatOwnedListCmd = "/ip firewall nat print terse without-paging " + natProps + ` where comment~"^pcadmin:"`
 
-// natExistsCmd — есть ли правило с таким номером. «.id» не запрашивается (RouterOS 7.14+ его не принимает в proplist),
-// достаточно любой колонки: используется disabled.
-func natExistsCmd(id string) string {
-	return "/ip firewall nat print terse without-paging proplist=disabled where .id=" + id
-}
 func ifaceCmd(name string) string {
 	return "/interface print terse without-paging proplist=name where name=" + name
 }
@@ -490,7 +484,11 @@ func natAddCmd(r domain.NATForwardRequest) string {
 	}
 	return cmd + " comment=" + r.Label()
 }
-func natVerbCmd(verb, id string) string { return "/ip firewall nat " + verb + " numbers=" + id }
+
+// natVerbCmd — действие над правилом по метке (номера объектов не используются).
+func natVerbCmd(verb, label string) string {
+	return "/ip firewall nat " + verb + ` numbers=[find where comment="` + label + `"]`
+}
 
 func natMatches(r record, q domain.NATForwardRequest) bool {
 	toPort := r.kv["to-ports"]
@@ -500,6 +498,7 @@ func natMatches(r record, q domain.NATForwardRequest) bool {
 }
 
 func doNATForward(x rw, req domain.NATForwardRequest) (WriteOutcome, error) {
+	already := func(st string) (WriteOutcome, error) { return WriteOutcome{Status: st}, nil }
 	if req.Action == domain.NATAdd {
 		if req.InInterface != "" {
 			if _, ok, err := oneRec(x, ifaceCmd(req.InInterface)); err != nil {
@@ -518,7 +517,7 @@ func doNATForward(x rw, req domain.NATForwardRequest) (WriteOutcome, error) {
 					return WriteOutcome{}, refuse(domain.RefuseConflict, "правило с такой меткой уже есть и отличается от запрошенного")
 				}
 			}
-			return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
+			return already(domain.WriteAlreadyApplied)
 		}
 		return runWrite(x, req.DryRun, natAddCmd(req), true, func() (bool, error) {
 			out, err := x.Read(natByLabelCmd(req.Label()))
@@ -529,39 +528,75 @@ func doNATForward(x rw, req domain.NATForwardRequest) (WriteOutcome, error) {
 			return len(rs) == 1 && natMatches(rs[0], req), nil
 		})
 	}
-	rec, found, err := oneRec(x, natOwnedCmd(req.RuleID))
+	out, err := x.Read(natByLabelCmd(req.RuleLabel))
 	if err != nil {
 		return WriteOutcome{}, err
 	}
-	if !found {
-		_, exists, err := oneRec(x, natExistsCmd(req.RuleID))
-		if err != nil {
-			return WriteOutcome{}, err
+	rs := recs(out)
+	switch {
+	case len(rs) == 0:
+		if req.Action == domain.NATDelete {
+			return already(domain.WriteAlreadyApplied)
 		}
-		switch {
-		case exists:
-			return WriteOutcome{}, refuse(domain.RefuseNotOwned, "правило создано не сервисом: менять и удалять можно только правила с меткой pcadmin")
-		case req.Action == domain.NATDelete:
-			return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
-		}
-		return WriteOutcome{}, refuse(domain.RefuseNotFound, "правило с таким номером не найдено")
+		return WriteOutcome{}, refuse(domain.RefuseNotFound, "правило с такой меткой не найдено")
+	case len(rs) > 1:
+		return WriteOutcome{}, refuse(domain.RefuseConflict, "на роутере несколько правил с такой меткой: правка в Winbox")
 	}
+	rec := rs[0]
 	switch req.Action {
 	case domain.NATDisable, domain.NATEnable:
 		want := req.Action == domain.NATDisable
 		if isDisabled(rec) == want {
-			return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
+			return already(domain.WriteAlreadyApplied)
 		}
-		return runWrite(x, req.DryRun, natVerbCmd(req.Action, req.RuleID), false, func() (bool, error) {
-			r, ok, err := oneRec(x, natOwnedCmd(req.RuleID))
+		return runWrite(x, req.DryRun, natVerbCmd(req.Action, req.RuleLabel), false, func() (bool, error) {
+			r, ok, err := oneRec(x, natByLabelCmd(req.RuleLabel))
 			return ok && isDisabled(r) == want, err
 		})
 	default: // delete
-		return runWrite(x, req.DryRun, natVerbCmd("remove", req.RuleID), false, func() (bool, error) {
-			_, ok, err := oneRec(x, natExistsCmd(req.RuleID))
+		return runWrite(x, req.DryRun, natVerbCmd("remove", req.RuleLabel), false, func() (bool, error) {
+			_, ok, err := oneRec(x, natByLabelCmd(req.RuleLabel))
 			return !ok, err
 		})
 	}
+}
+
+// OwnedNATResult — правила dstnat с меткой сервиса и сведения о входе.
+type OwnedNATResult struct {
+	Result
+	Rules []domain.NATRule
+}
+
+// OwnedNAT читает правила NAT с меткой сервиса: один сеанс, только свои правила. Фильтр — по метке; записи, где
+// комментарий не совпал с шаблоном, отбрасываются (чужие комментарии не возвращаются).
+func (c *Client) OwnedNAT(ctx context.Context, t Target) (OwnedNATResult, error) {
+	var rules []domain.NATRule
+	res, err := c.session(ctx, t, c.cfg.SessionTimeout+c.cfg.DialTimeout, func(sctx context.Context, client *ssh.Client, r *Result) error {
+		s := &wsession{c: c, ctx: sctx, client: client, info: r.Info, budget: c.cfg.MaxOutput}
+		out, err := s.Read(NatOwnedListCmd)
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs(out) {
+			label := rec.kv["comment"]
+			if domain.CheckNATLabel("label", label) != nil {
+				continue
+			}
+			rules = append(rules, domain.NATRule{
+				Label:       label,
+				Chain:       rec.kv["chain"],
+				Action:      rec.kv["action"],
+				Protocol:    rec.kv["protocol"],
+				DstPort:     rec.kv["dst-port"],
+				ToAddresses: rec.kv["to-addresses"],
+				ToPorts:     rec.kv["to-ports"],
+				InInterface: rec.kv["in-interface"],
+				Disabled:    isDisabled(rec),
+			})
+		}
+		return nil
+	})
+	return OwnedNATResult{Result: res, Rules: rules}, err
 }
 
 // ---- Сервисы ----

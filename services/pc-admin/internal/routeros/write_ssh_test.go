@@ -61,6 +61,33 @@ func TestDHCPLeaseOverSSH(t *testing.T) {
 	}
 }
 
+func TestOwnedNATOverSSH(t *testing.T) {
+	rec := &recorder{}
+	own := `0 chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 disabled=no comment=pcadmin:1a2b3c4d` + "\n"
+	foreign := `1 chain=dstnat action=dst-nat protocol=tcp dst-port=8081 to-addresses=192.168.1.11 comment=чужое правило` + "\n"
+	outs := okOutputs()
+	outs[NatOwnedListCmd] = sshxtest.Reply{Stdout: []byte(own + foreign)}
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, outs)})
+	res, err := newClient(srv, nil).OwnedNAT(context.Background(), target(srv))
+	if err != nil {
+		t.Fatalf("ошибка: %v", err)
+	}
+	if len(res.Rules) != 1 {
+		t.Fatalf("правила: %+v", res.Rules)
+	}
+	r := res.Rules[0]
+	if r.Label != "pcadmin:1a2b3c4d" || r.Chain != "dstnat" || r.Action != "dst-nat" || r.Protocol != "tcp" ||
+		r.DstPort != "8080" || r.ToAddresses != "192.168.1.10" || r.ToPorts != "80" || r.InInterface != "ether1" || r.Disabled {
+		t.Fatalf("разбор правила: %+v", r)
+	}
+	// Чужой комментарий не вернулся: читаются только свои правила.
+	for _, cmd := range rec.commands() {
+		if strings.Contains(cmd, `comment~`) && !strings.Contains(cmd, `^pcadmin:`) {
+			t.Fatalf("чтение без фильтра по метке: %s", cmd)
+		}
+	}
+}
+
 func TestSnapshotHookFailureStopsBeforeWrite(t *testing.T) {
 	rec := &recorder{}
 	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, leaseOutputs(nil))})

@@ -320,6 +320,9 @@ func (j jsonResponse) VisitGetRouterSectionResponse(w http.ResponseWriter) error
 // VisitGetRouterLogResponse пишет ответ.
 func (j jsonResponse) VisitGetRouterLogResponse(w http.ResponseWriter) error { return j.visit(w) }
 
+// VisitListRouterOwnedNatResponse пишет ответ.
+func (j jsonResponse) VisitListRouterOwnedNatResponse(w http.ResponseWriter) error { return j.visit(w) }
+
 // VisitSnapshotRouterConfigResponse пишет ответ.
 func (j jsonResponse) VisitSnapshotRouterConfigResponse(w http.ResponseWriter) error {
 	return j.visit(w)

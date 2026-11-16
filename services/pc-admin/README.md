@@ -750,7 +750,7 @@ refresh_in_progress` для обновления, конфигурации и ж
 записи нет, кроме установки доступа по ключу пачкой (до 10, по одному роутеру, стоп на первом сбое).
 
 **Сеанс записи** (один SSH-сеанс): вход → сведения → предпроверка состояния (`print where .id=…`; нет объекта — `409
-write_refused_not_found`, конфликт — `…_conflict`, чужое правило NAT — `…_not_owned`) → если уже применено, ответ `already_applied`
+write_refused_not_found`, конфликт — `…_conflict`) → если уже применено, ответ `already_applied`
 без записи → **снимок конфигурации «до»** (`/export hide-sensitive`, причина `pre-change`; не вышло — `502 snapshot_failed`, запись
 не выполняется) → команда → проверка результата (read-back, `502 verify_failed`) → аудит. Обрыв после отправки команды — `504
 outcome_unknown`, ответ сохраняется под ключом идемпотентности, слепых повторов нет: сначала «Обновить данные». `dry_run: true` —
@@ -763,9 +763,13 @@ outcome_unknown`, ответ сохраняется под ключом идем
   mac-address=… address=…]`. Несколько аренд с одинаковой парой — отказ `409 write_refused_conflict`. `comment` аренд не
   задаётся и не читается.
 - `POST /v1/routers/{id}/nat/forward`: `add` — правило `dstnat` (`tcp`/`udp`, порт или диапазон до 100 портов, частный адрес
-  назначения) с меткой `pcadmin:<8 hex>`; `disable`/`enable`/`delete` — **только правила с такой меткой** (метка читается фильтром
-  `comment~"^pcadmin:"`, чужие комментарии не читаются). Нельзя пробрасывать порты управления (21, 22, 23, 80, 443, 8291, 8728,
+  назначения) с меткой `pcadmin:<8 hex>`; `disable`/`enable`/`delete` — **по метке правила** (`label` из
+  `GET …/nat/owned`): чтение `where comment="pcadmin:…"`, действие `numbers=[find where comment="pcadmin:…"]`, номера
+  объектов `*1A` не используются. Чужие комментарии не читаются. Нельзя пробрасывать порты управления (21, 22, 23, 80, 443, 8291, 8728,
   8729) и порт SSH роутера (`400`). Таблица conntrack не очищается: уже установленные соединения живут до своего таймаута.
+- `GET /v1/routers/{id}/nat/owned`: свои правила `dstnat` с меткой сервиса (чтение с роутера по запросу, ничего не хранится):
+  `label`, `chain`, `action`, `protocol`, `dst_port`, `to_addresses`, `to_ports`, `in_interface`, `disabled`. Строки с чужим
+  комментарием отбрасываются; отказ команды чтения — `200` с `error_code`.
 - `POST /v1/routers/{id}/services/disable`: `telnet`, `ftp`, `www`, `api`, `api-ssl` (`/ip service set … disabled=yes`).
   `ssh` и `winbox` валидатор не принимает.
 
@@ -817,11 +821,11 @@ access_login_failed`). Ключ — отдельный на роутер (ed2551
   для задачи `pcadmin-revert` (`policy=read,write`);
 - форматы `/user ssh-keys print`, `/user active print`, `/system clock print` (RouterOS 6: `mmm/dd/yyyy`, 7: `yyyy-mm-dd`) и
   разовая задача с датой в прошлом;
-- фильтры `where .id=*ID` и `where comment~"^pcadmin:"`; вывод `*HEX` у `add`; `/ip service set NAME disabled=yes`.
+- фильтры `where .id=*ID` (не используются ни одним действием: аренды — по адресу и MAC, NAT — по метке) и
+  `where comment~"^pcadmin:"`; вывод `*HEX` у `add`; `/ip service set NAME disabled=yes`.
 
-**Не сделано:** обнаружение внутренних номеров объектов (`*1A`) — разделы данных `.id` не содержат. Аренды DHCP номеров не
-требуют (адрес + MAC), у проброса NAT номер правила по-прежнему вводится вручную; правила firewall filter, интерфейсы,
-адреса, маршруты — только чтение.
+**Не сделано:** обнаружение внутренних номеров объектов (`*1A`) не требуется — аренды DHCP задаются адресом и MAC, правила NAT
+выбираются из списка своих правил (`GET …/nat/owned`); правила firewall filter, интерфейсы, адреса, маршруты — только чтение.
 
 ## Защиты
 

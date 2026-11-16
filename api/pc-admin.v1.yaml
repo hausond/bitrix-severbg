@@ -3798,8 +3798,8 @@ paths:
       description: |
         Шаг 10.19b. `action`: `add` (правило `chain=dstnat action=dst-nat` с меткой `pcadmin:<8 знаков>`: `protocol`,
         `dst_port` — порт или диапазон до 100 портов, `to_address` — частный IPv4, `to_port`, необязательный
-        `in_interface`), `disable`, `enable`, `delete` (`rule_id` — номер вида `*1A`). Менять и удалять можно **только**
-        правила с меткой сервиса — чужие правила не трогаются (`409 write_refused_not_owned`). Проброс на порты
+        `in_interface`), `disable`, `enable`, `delete` (`label` — метка правила из `GET …/nat/owned`). Действие идёт
+        по метке: чужие правила не читаются и не меняются, номера объектов `*1A` не используются. Проброс на порты
         управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) запрещён (`400`). Метка
         определяется параметрами: тот же запрос находит уже созданное правило (`already_applied`). Правила firewall
         `forward` сервис не меняет: проброс может не работать, если они его запрещают.
@@ -3846,6 +3846,47 @@ paths:
           $ref: "#/components/responses/SecretsNotConfigured"
         "504":
           $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/nat/owned:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterOwnedNat
+      summary: Свои правила проброса на роутере (чтение)
+      description: |
+        Шаг 10.19b, только чтение. Правила `chain=dstnat action=dst-nat` с меткой сервиса `pcadmin:<8 знаков>`: на
+        роутере читаются фильтром по префиксу метки, чужие комментарии не читаются и не возвращаются. Список нужен,
+        чтобы выбрать правило для `disable`/`enable`/`delete` без внутренних номеров `*1A`. Записей на роутере нет;
+        отказ самой команды чтения — `200` с `error_code`. Защиты те же, что у сбора (пауза, пароль, интервал, один
+        сеанс на роутер).
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Свои правила (может быть пусто).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterOwnedNat"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
 
   /v1/routers/{router_id}/services/disable:
     parameters:
@@ -4464,7 +4505,7 @@ components:
         конфигурации или чтение журнала этого роутера уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
         другим телом, нет ожидающего отпечатка). Отказ записи по проверке на роутере (шаг 10.19b/c; ничего не менялось) —
         `write_refused_<причина>`: `not_found` (нет такой аренды, правила или сервиса), `conflict` (адрес, MAC или такое
-        правило уже есть иначе), `not_owned` (правило без метки сервиса — чужое), `not_configured` (нечего подтверждать или
+        правило уже есть иначе), `not_configured` (нечего подтверждать или
         не заданы источники), `source_unknown` (не определён адрес, с которого сервис подключён), `source_not_allowed`
         (этого адреса нет в `PC_ADMIN_ROUTER_SOURCE_ADDRS`), `revert_pending` (ограничение SSH уже ждёт подтверждения),
         `revert_happened` (таймер отката уже сработал), `already_installed` (доступ по ключу уже установлен).
@@ -6916,10 +6957,10 @@ components:
         action:
           type: string
           description: "`add`, `disable`, `enable` или `delete`."
-        rule_id:
+        label:
           type: string
-          pattern: "^\\*[0-9A-Fa-f]{1,8}$"
-          description: Номер правила вида `*1A` (для всех действий, кроме `add`).
+          pattern: "^pcadmin:[0-9a-f]{8}$"
+          description: Метка правила, созданного сервисом (для всех действий, кроме `add`); список — в `GET …/nat/owned`.
         protocol:
           type: string
           description: "`tcp` или `udp` (только `add`)."
@@ -6941,6 +6982,51 @@ components:
         dry_run:
           type: boolean
           default: false
+    RouterOwnedNat:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterNatRule"
+          description: Правила dstnat с меткой сервиса (может быть пусто).
+        error_code:
+          type: string
+          nullable: true
+          description: Код отказа команды чтения; `null` — чтение удалось.
+    RouterNatRule:
+      type: object
+      required: [label, chain, action, protocol, dst_port, to_addresses, to_ports, in_interface, disabled]
+      properties:
+        label:
+          type: string
+          pattern: "^pcadmin:[0-9a-f]{8}$"
+          description: Метка правила (comment) — по ней выполняются `disable`/`enable`/`delete`.
+        chain:
+          type: string
+          description: Цепочка (`dstnat`).
+        action:
+          type: string
+          description: Действие (`dst-nat`).
+        protocol:
+          type: string
+          description: "`tcp` или `udp`."
+        dst_port:
+          type: string
+          description: Внешний порт или диапазон.
+        to_addresses:
+          type: string
+          description: Адрес назначения внутри сети.
+        to_ports:
+          type: string
+          description: Порт назначения (пусто — тот же).
+        in_interface:
+          type: string
+          description: Входящий интерфейс (пусто — любой).
+        disabled:
+          type: boolean
+          description: Правило отключено.
     RouterDisableServicesRequest:
       type: object
       required: [services]

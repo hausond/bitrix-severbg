@@ -21,8 +21,10 @@ import (
 
 // Действия аудита записи на роутеры. В записи — id роутера и итог; без адресов, MAC, имён и значений параметров.
 const (
-	ActionRouterDHCPLease       = "router_dhcp_lease"
-	ActionRouterNATForward      = "router_nat_forward"
+	ActionRouterDHCPLease  = "router_dhcp_lease"
+	ActionRouterNATForward = "router_nat_forward"
+	// ActionRouterNATList — чтение списка своих правил NAT (метка pcadmin:).
+	ActionRouterNATList         = "router_nat_list"
 	ActionRouterInstallAccess   = "router_install_access"
 	ActionRouterInstallBulk     = "router_install_access_bulk"
 	ActionRouterRestrictSSH     = "router_restrict_ssh"
@@ -147,6 +149,29 @@ func CheckRouterObjectID(field, id string) error {
 	return nil
 }
 
+var natLabelRe = regexp.MustCompile(`^pcadmin:[0-9a-f]{8}$`)
+
+// CheckNATLabel проверяет метку правила, созданного сервисом («pcadmin:1a2b3c4d»).
+func CheckNATLabel(field, s string) error {
+	if !natLabelRe.MatchString(s) {
+		return &FieldError{Field: field, Reason: "ожидается метка правила вида pcadmin:1a2b3c4d"}
+	}
+	return nil
+}
+
+// NATRule — правило dstnat с меткой сервиса (список для выбора действия в панели). Комментарии чужих правил не читаются.
+type NATRule struct {
+	Label       string
+	Chain       string
+	Action      string
+	Protocol    string
+	DstPort     string
+	ToAddresses string
+	ToPorts     string
+	InInterface string
+	Disabled    bool
+}
+
 // CheckClientIPv4 проверяет адрес клиента: обычный IPv4 (не нулевой, не loopback, не multicast, не широковещательный).
 func CheckClientIPv4(field, s string) (string, error) {
 	a, err := netip.ParseAddr(s)
@@ -189,7 +214,8 @@ var protectedForwardPorts = []int{21, 22, 23, 80, 443, 8291, 8728, 8729}
 // NATForwardRequest — действие над правилом проброса (chain=dstnat, action=dst-nat).
 type NATForwardRequest struct {
 	Action string
-	RuleID string
+	// RuleLabel — метка правила, созданного сервисом («pcadmin:1a2b3c4d»); номер объекта `*1A` не используется.
+	RuleLabel string
 	// Protocol — tcp или udp; DstPortFrom..DstPortTo — внешний порт или диапазон; ToAddress — адрес внутри сети;
 	// ToPort — порт назначения (0 — тот же); InInterface — необязательно, имя интерфейса роутера.
 	Protocol    string
@@ -220,7 +246,7 @@ func ParsePortRange(field, s string) (from, to int, err error) {
 func (r NATForwardRequest) Validate(sshPort int) (NATForwardRequest, error) {
 	switch r.Action {
 	case NATDisable, NATEnable, NATDelete:
-		if err := CheckRouterObjectID("rule_id", r.RuleID); err != nil {
+		if err := CheckNATLabel("label", r.RuleLabel); err != nil {
 			return r, err
 		}
 		if r.Protocol != "" || r.DstPortFrom != 0 || r.ToAddress != "" || r.ToPort != 0 || r.InInterface != "" {
@@ -231,8 +257,8 @@ func (r NATForwardRequest) Validate(sshPort int) (NATForwardRequest, error) {
 	default:
 		return r, &FieldError{Field: "action", Reason: "ожидается add, disable, enable или delete"}
 	}
-	if r.RuleID != "" {
-		return r, &FieldError{Field: "rule_id", Reason: "не задаётся для add"}
+	if r.RuleLabel != "" {
+		return r, &FieldError{Field: "label", Reason: "не задаётся для add"}
 	}
 	if r.Protocol != "tcp" && r.Protocol != "udp" {
 		return r, &FieldError{Field: "protocol", Reason: "ожидается tcp или udp"}

@@ -299,11 +299,13 @@ type LogResult struct {
 	Lines []string
 }
 
-// Tools — действия по запросу вне регулярного сбора: экспорт конфигурации и журнал. Оба — один сеанс (вход, три
-// команды сведений о роутере, одна команда чтения), оба только читают. Реализация — Client.
+// Tools — действия по запросу вне регулярного сбора: экспорт конфигурации, журнал и список своих правил NAT. Все —
+// один сеанс (вход, три команды сведений о роутере, команды чтения), только читают. Реализация — Client.
 type Tools interface {
 	Export(ctx context.Context, t Target) (ExportResult, error)
 	Log(ctx context.Context, t Target, req domain.LogRequest) (LogResult, error)
+	// OwnedNAT — правила dstnat с меткой сервиса (шаг 10.19b): выбор действия в панели без номеров объектов.
+	OwnedNAT(ctx context.Context, t Target) (OwnedNATResult, error)
 }
 
 var _ Tools = (*Client)(nil)
