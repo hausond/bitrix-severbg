@@ -319,6 +319,9 @@ func TestCollectPerformance28x3000(t *testing.T) {
 		t.Fatalf("список роутеров: %d %v", len(rs), err)
 	}
 	t.Logf("28×3000: заполнение %v, замена одного снимка %v, три поиска %v", fill, replace, search)
+	if raceEnabled {
+		return // под -race пороги по времени не проверяются (замедление в разы)
+	}
 	if replace > 5*time.Second || search > 5*time.Second {
 		t.Fatalf("слишком медленно: замена %v, поиск %v", replace, search)
 	}
