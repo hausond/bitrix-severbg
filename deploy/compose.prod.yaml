@@ -64,11 +64,16 @@ services:
       PC_ADMIN_POLL_SOFTWARE_INTERVAL: "24h"
       PC_ADMIN_POLL_FIREWALL_INTERVAL: "0"
       PC_ADMIN_POLL_CONCURRENCY: "3"
-      # Автоопрос роутеров по расписанию (шаг 10.18c, на роутерах только чтение: вход и три команды print). Устройства и
-      # разделы не собираются; роутер на паузе и без пароля не опрашивается, после неудачи — пауза до 2 часов.
+      # Автоопрос роутеров по расписанию (шаги 10.18c, 10.21; на роутерах только чтение: вход и три команды print). Роутер на
+      # паузе и без пароля не опрашивается, после неудачи — пауза до 2 часов; у роутера опрос можно выключить (poll_enabled).
       PC_ADMIN_ROUTER_POLL_ENABLED: "true"
       PC_ADMIN_ROUTER_POLL_INTERVAL: "30m"
       PC_ADMIN_ROUTER_POLL_BACKOFF_MAX: "2h"
+      # Шаг 10.21: события, сводка, выгрузки CSV. PC_ADMIN_ROUTER_POLL_COLLECT=false — сеансы опроса остаются прежними (одна
+      # проверка связи на роутер за интервал); события роутера (недоступность, пауза, перезагрузка, версия) пишутся. Сбор
+      # устройств, разделов и конфигурации по расписанию включается true — по решению владельца, после проверки на одном
+      # роутере (см. deploy/README.md и services/pc-admin/README.md). Остальные PC_ADMIN_ROUTER_* опроса — по умолчанию.
+      PC_ADMIN_ROUTER_POLL_COLLECT: "false"
       PC_ADMIN_POLL_BACKOFF_MAX: "1h"
     volumes:
       - type: bind
