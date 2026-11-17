@@ -231,6 +231,11 @@ func (s *Store) ListRouters(ctx context.Context, f RouterFilter) ([]domain.Route
 	return out, nil
 }
 
+// ListRoutersForPoll — все роутеры для фонового автоопроса (шаг 10.18c): без фильтров и лимитов.
+func (s *Store) ListRoutersForPoll(ctx context.Context) ([]domain.Router, error) {
+	return s.ListRouters(ctx, RouterFilter{})
+}
+
 // UpdateRouter меняет поля роутера и пишет аудит в одной транзакции. Смена адреса или порта сбрасывает запомненный
 // и ожидающий отпечатки (это, возможно, другой роутер) и снимает паузу host_key_mismatch; пауза auth_failed остаётся.
 func (s *Store) UpdateRouter(ctx context.Context, id string, p domain.RouterPatch, now time.Time, a domain.AuditRecord) (domain.Router, error) {

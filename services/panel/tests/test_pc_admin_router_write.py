@@ -26,8 +26,25 @@ NAT = {"action": "add", "protocol": "tcp", "dst_port": "18080", "to_address": "1
 SECRETS = ("192.0.2.77", "AA:BB:CC:DD:EE:77", "dhcp-example", "192.0.2.78", "18080")
 
 OPEN: list[tuple[str, str, dict[str, Any] | None]] = [  # доступны ролям pc_admin и admin
-    ("post", f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "make_static", "lease_id": "*1A"}),
+    (
+        "post",
+        f"/routers/{ROUTER_ID}/dhcp/lease-action",
+        {"action": "make_static", "address": "192.0.2.77", "mac_address": "AA:BB:CC:DD:EE:77"},
+    ),
     ("post", f"/routers/{ROUTER_ID}/nat/forward", NAT),
+    ("get", f"/routers/{ROUTER_ID}/nat/owned", None),
+    (
+        "post",
+        f"/routers/{ROUTER_ID}/firewall/filter",
+        {"action": "add", "chain": "input", "rule_action": "accept", "protocol": "tcp", "dst_port": "8080"},
+    ),
+    ("get", f"/routers/{ROUTER_ID}/firewall/rules", None),
+    (
+        "post",
+        f"/routers/{ROUTER_ID}/firewall/address-list",
+        {"action": "add", "list": "blocklist", "address": "192.0.2.10"},
+    ),
+    ("get", f"/routers/{ROUTER_ID}/firewall/address-list", None),
     ("post", f"/routers/{ROUTER_ID}/clients/comment", {"mac": "AA:BB:CC:DD:EE:77", "comment": "Кв. 15"}),
     ("post", f"/routers/{ROUTER_ID}/services/disable", {"services": ["telnet", "ftp"]}),
     ("post", f"/routers/{ROUTER_ID}/access/install", None),
@@ -97,7 +114,7 @@ def test_batch_route_is_not_shadowed_by_router_id(env: Env) -> None:
 def test_headers_body_and_unique_idempotency_keys(env: Env) -> None:
     client, _, upstream, _ = env
     login(client, "ivan.petrov", "example-pcadmin-password")
-    body = {"action": "make_static", "lease_id": "*1A", "dry_run": True}
+    body = {"action": "make_static", "address": "192.0.2.77", "mac_address": "AA:BB:CC:DD:EE:77", "dry_run": True}
     send(client, "post", f"/routers/{ROUTER_ID}/dhcp/lease-action", body)
     req = upstream.requests[-1]
     assert req.headers["authorization"] == f"Bearer {PC_TOKEN}"
@@ -138,12 +155,63 @@ def test_patch_read_only_is_proxied_and_audited_with_value(env: Env) -> None:
     assert details == {"выполнено; read_only=нет", "выполнено"}
 
 
+def test_owned_nat_list_is_proxied(env: Env) -> None:
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    rule = {
+        "label": "pcadmin:1a2b3c4d",
+        "chain": "dstnat",
+        "action": "dst-nat",
+        "protocol": "tcp",
+        "dst_port": "8080",
+        "to_addresses": "192.0.2.9",
+        "to_ports": "80",
+        "in_interface": "",
+        "disabled": False,
+    }
+    upstream.responses[("GET", f"/v1/routers/{ROUTER_ID}/nat/owned")] = httpx.Response(
+        200, json={"rules": [rule], "error_code": None}
+    )
+    resp = send(client, "get", f"/routers/{ROUTER_ID}/nat/owned")
+    assert resp.status_code == 200
+    assert upstream.requests[-1].url.path == f"/v1/routers/{ROUTER_ID}/nat/owned"
+    assert upstream.requests[-1].headers["x-actor"] == "ivan.petrov"
+    assert resp.json()["rules"][0]["label"] == "pcadmin:1a2b3c4d"
+
+
+def test_firewall_rule_and_address_list_proxied(env: Env) -> None:
+    client, _, upstream, _ = env
+    login(client, "ivan.petrov", "example-pcadmin-password")
+    body = {"action": "add", "chain": "input", "rule_action": "accept", "protocol": "tcp", "dst_port": "8080"}
+    send(client, "post", f"/routers/{ROUTER_ID}/firewall/filter", body)
+    req = upstream.requests[-1]
+    assert req.url.path == f"/v1/routers/{ROUTER_ID}/firewall/filter"
+    assert json.loads(req.content) == {**body, "dry_run": False}
+    assert req.headers["idempotency-key"].startswith("panel:pcadmin:router-filter-rule:")
+    send(
+        client,
+        "post",
+        f"/routers/{ROUTER_ID}/firewall/address-list",
+        {"action": "add", "list": "blocklist", "address": "192.0.2.10"},
+    )
+    assert json.loads(upstream.requests[-1].content) == {
+        "action": "add",
+        "list": "blocklist",
+        "address": "192.0.2.10",
+        "dry_run": False,
+    }
+    resp = send(client, "get", f"/routers/{ROUTER_ID}/firewall/address-list?list=blocklist")
+    assert resp.status_code == 200
+    assert upstream.requests[-1].url.path == f"/v1/routers/{ROUTER_ID}/firewall/address-list"
+    assert upstream.requests[-1].url.params["list"] == "blocklist"
+
+
 # --- проверка входных данных ----------------------------------------------------------------------------------
 @pytest.mark.parametrize(
     ("path", "body"),
     [
         (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "wipe"}),
-        (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "lease_id": "*" + "1" * 20}),
+        (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "address": "192.0.2." + "1" * 20}),
         (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "extra": 1}),
         (f"/routers/{ROUTER_ID}/dhcp/lease-action", {"action": "delete", "dry_run": "yes"}),
         (f"/routers/{ROUTER_ID}/nat/forward", {"action": "add", "protocol": "icmp"}),
@@ -158,7 +226,10 @@ def test_patch_read_only_is_proxied_and_audited_with_value(env: Env) -> None:
         ("/routers/access/install", {"ids": [ROUTER_ID, ROUTER_ID]}),
         ("/routers/access/install", {"ids": [str(uuid.uuid4()) for _ in range(11)]}),
         ("/routers/access/install", {"ids": [ROUTER_ID], "all": True}),
-        ("/routers/not-a-uuid/dhcp/lease-action", {"action": "delete", "lease_id": "*1"}),
+        (
+            "/routers/not-a-uuid/dhcp/lease-action",
+            {"action": "delete", "address": "192.0.2.10", "mac_address": "AA:BB:CC:DD:EE:01"},
+        ),
         ("/routers/not-a-uuid/nat/forward", NAT),
         ("/routers/not-a-uuid/services/disable", {"services": ["ftp"]}),
         ("/routers/not-a-uuid/access/install", None),

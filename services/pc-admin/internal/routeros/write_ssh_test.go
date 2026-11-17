@@ -13,7 +13,7 @@ import (
 
 func leaseOutputs(extra map[string]sshxtest.Reply) map[string]sshxtest.Reply {
 	o := okOutputs()
-	o[leaseByIDCmd("*1A")] = sshxtest.Reply{Stdout: []byte(lease1Dyn)}
+	o[leaseByMACCmd(leaseMAC)] = sshxtest.Reply{Stdout: []byte(lease1Dyn)}
 	o["/export hide-sensitive"] = sshxtest.Reply{Stdout: []byte("# jan/01/1970 by RouterOS 7.14.3\n/ip address\nadd address=192.0.2.1/24\n")}
 	for k, v := range extra {
 		o[k] = v
@@ -23,11 +23,22 @@ func leaseOutputs(extra map[string]sshxtest.Reply) map[string]sshxtest.Reply {
 
 func TestDHCPLeaseOverSSH(t *testing.T) {
 	rec := &recorder{}
-	const mac = "AA:BB:CC:00:00:01"
-	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, leaseOutputs(map[string]sshxtest.Reply{
-		"/ip dhcp-server lease make-static numbers=*1A": {},
-		leaseByMACCmd(mac): {Stdout: []byte(lease1Static)},
-	}))})
+	read := leaseByMACCmd(leaseMAC)
+	writeCmd := leaseVerbCmd("make-static", leaseAddr, leaseMAC)
+	// Аренда читается дважды (до и после записи): сначала динамическая, после записи — статическая.
+	outs := leaseOutputs(map[string]sshxtest.Reply{
+		writeCmd: {},
+		read:     {Stdout: []byte(lease1Dyn)},
+	})
+	inner := routerOS(rec, outs)
+	h := func(cmd string, stdin []byte) sshxtest.Reply {
+		resp := inner(cmd, stdin)
+		if cmd == read {
+			outs[read] = sshxtest.Reply{Stdout: []byte(lease1Static)}
+		}
+		return resp
+	}
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: h})
 	var got string
 	hooks := WriteHooks{Snapshot: func(_ context.Context, text string, info Info) error {
 		got = text
@@ -36,17 +47,44 @@ func TestDHCPLeaseOverSSH(t *testing.T) {
 		}
 		return nil
 	}}
-	res, err := newClient(srv, nil).DHCPLease(context.Background(), target(srv), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}, hooks)
+	res, err := newClient(srv, nil).DHCPLease(context.Background(), target(srv),
+		domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: leaseAddr, MAC: leaseMAC}, hooks)
 	if err != nil || res.Status != domain.WriteApplied {
 		t.Fatalf("итог %+v, ошибка %v", res, err)
 	}
 	if !strings.Contains(got, "/ip address") {
 		t.Fatalf("снимок: %q", got)
 	}
-	want := []string{CmdIdentity, CmdResource, CmdRouterboard, leaseByIDCmd("*1A"), "/export hide-sensitive",
-		"/ip dhcp-server lease make-static numbers=*1A", leaseByMACCmd(mac)}
+	want := []string{CmdIdentity, CmdResource, CmdRouterboard, read, "/export hide-sensitive", writeCmd, read}
 	if strings.Join(rec.commands(), "\n") != strings.Join(want, "\n") {
 		t.Fatalf("команды:\n%s", strings.Join(rec.commands(), "\n"))
+	}
+}
+
+func TestOwnedNATOverSSH(t *testing.T) {
+	rec := &recorder{}
+	own := `0 chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 disabled=no comment=pcadmin:1a2b3c4d` + "\n"
+	foreign := `1 chain=dstnat action=dst-nat protocol=tcp dst-port=8081 to-addresses=192.168.1.11 comment=чужое правило` + "\n"
+	outs := okOutputs()
+	outs[NatOwnedListCmd] = sshxtest.Reply{Stdout: []byte(own + foreign)}
+	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, outs)})
+	res, err := newClient(srv, nil).OwnedNAT(context.Background(), target(srv))
+	if err != nil {
+		t.Fatalf("ошибка: %v", err)
+	}
+	if len(res.Rules) != 1 {
+		t.Fatalf("правила: %+v", res.Rules)
+	}
+	r := res.Rules[0]
+	if r.Label != "pcadmin:1a2b3c4d" || r.Chain != "dstnat" || r.Action != "dst-nat" || r.Protocol != "tcp" ||
+		r.DstPort != "8080" || r.ToAddresses != "192.168.1.10" || r.ToPorts != "80" || r.InInterface != "ether1" || r.Disabled {
+		t.Fatalf("разбор правила: %+v", r)
+	}
+	// Чужой комментарий не вернулся: читаются только свои правила.
+	for _, cmd := range rec.commands() {
+		if strings.Contains(cmd, `comment~`) && !strings.Contains(cmd, `^pcadmin:`) {
+			t.Fatalf("чтение без фильтра по метке: %s", cmd)
+		}
 	}
 }
 
@@ -54,7 +92,7 @@ func TestSnapshotHookFailureStopsBeforeWrite(t *testing.T) {
 	rec := &recorder{}
 	srv := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec, leaseOutputs(nil))})
 	hooks := WriteHooks{Snapshot: func(context.Context, string, Info) error { return errors.New("база недоступна") }}
-	_, err := newClient(srv, nil).DHCPLease(context.Background(), target(srv), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}, hooks)
+	_, err := newClient(srv, nil).DHCPLease(context.Background(), target(srv), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: leaseAddr, MAC: leaseMAC}, hooks)
 	var se *SnapshotError
 	if !errors.As(err, &se) {
 		t.Fatalf("ошибка = %v", err)
@@ -67,16 +105,16 @@ func TestSnapshotHookFailureStopsBeforeWrite(t *testing.T) {
 	// Без сохранителя снимков запись тоже не выполняется.
 	rec2 := &recorder{}
 	srv2 := sshxtest.NewServer(t, sshxtest.Options{Password: secretValue, Handler: routerOS(rec2, leaseOutputs(nil))})
-	_, err = newClient(srv2, nil).DHCPLease(context.Background(), target(srv2), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}, WriteHooks{})
+	_, err = newClient(srv2, nil).DHCPLease(context.Background(), target(srv2), domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: leaseAddr, MAC: leaseMAC}, WriteHooks{})
 	if !errors.As(err, &se) {
 		t.Fatalf("без сохранителя: %v", err)
 	}
 }
 
 func TestWriteClassification(t *testing.T) {
-	const cmd = "/ip dhcp-server lease make-static numbers=*1A"
+	cmd := leaseVerbCmd("make-static", leaseAddr, leaseMAC)
 	snap := WriteHooks{Snapshot: func(context.Context, string, Info) error { return nil }}
-	req := domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}
+	req := domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: leaseAddr, MAC: leaseMAC}
 	cases := []struct {
 		name    string
 		reply   sshxtest.Reply

@@ -5751,31 +5751,27 @@ async function wrToggleReadOnly(btn){
 
 function wrDhcpForm(box){
   box.appendChild(rcTitle('Аренды DHCP'));
-  box.appendChild(rcNote('Номер аренды — внутренний номер объекта на роутере вида *1A. Комментарии у аренд не задаются и не читаются никогда.'));
+  box.appendChild(rcNote('Аренда задаётся парой «адрес + MAC» — так же, как в списке устройств. Внутренние номера объектов (*1A) не нужны. Комментарии у аренд не задаются и не читаются никогда.'));
   const act=wrSelect([['make_static','Сделать статической (динамическую аренду)'],['add','Добавить статическую'],['disable','Отключить'],['enable','Включить'],['delete','Удалить']]);
-  const id=wrInput('№ аренды, например *1A',12,150);
   const addr=wrInput('IP-адрес',15,130);
   const mac=wrInput('MAC AA:BB:CC:DD:EE:FF',17,170);
   const srv=wrInput('DHCP-сервер',32,130);
   const out=document.createElement('div');
   out.className='hint';
   const bar=wrBar();
-  [act,id,addr,mac,srv].forEach(e=>bar.appendChild(e));
-  const sync=()=>{
-    const add=act.value==='add';
-    id.style.display=add?'none':'';
-    [addr,mac,srv].forEach(e=>{e.style.display=add?'':'none'});
-  };
+  [act,addr,mac,srv].forEach(e=>bar.appendChild(e));
+  const sync=()=>{srv.style.display=act.value==='add'?'':'none'};
   act.addEventListener('change',sync);
   sync();
   const bar2=wrBar();
   wrButtons(bar2,out,'/dhcp/lease-action',()=>{
+    if(!addr.value.trim()||!mac.value.trim()){alert('Укажите адрес и MAC аренды');return null}
+    const b={action:act.value,address:addr.value.trim(),mac_address:mac.value.trim()};
     if(act.value==='add'){
-      if(!addr.value.trim()||!mac.value.trim()||!srv.value.trim()){alert('Укажите адрес, MAC и имя DHCP-сервера');return null}
-      return {action:'add',address:addr.value.trim(),mac_address:mac.value.trim(),server:srv.value.trim()};
+      if(!srv.value.trim()){alert('Укажите имя DHCP-сервера');return null}
+      b.server=srv.value.trim();
     }
-    if(!id.value.trim()){alert('Укажите номер аренды');return null}
-    return {action:act.value,lease_id:id.value.trim()};
+    return b;
   },b=>'DHCP: '+({make_static:'сделать аренду статической',add:'добавить статическую аренду',disable:'отключить аренду',enable:'включить аренду',delete:'удалить аренду'})[b.action]+'.',false);
   box.appendChild(bar);
   box.appendChild(bar2);
@@ -5784,9 +5780,9 @@ function wrDhcpForm(box){
 
 function wrNatForm(box){
   box.appendChild(rcTitle('Проброс портов (NAT)'));
-  box.appendChild(rcNote('Создаётся правило dstnat → dst-nat с меткой сервиса. Изменять и удалять можно только правила с этой меткой. Порты управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) пробрасывать нельзя. Правила firewall forward сервис не меняет: проброс может не работать, если они его запрещают.'));
+  box.appendChild(rcNote('Создаётся правило dstnat → dst-nat с меткой сервиса. Действия над существующими правилами идут по этой метке — правило выбирается из списка своих правил, номера объектов не нужны. Порты управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) пробрасывать нельзя. Правила firewall forward сервис не меняет: проброс может не работать, если они его запрещают.'));
   const act=wrSelect([['add','Добавить проброс'],['disable','Отключить правило'],['enable','Включить правило'],['delete','Удалить правило']]);
-  const rule=wrInput('№ правила, например *1A',12,150);
+  const rule=wrSelect([]);
   const proto=wrSelect([['tcp','tcp'],['udp','udp']]);
   const port=wrInput('Внешний порт или 8000-8010',11,170);
   const to=wrInput('Адрес внутри сети',15,140);
@@ -5794,12 +5790,46 @@ function wrNatForm(box){
   const iface=wrInput('Интерфейс (необязательно)',32,160);
   const out=document.createElement('div');
   out.className='hint';
+  const sel=document.createElement('div');
+  sel.className='hint';
   const bar=wrBar();
   [act,rule,proto,port,to,toPort,iface].forEach(e=>bar.appendChild(e));
+  const reload=document.createElement('button');
+  reload.type='button';
+  reload.textContent='Обновить список';
+  bar.appendChild(reload);
+  let owned=[];
+  const labelOf=r=>r.label+' · '+r.protocol+' '+r.dst_port+' → '+r.to_addresses+(r.to_ports?':'+r.to_ports:'')+(r.in_interface?' · '+r.in_interface:'')+(r.disabled?' · выключено':'');
+  const showSelected=()=>{
+    const r=owned.find(x=>x.label===rule.value);
+    sel.textContent=r?'Выбрано: '+labelOf(r):'';
+  };
+  const loadOwned=async()=>{
+    const res=await pcCall(rcBase()+'/nat/owned',null,true);
+    owned=(res&&Array.isArray(res.rules))?res.rules:[];
+    rule.textContent='';
+    owned.forEach(r=>{
+      const o=document.createElement('option');
+      o.value=r.label;
+      o.textContent=labelOf(r);
+      rule.appendChild(o);
+    });
+    if(!owned.length){
+      const o=document.createElement('option');
+      o.value='';
+      o.textContent='Своих правил нет';
+      rule.appendChild(o);
+    }
+    showSelected();
+  };
+  rule.addEventListener('change',showSelected);
+  reload.addEventListener('click',()=>{loadOwned()});
   const sync=()=>{
     const add=act.value==='add';
-    rule.style.display=add?'none':'';
+    [rule,sel].forEach(e=>{e.style.display=add?'none':''});
+    reload.style.display=add?'none':'';
     [proto,port,to,toPort,iface].forEach(e=>{e.style.display=add?'':'none'});
+    if(!add&&!owned.length)loadOwned();
   };
   act.addEventListener('change',sync);
   sync();
@@ -5816,10 +5846,118 @@ function wrNatForm(box){
       if(iface.value.trim())b.in_interface=iface.value.trim();
       return b;
     }
-    if(!rule.value.trim()){alert('Укажите номер правила');return null}
-    return {action:act.value,rule_id:rule.value.trim()};
+    if(!rule.value){alert('Выберите правило из списка');return null}
+    return {action:act.value,label:rule.value};
   },b=>'NAT: '+({add:'добавить проброс порта',disable:'отключить правило',enable:'включить правило',delete:'удалить правило'})[b.action]+'.',false);
   box.appendChild(bar);
+  box.appendChild(sel);
+  box.appendChild(bar2);
+  box.appendChild(out);
+}
+
+function wrFilterForm(box){
+  box.appendChild(rcTitle('Правила firewall filter'));
+  box.appendChild(rcNote('Меняются только правила, созданные панелью (метка сервиса). Новое правило по умолчанию ставится в конец цепочки; «в начало» — перед первым правилом цепочки. Порядок правил влияет на доступ к сети: проверяйте его в карточке роутера.'));
+  const act=wrSelect([['add','Добавить правило'],['disable','Отключить'],['enable','Включить'],['delete','Удалить']]);
+  const rule=wrSelect([]);
+  const chain=wrSelect([['input','input'],['forward','forward'],['output','output']]);
+  const ract=wrSelect([['accept','accept'],['drop','drop'],['reject','reject']]);
+  const proto=wrSelect([['','любой протокол'],['tcp','tcp'],['udp','udp'],['icmp','icmp']]);
+  const src=wrInput('Источник: IP или 192.168.0.0/24',18,190);
+  const dst=wrInput('Назначение: IP или подсеть',18,190);
+  const sport=wrInput('Порт источника',11,120);
+  const dport=wrInput('Порт назначения',11,120);
+  const inIf=wrInput('Входной интерфейс',32,150);
+  const outIf=wrInput('Исходящий интерфейс',32,150);
+  const place=wrSelect([['bottom','в конец цепочки'],['top','в начало цепочки']]);
+  const out=document.createElement('div');
+  out.className='hint';
+  const bar=wrBar();
+  [act,rule,chain,ract,proto,src,dst,sport,dport,inIf,outIf,place].forEach(e=>bar.appendChild(e));
+  const reload=document.createElement('button');
+  reload.type='button';
+  reload.textContent='Обновить список';
+  bar.appendChild(reload);
+  let owned=[];
+  const labelOf=r=>r.label+' · '+r.chain+'/'+r.action+(r.protocol?' '+r.protocol:'')+(r.dst_port?' dport '+r.dst_port:'')+(r.disabled?' · выключено':'');
+  const loadOwned=async()=>{
+    const res=await pcCall(rcBase()+'/firewall/rules',null,true);
+    owned=(res&&Array.isArray(res.rules))?res.rules:[];
+    rule.textContent='';
+    owned.forEach(r=>{
+      const o=document.createElement('option');
+      o.value=r.label;
+      o.textContent=labelOf(r);
+      rule.appendChild(o);
+    });
+    if(!owned.length){
+      const o=document.createElement('option');
+      o.value='';
+      o.textContent='Своих правил нет';
+      rule.appendChild(o);
+    }
+  };
+  reload.addEventListener('click',()=>{loadOwned()});
+  const sync=()=>{
+    const add=act.value==='add';
+    rule.style.display=add?'none':'';
+    reload.style.display=add?'none':'';
+    [chain,ract,proto,src,dst,sport,dport,inIf,outIf,place].forEach(e=>{e.style.display=add?'':'none'});
+    if(!add&&!owned.length)loadOwned();
+  };
+  act.addEventListener('change',sync);
+  sync();
+  const bar2=wrBar();
+  wrButtons(bar2,out,'/firewall/filter',()=>{
+    if(act.value!=='add'){
+      if(!rule.value){alert('Выберите правило');return null}
+      return {action:act.value,label:rule.value};
+    }
+    const b={action:'add',chain:chain.value,rule_action:ract.value,place:place.value};
+    if(proto.value)b.protocol=proto.value;
+    if(src.value.trim())b.src_address=src.value.trim();
+    if(dst.value.trim())b.dst_address=dst.value.trim();
+    if(sport.value.trim())b.src_port=sport.value.trim();
+    if(dport.value.trim())b.dst_port=dport.value.trim();
+    if(inIf.value.trim())b.in_interface=inIf.value.trim();
+    if(outIf.value.trim())b.out_interface=outIf.value.trim();
+    if(!confirm('Добавить правило '+b.chain+'/'+b.rule_action+'? Правила фильтра влияют на доступ к сети.'))return null;
+    return b;
+  },b=>'Filter: '+({add:'добавить правило',disable:'отключить правило',enable:'включить правило',delete:'удалить правило'})[b.action]+'.',true);
+  box.appendChild(bar);
+  box.appendChild(bar2);
+  box.appendChild(out);
+}
+
+function wrAddrListForm(box){
+  box.appendChild(rcTitle('Адресные списки'));
+  box.appendChild(rcNote('Запись добавляется и удаляется по паре «список + адрес»; номера объектов не нужны. Список и адрес проверяются на роутере.'));
+  const act=wrSelect([['add','Добавить адрес'],['delete','Удалить адрес']]);
+  const list=wrInput('Имя списка, например blocklist',32,190);
+  const addr=wrInput('IP или подсеть',18,150);
+  const out=document.createElement('div');
+  out.className='hint';
+  const show=document.createElement('div');
+  show.className='hint';
+  const bar=wrBar();
+  [act,list,addr].forEach(e=>bar.appendChild(e));
+  const load=document.createElement('button');
+  load.type='button';
+  load.textContent='Показать записи';
+  bar.appendChild(load);
+  load.addEventListener('click',async()=>{
+    if(!list.value.trim()){alert('Укажите имя списка');return}
+    const res=await pcCall(rcBase()+'/firewall/address-list?list='+encodeURIComponent(list.value.trim()),null,true);
+    const items=(res&&Array.isArray(res.entries))?res.entries:[];
+    show.textContent=items.length?('В списке '+list.value.trim()+': '+items.map(e=>e.address).join(', ')):'Список пуст или недоступен';
+  });
+  const bar2=wrBar();
+  wrButtons(bar2,out,'/firewall/address-list',()=>{
+    if(!list.value.trim()||!addr.value.trim()){alert('Укажите список и адрес');return null}
+    return {action:act.value,list:list.value.trim(),address:addr.value.trim()};
+  },b=>'Список: '+(b.action==='add'?'добавить адрес':'удалить адрес')+'.',false);
+  box.appendChild(bar);
+  box.appendChild(show);
   box.appendChild(bar2);
   box.appendChild(out);
 }
@@ -5915,6 +6053,8 @@ async function rcViewWrite(seq){
   }
   wrDhcpForm(body);
   wrNatForm(body);
+  wrFilterForm(body);
+  wrAddrListForm(body);
   wrServicesForm(body);
   wrAccessForm(body);
 }

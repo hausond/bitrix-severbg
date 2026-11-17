@@ -114,11 +114,14 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		EraseAfterKey: cfg.Routers.EraseAfterKey, RevertTimeout: cfg.Routers.RevertTimeout, SourceAddrs: cfg.Routers.SourceAddrs,
 		ConfigKeep:     cfg.Routers.ConfigKeep,
 		StoreHostnames: cfg.Routers.StoreHostnames, MaxClients: cfg.Routers.MaxClients, ActiveWindow: cfg.Routers.ActiveWindow,
-		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log})
+		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log,
+		PollEnabled: cfg.Routers.PollEnabled, PollInterval: cfg.Routers.PollInterval, PollBackoffMax: cfg.Routers.PollBackoffMax})
 	if err != nil {
 		return err
 	}
 	defer rtr.Close()
+	// Автоопрос роутеров (шаг 10.18c): отдельный выключатель, по умолчанию выключен.
+	rtr.StartPolling()
 
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,

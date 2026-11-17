@@ -3674,8 +3674,9 @@ paths:
       summary: Действие над арендой DHCP роутера (запись)
       description: |
         Шаг 10.19b. `action`: `make_static` (сделать динамическую аренду статической), `add` (создать статическую:
-        `address`, `mac_address`, `server`), `disable`, `enable`, `delete` (для них — `lease_id`, номер вида `*1A` из
-        раздела `dhcp`). `comment` у аренд не задаётся и не читается никогда.
+        `address`, `mac_address`, `server`), `disable`, `enable`, `delete` (для них аренда задаётся парой `address`
+        и `mac_address` — так же, как в списке устройств; внутренние номера объектов `*1A` не используются).
+        `comment` у аренд не задаётся и не читается никогда.
 
         Порядок: защита записи (`PC_ADMIN_ROUTER_WRITE_MODE=all` и роутер без `read_only`, иначе `403 forbidden_by_guard`)
         → защиты сеанса (пауза, пароль, интервал, один сеанс) → проверка на роутере (`409 write_refused_*`: нет аренды,
@@ -3797,8 +3798,8 @@ paths:
       description: |
         Шаг 10.19b. `action`: `add` (правило `chain=dstnat action=dst-nat` с меткой `pcadmin:<8 знаков>`: `protocol`,
         `dst_port` — порт или диапазон до 100 портов, `to_address` — частный IPv4, `to_port`, необязательный
-        `in_interface`), `disable`, `enable`, `delete` (`rule_id` — номер вида `*1A`). Менять и удалять можно **только**
-        правила с меткой сервиса — чужие правила не трогаются (`409 write_refused_not_owned`). Проброс на порты
+        `in_interface`), `disable`, `enable`, `delete` (`label` — метка правила из `GET …/nat/owned`). Действие идёт
+        по метке: чужие правила не читаются и не меняются, номера объектов `*1A` не используются. Проброс на порты
         управления роутером (21, 22, 23, 80, 443, 8291, 8728, 8729 и порт SSH роутера) запрещён (`400`). Метка
         определяется параметрами: тот же запрос находит уже созданное правило (`already_applied`). Правила firewall
         `forward` сервис не меняет: проброс может не работать, если они его запрещают.
@@ -3813,6 +3814,240 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/RouterNatForwardRequest"
+      responses:
+        "200":
+          description: Итог действия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/nat/owned:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterOwnedNat
+      summary: Свои правила проброса на роутере (чтение)
+      description: |
+        Шаг 10.19b, только чтение. Правила `chain=dstnat action=dst-nat` с меткой сервиса `pcadmin:<8 знаков>`: на
+        роутере читаются фильтром по префиксу метки, чужие комментарии не читаются и не возвращаются. Список нужен,
+        чтобы выбрать правило для `disable`/`enable`/`delete` без внутренних номеров `*1A`. Записей на роутере нет;
+        отказ самой команды чтения — `200` с `error_code`. Защиты те же, что у сбора (пауза, пароль, интервал, один
+        сеанс на роутер).
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Свои правила (может быть пусто).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterOwnedNat"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/firewall/filter:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    post:
+      tags: [routers]
+      operationId: routerFilterRule
+      summary: Правило firewall filter (запись)
+      description: |
+        Шаг 10.20. `action`: `add` (правило filter с меткой сервиса `pcadmin:<8 знаков>`: `chain` — `input`, `forward` или
+        `output`; `rule_action` — `accept`, `drop` или `reject`; `protocol` — `tcp`, `udp`, `icmp` или пусто; `src_address`,
+        `dst_address` — IPv4 или подсеть; `src_port`, `dst_port` — порт или диапазон (только tcp/udp); `in_interface`,
+        `out_interface`; `place` — `top` (в начало цепочки) или `bottom`), `enable`, `disable`, `delete` (по `label` из
+        `GET …/firewall/rules`). Меняются **только свои** правила: чужие комментарии не читаются и не изменяются.
+        Перед записью — проверка на роутере, снимок конфигурации «до», после — read-back. Номера объектов `*1A` не используются.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterFilterRuleRequest"
+      responses:
+        "200":
+          description: Итог действия.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterWriteResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenByGuard"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
+        "502":
+          $ref: "#/components/responses/RouterWriteFailed"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/OutcomeUnknown"
+
+  /v1/routers/{router_id}/firewall/rules:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterFilterRules
+      summary: Свои правила firewall filter (чтение)
+      description: |
+        Шаг 10.20, только чтение. Правила filter с меткой сервиса `pcadmin:<8 знаков>`: на роутере читаются фильтром по
+        префиксу метки, чужие комментарии не читаются и не возвращаются. Список нужен, чтобы выбрать правило для
+        `enable`/`disable`/`delete` без внутренних номеров `*1A`. Записей на роутере нет; отказ команды чтения — `200` с
+        `error_code`.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Свои правила (может быть пусто).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterFilterRuleList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+
+  /v1/routers/{router_id}/firewall/address-list:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: listRouterAddressList
+      summary: Записи адресного списка (чтение)
+      description: |
+        Шаг 10.20, только чтение. Записи адресного списка `list` (имя проверяется): список, адрес и признак `disabled`.
+        Ничего не сохраняется; отказ команды чтения — `200` с `error_code`.
+      parameters:
+        - $ref: "#/components/parameters/Actor"
+        - name: list
+          in: query
+          required: true
+          description: Имя адресного списка на роутере.
+          schema:
+            type: string
+            maxLength: 32
+      responses:
+        "200":
+          description: Записи (может быть пусто).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterAddressList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "429":
+          $ref: "#/components/responses/TooSoon"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "503":
+          $ref: "#/components/responses/SecretsNotConfigured"
+        "504":
+          $ref: "#/components/responses/SSHTimeout"
+    post:
+      tags: [routers]
+      operationId: routerAddressEntry
+      summary: Запись адресного списка (запись)
+      description: |
+        Шаг 10.20. `action`: `add` — добавить адрес в список, `delete` — удалить (запись ищется по паре «список + адрес»,
+        номера объектов не нужны). Адрес — IPv4 или подсеть. Остальное — как у правила filter: проверка, снимок «до»,
+        read-back, ключ идемпотентности.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterAddressEntryRequest"
       responses:
         "200":
           description: Итог действия.
@@ -4463,7 +4698,7 @@ components:
         конфигурации или чтение журнала этого роутера уже идёт), `batch_in_progress` (пачка уже идёт), либо общий `conflict` (ключ идемпотентности использован с
         другим телом, нет ожидающего отпечатка). Отказ записи по проверке на роутере (шаг 10.19b/c; ничего не менялось) —
         `write_refused_<причина>`: `not_found` (нет такой аренды, правила или сервиса), `conflict` (адрес, MAC или такое
-        правило уже есть иначе), `not_owned` (правило без метки сервиса — чужое), `not_configured` (нечего подтверждать или
+        правило уже есть иначе), `not_configured` (нечего подтверждать или
         не заданы источники), `source_unknown` (не определён адрес, с которого сервис подключён), `source_not_allowed`
         (этого адреса нет в `PC_ADMIN_ROUTER_SOURCE_ADDRS`), `revert_pending` (ограничение SSH уже ждёт подтверждения),
         `revert_happened` (таймер отката уже сработал), `already_installed` (доступ по ключу уже установлен).
@@ -6875,16 +7110,16 @@ components:
         action:
           type: string
           description: "`make_static`, `add`, `disable`, `enable` или `delete`."
-        lease_id:
-          type: string
-          pattern: "^\\*[0-9A-Fa-f]{1,8}$"
-          description: Номер аренды на роутере вида `*1A` (для всех действий, кроме `add`).
         address:
           type: string
-          description: IPv4-адрес аренды (только `add`).
+          description: |
+            IPv4-адрес аренды. Для `add` — адрес новой аренды, для остальных действий — вместе с `mac_address`
+            задаёт искомую аренду (номера объектов `*1A` не используются).
         mac_address:
           type: string
-          description: MAC-адрес вида `AA:BB:CC:DD:EE:FF` (только `add`).
+          description: |
+            MAC-адрес вида `AA:BB:CC:DD:EE:FF`. Для `add` — MAC новой аренды, для остальных действий — вместе с
+            `address` задаёт искомую аренду.
         server:
           type: string
           maxLength: 32
@@ -6915,10 +7150,10 @@ components:
         action:
           type: string
           description: "`add`, `disable`, `enable` или `delete`."
-        rule_id:
+        label:
           type: string
-          pattern: "^\\*[0-9A-Fa-f]{1,8}$"
-          description: Номер правила вида `*1A` (для всех действий, кроме `add`).
+          pattern: "^pcadmin:[0-9a-f]{8}$"
+          description: Метка правила, созданного сервисом (для всех действий, кроме `add`); список — в `GET …/nat/owned`.
         protocol:
           type: string
           description: "`tcp` или `udp` (только `add`)."
@@ -6940,6 +7175,172 @@ components:
         dry_run:
           type: boolean
           default: false
+    RouterOwnedNat:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterNatRule"
+          description: Правила dstnat с меткой сервиса (может быть пусто).
+        error_code:
+          type: string
+          nullable: true
+          description: Код отказа команды чтения; `null` — чтение удалось.
+    RouterNatRule:
+      type: object
+      required: [label, chain, action, protocol, dst_port, to_addresses, to_ports, in_interface, disabled]
+      properties:
+        label:
+          type: string
+          pattern: "^pcadmin:[0-9a-f]{8}$"
+          description: Метка правила (comment) — по ней выполняются `disable`/`enable`/`delete`.
+        chain:
+          type: string
+          description: Цепочка (`dstnat`).
+        action:
+          type: string
+          description: Действие (`dst-nat`).
+        protocol:
+          type: string
+          description: "`tcp` или `udp`."
+        dst_port:
+          type: string
+          description: Внешний порт или диапазон.
+        to_addresses:
+          type: string
+          description: Адрес назначения внутри сети.
+        to_ports:
+          type: string
+          description: Порт назначения (пусто — тот же).
+        in_interface:
+          type: string
+          description: Входящий интерфейс (пусто — любой).
+        disabled:
+          type: boolean
+          description: Правило отключено.
+    RouterFilterRuleRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          description: "`add`, `enable`, `disable` или `delete`."
+        label:
+          type: string
+          pattern: "^pcadmin:[0-9a-f]{8}$"
+          description: Метка правила из `GET …/firewall/rules` (для всех действий, кроме `add`).
+        chain:
+          type: string
+          description: "`input`, `forward` или `output` (только `add`)."
+        rule_action:
+          type: string
+          description: "`accept`, `drop` или `reject` (только `add`)."
+        protocol:
+          type: string
+          description: "`tcp`, `udp`, `icmp` или пусто — любой протокол (только `add`)."
+        src_address:
+          type: string
+          description: IPv4-адрес или подсеть источника (только `add`).
+        dst_address:
+          type: string
+          description: IPv4-адрес или подсеть назначения (только `add`).
+        src_port:
+          type: string
+          description: Порт или диапазон источника, только для tcp/udp (только `add`).
+        dst_port:
+          type: string
+          description: Порт или диапазон назначения, только для tcp/udp (только `add`).
+        in_interface:
+          type: string
+          maxLength: 32
+          description: Входящий интерфейс (только `add`).
+        out_interface:
+          type: string
+          maxLength: 32
+          description: Исходящий интерфейс (только `add`).
+        place:
+          type: string
+          description: "`top` — в начало цепочки, `bottom` — в конец (по умолчанию)."
+        dry_run:
+          type: boolean
+          default: false
+    RouterFilterRuleList:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterFilterRule"
+        error_code:
+          type: string
+          nullable: true
+    RouterFilterRule:
+      type: object
+      required: [label, chain, action, protocol, src_address, dst_address, src_port, dst_port, in_interface, out_interface, disabled]
+      properties:
+        label:
+          type: string
+          pattern: "^pcadmin:[0-9a-f]{8}$"
+        chain:
+          type: string
+        action:
+          type: string
+        protocol:
+          type: string
+        src_address:
+          type: string
+        dst_address:
+          type: string
+        src_port:
+          type: string
+        dst_port:
+          type: string
+        in_interface:
+          type: string
+        out_interface:
+          type: string
+        disabled:
+          type: boolean
+    RouterAddressEntryRequest:
+      type: object
+      required: [action, list, address]
+      properties:
+        action:
+          type: string
+          description: "`add` или `delete`."
+        list:
+          type: string
+          maxLength: 32
+        address:
+          type: string
+          description: IPv4-адрес или подсеть.
+        dry_run:
+          type: boolean
+          default: false
+    RouterAddressList:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterAddressEntry"
+        error_code:
+          type: string
+          nullable: true
+    RouterAddressEntry:
+      type: object
+      required: [list, address, disabled]
+      properties:
+        list:
+          type: string
+        address:
+          type: string
+        disabled:
+          type: boolean
     RouterDisableServicesRequest:
       type: object
       required: [services]

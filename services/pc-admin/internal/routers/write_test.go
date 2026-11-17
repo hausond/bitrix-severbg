@@ -55,6 +55,14 @@ func (f *fakeWriter) DHCPLease(_ context.Context, t routeros.Target, _ domain.DH
 func (f *fakeWriter) NATForward(_ context.Context, t routeros.Target, _ domain.NATForwardRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
 	return f.run("nat", t, h)
 }
+
+func (f *fakeWriter) FilterRule(_ context.Context, t routeros.Target, _ domain.FilterRuleRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
+	return f.run("filter", t, h)
+}
+
+func (f *fakeWriter) AddressEntry(_ context.Context, t routeros.Target, _ domain.AddrEntryRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
+	return f.run("addr", t, h)
+}
 func (f *fakeWriter) DisableServices(_ context.Context, t routeros.Target, _ domain.DisableServicesRequest, h routeros.WriteHooks) (routeros.WriteResult, error) {
 	return f.run("services", t, h)
 }
@@ -171,7 +179,7 @@ func (e *wenv) ready(pw string) string {
 	return id
 }
 
-var leaseReq = domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"}
+var leaseReq = domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: "192.0.2.10", MAC: "AA:BB:CC:00:00:01"}
 
 func TestWriteGuardOffAndReadOnly(t *testing.T) {
 	// Режим off: отказ защиты, аудит denied, к роутеру ничего не отправлено, интервал не потрачен.
@@ -214,7 +222,7 @@ func TestWriteWithoutWriterOrOnUnknownRouter(t *testing.T) {
 func TestWriteValidatesBeforeAnything(t *testing.T) {
 	e := newWEnv(t, nil)
 	id := e.ready(pwOne)
-	_, err := e.svc.DHCPLease(context.Background(), who, id, domain.DHCPLeaseRequest{Action: "run", LeaseID: "*1A"})
+	_, err := e.svc.DHCPLease(context.Background(), who, id, domain.DHCPLeaseRequest{Action: "run", Address: "192.0.2.10", MAC: "AA:BB:CC:00:00:01"})
 	var fe *domain.FieldError
 	if !errors.As(err, &fe) || e.w.names() != "" {
 		t.Fatalf("ошибка = %v, вызовы %q", err, e.w.names())

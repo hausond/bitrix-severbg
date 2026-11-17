@@ -23,6 +23,9 @@ type RouterWriter interface {
 	SetClientComment(ctx context.Context, who routers.Who, id string, req domain.ClientCommentRequest) (routers.WriteOutcome, error)
 	NATForward(ctx context.Context, who routers.Who, id string, req domain.NATForwardRequest) (routers.WriteOutcome, error)
 	DisableServices(ctx context.Context, who routers.Who, id string, req domain.DisableServicesRequest) (routers.WriteOutcome, error)
+	// Firewall filter и адресные списки (шаг 10.20).
+	FilterRule(ctx context.Context, who routers.Who, id string, req domain.FilterRuleRequest) (routers.WriteOutcome, error)
+	AddressEntry(ctx context.Context, who routers.Who, id string, req domain.AddrEntryRequest) (routers.WriteOutcome, error)
 	InstallAccess(ctx context.Context, who routers.Who, id string) (routers.WriteOutcome, error)
 	RestrictSSH(ctx context.Context, who routers.Who, id, confirm string, dryRun bool) (routers.WriteOutcome, error)
 	ConfirmRestrictSSH(ctx context.Context, who routers.Who, id string) (routers.WriteOutcome, error)
@@ -46,6 +49,14 @@ func (disabledRouterWriter) NATForward(context.Context, routers.Who, string, dom
 }
 
 func (disabledRouterWriter) DisableServices(context.Context, routers.Who, string, domain.DisableServicesRequest) (routers.WriteOutcome, error) {
+	return routers.WriteOutcome{}, routers.ErrWriteDisabled
+}
+
+func (disabledRouterWriter) FilterRule(context.Context, routers.Who, string, domain.FilterRuleRequest) (routers.WriteOutcome, error) {
+	return routers.WriteOutcome{}, routers.ErrWriteDisabled
+}
+
+func (disabledRouterWriter) AddressEntry(context.Context, routers.Who, string, domain.AddrEntryRequest) (routers.WriteOutcome, error) {
 	return routers.WriteOutcome{}, routers.ErrWriteDisabled
 }
 
@@ -161,7 +172,7 @@ func (s *Server) RouterDhcpLease(ctx context.Context, req gen.RouterDhcpLeaseReq
 	if req.Body == nil {
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
-	lr := domain.DHCPLeaseRequest{Action: req.Body.Action, LeaseID: deref(req.Body.LeaseId), Address: deref(req.Body.Address),
+	lr := domain.DHCPLeaseRequest{Action: req.Body.Action, Address: deref(req.Body.Address),
 		MAC: deref(req.Body.MacAddress), Server: deref(req.Body.Server), DryRun: boolOr(req.Body.DryRun)}
 	checked, err := lr.Validate()
 	if err != nil {
@@ -204,7 +215,7 @@ func (s *Server) RouterNatForward(ctx context.Context, req gen.RouterNatForwardR
 	if req.Body == nil {
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
-	nr := domain.NATForwardRequest{Action: req.Body.Action, RuleID: deref(req.Body.RuleId), Protocol: deref(req.Body.Protocol),
+	nr := domain.NATForwardRequest{Action: req.Body.Action, RuleLabel: deref(req.Body.Label), Protocol: deref(req.Body.Protocol),
 		ToAddress: deref(req.Body.ToAddress), InInterface: deref(req.Body.InInterface), DryRun: boolOr(req.Body.DryRun)}
 	if req.Body.ToPort != nil {
 		nr.ToPort = *req.Body.ToPort
@@ -224,6 +235,25 @@ func (s *Server) RouterNatForward(ctx context.Context, req gen.RouterNatForwardR
 	return s.runRouterWrite(ctx, m, func(ctx context.Context, who routers.Who) (routers.WriteOutcome, error) {
 		return s.o.RouterWrite.NATForward(ctx, who, id, nr)
 	})
+}
+
+// ListRouterOwnedNat — свои правила проброса (метка pcadmin:): выбор действия в панели без номеров объектов.
+func (s *Server) ListRouterOwnedNat(ctx context.Context, req gen.ListRouterOwnedNatRequestObject) (gen.ListRouterOwnedNatResponseObject, error) {
+	if err := domain.CheckActor(req.Params.XActor); err != nil {
+		return nil, err
+	}
+	out, err := s.o.Routers.OwnedNAT(ctx, routerWhoCtx(ctx, req.Params.XActor), routerID(req.RouterId))
+	if err != nil {
+		return nil, routerErr(err)
+	}
+	res := gen.RouterOwnedNat{Rules: make([]gen.RouterNatRule, 0, len(out.Rules)), ErrorCode: optString(out.ErrorCode)}
+	for _, r := range out.Rules {
+		res.Rules = append(res.Rules, gen.RouterNatRule{
+			Label: r.Label, Chain: r.Chain, Action: r.Action, Protocol: r.Protocol, DstPort: r.DstPort,
+			ToAddresses: r.ToAddresses, ToPorts: r.ToPorts, InInterface: r.InInterface, Disabled: r.Disabled,
+		})
+	}
+	return newJSON(http.StatusOK, res)
 }
 
 // DisableRouterServices — отключение лишних сервисов RouterOS.

@@ -74,78 +74,102 @@ func wantRefusal(t *testing.T, err error, code string) {
 }
 
 const (
+	leaseMAC     = "AA:BB:CC:00:00:01"
+	leaseAddr    = "192.0.2.10"
 	lease1Dyn    = "0 D address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=yes disabled=no\n"
 	lease1Static = "0 address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=no disabled=no\n"
 	lease1Off    = "0 X address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=no disabled=yes\n"
 )
 
+// leaseSel — запрос, который задаёт аренду парой «адрес + MAC» (так теперь приходят все действия, кроме add).
+func leaseSel(action string) domain.DHCPLeaseRequest {
+	return domain.DHCPLeaseRequest{Action: action, Address: leaseAddr, MAC: leaseMAC}
+}
+
 func TestLeaseMakeStatic(t *testing.T) {
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Dyn).on(leaseByMACCmd("AA:BB:CC:00:00:01"), lease1Static)
-	out, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn, lease1Static)
+	out, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
 	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("итог %+v, ошибка %v", out, err)
 	}
-	f.wantWrites("/ip dhcp-server lease make-static numbers=*1A")
+	cmd := "/ip dhcp-server lease make-static numbers=[find where mac-address=AA:BB:CC:00:00:01 address=192.0.2.10]"
+	f.wantWrites(cmd)
 	// Снимок «до» — после проверки и до записи.
-	want := []string{"R:" + leaseByIDCmd("*1A"), "S", "W:/ip dhcp-server lease make-static numbers=*1A", "R:" + leaseByMACCmd("AA:BB:CC:00:00:01")}
+	want := []string{"R:" + leaseByMACCmd(leaseMAC), "S", "W:" + cmd, "R:" + leaseByMACCmd(leaseMAC)}
 	if strings.Join(f.order, "|") != strings.Join(want, "|") {
 		t.Fatalf("порядок: %v", f.order)
 	}
 }
 
 func TestLeaseMakeStaticAlreadyAndNotFound(t *testing.T) {
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Static)
-	out, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Static)
+	out, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
 	if err != nil || out.Status != domain.WriteAlreadyApplied || f.snaps != 0 || len(f.writes) != 0 {
 		t.Fatalf("итог %+v, ошибка %v, снимков %d, записей %d", out, err, f.snaps, len(f.writes))
 	}
-	f = newFake(t).on(leaseByIDCmd("*1B"), "")
-	_, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1B"})
+	// Аренды с таким MAC нет вовсе.
+	f = newFake(t).on(leaseByMACCmd("AA:BB:CC:00:00:09"), "")
+	_, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: "192.0.2.11", MAC: "AA:BB:CC:00:00:09"})
+	wantRefusal(t, err, domain.RefuseNotFound)
+	// MAC есть, но с другим адресом — это другая аренда.
+	f = newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn)
+	_, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: "192.0.2.99", MAC: leaseMAC})
 	wantRefusal(t, err, domain.RefuseNotFound)
 }
 
+// Несколько аренд с тем же адресом и MAC — непонятно, какую менять: отказ, записи нет.
+func TestLeaseAmbiguousSelector(t *testing.T) {
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Static+lease1Static)
+	_, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
+	wantRefusal(t, err, domain.RefuseConflict)
+	if len(f.writes) != 0 {
+		t.Fatalf("запись при неоднозначной аренде: %v", f.writes)
+	}
+}
+
 func TestLeaseDryRunWritesNothing(t *testing.T) {
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Dyn)
-	out, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A", DryRun: true})
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn)
+	out, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, Address: leaseAddr, MAC: leaseMAC, DryRun: true})
 	if err != nil || out.Status != domain.WriteDryRun || f.snaps != 0 || len(f.writes) != 0 {
 		t.Fatalf("итог %+v, ошибка %v, снимков %d, записей %d", out, err, f.snaps, len(f.writes))
 	}
 }
 
 func TestLeaseDisableEnableDelete(t *testing.T) {
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Static, lease1Off)
-	out, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseDisable, LeaseID: "*1A"})
+	sel := "[find where mac-address=AA:BB:CC:00:00:01 address=192.0.2.10]"
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Static, lease1Off)
+	out, err := doDHCPLease(f, leaseSel(domain.LeaseDisable))
 	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("disable: %+v %v", out, err)
 	}
-	f.wantWrites("/ip dhcp-server lease disable numbers=*1A")
+	f.wantWrites("/ip dhcp-server lease disable numbers=" + sel)
 
-	f = newFake(t).on(leaseByIDCmd("*1A"), lease1Off, lease1Static)
-	if out, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseEnable, LeaseID: "*1A"}); err != nil || out.Status != domain.WriteApplied {
+	f = newFake(t).on(leaseByMACCmd(leaseMAC), lease1Off, lease1Static)
+	if out, err = doDHCPLease(f, leaseSel(domain.LeaseEnable)); err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("enable: %+v %v", out, err)
 	}
-	f.wantWrites("/ip dhcp-server lease enable numbers=*1A")
+	f.wantWrites("/ip dhcp-server lease enable numbers=" + sel)
 
-	f = newFake(t).on(leaseByIDCmd("*1A"), lease1Off) // уже выключена
-	if out, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseDisable, LeaseID: "*1A"}); err != nil || out.Status != domain.WriteAlreadyApplied {
+	f = newFake(t).on(leaseByMACCmd(leaseMAC), lease1Off) // уже выключена
+	if out, err = doDHCPLease(f, leaseSel(domain.LeaseDisable)); err != nil || out.Status != domain.WriteAlreadyApplied {
 		t.Fatalf("disable повторно: %+v %v", out, err)
 	}
 
-	f = newFake(t).on(leaseByIDCmd("*1A"), lease1Static, "")
-	if out, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseDelete, LeaseID: "*1A"}); err != nil || out.Status != domain.WriteApplied {
+	f = newFake(t).on(leaseByMACCmd(leaseMAC), lease1Static, "")
+	if out, err = doDHCPLease(f, leaseSel(domain.LeaseDelete)); err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("delete: %+v %v", out, err)
 	}
-	f.wantWrites("/ip dhcp-server lease remove numbers=*1A")
+	f.wantWrites("/ip dhcp-server lease remove numbers=" + sel)
 
-	f = newFake(t).on(leaseByIDCmd("*1A"), "") // уже нет
-	if out, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseDelete, LeaseID: "*1A"}); err != nil || out.Status != domain.WriteAlreadyApplied {
+	f = newFake(t).on(leaseByMACCmd(leaseMAC), "") // уже нет
+	if out, err = doDHCPLease(f, leaseSel(domain.LeaseDelete)); err != nil || out.Status != domain.WriteAlreadyApplied {
 		t.Fatalf("delete повторно: %+v %v", out, err)
 	}
 }
 
 func TestLeaseAdd(t *testing.T) {
 	req := domain.DHCPLeaseRequest{Action: domain.LeaseAdd, Address: "192.0.2.50", MAC: "AA:BB:CC:00:00:50", Server: "dhcp1"}
-	created := "0 .id=*2F address=192.0.2.50 mac-address=AA:BB:CC:00:00:50 server=dhcp1 dynamic=no disabled=no\n"
+	created := "0 address=192.0.2.50 mac-address=AA:BB:CC:00:00:50 server=dhcp1 dynamic=no disabled=no\n"
 	f := newFake(t).on(dhcpServerCmd("dhcp1"), "0 name=dhcp1\n").on(leaseByAddrCmd("192.0.2.50"), "", created).on(leaseByMACCmd("AA:BB:CC:00:00:50"), "")
 	f.writeOut["/ip dhcp-server lease add address=192.0.2.50 mac-address=AA:BB:CC:00:00:50 server=dhcp1"] = "*2F"
 	out, err := doDHCPLease(f, req)
@@ -160,7 +184,7 @@ func TestLeaseAdd(t *testing.T) {
 		t.Fatalf("повтор: %+v %v", out, err)
 	}
 	// Адрес занят другим MAC.
-	other := "0 .id=*30 address=192.0.2.50 mac-address=AA:BB:CC:00:00:99 server=dhcp1 dynamic=no disabled=no\n"
+	other := "0 address=192.0.2.50 mac-address=AA:BB:CC:00:00:99 server=dhcp1 dynamic=no disabled=no\n"
 	f = newFake(t).on(dhcpServerCmd("dhcp1"), "0 name=dhcp1\n").on(leaseByAddrCmd("192.0.2.50"), other).on(leaseByMACCmd("AA:BB:CC:00:00:50"), "")
 	_, err = doDHCPLease(f, req)
 	wantRefusal(t, err, domain.RefuseConflict)
@@ -176,21 +200,21 @@ func TestLeaseAdd(t *testing.T) {
 }
 
 func TestWriteFailureAndUnknownOutcome(t *testing.T) {
+	cmd := "/ip dhcp-server lease make-static numbers=[find where mac-address=AA:BB:CC:00:00:01 address=192.0.2.10]"
 	// Роутер отверг команду: проверки результата нет, ошибка — отказ команды.
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Dyn)
-	cmd := "/ip dhcp-server lease make-static numbers=*1A"
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn)
 	f.writeErr[cmd] = &Error{Code: CodeCommandFailed}
-	_, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	_, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
 	wantCode(t, err, CodeCommandFailed)
 	for _, o := range f.order {
-		if strings.HasPrefix(o, "R:") && o != "R:"+leaseByIDCmd("*1A") {
+		if strings.HasPrefix(o, "R:") && o != "R:"+leaseByMACCmd(leaseMAC) {
 			t.Fatalf("после отказа выполнялась проверка: %v", f.order)
 		}
 	}
 	// Обрыв после отправки: исход неизвестен, проверки результата нет.
-	f = newFake(t).on(leaseByIDCmd("*1A"), lease1Dyn)
+	f = newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn)
 	f.writeErr[cmd] = &UnknownOutcomeError{Err: errors.New("обрыв")}
-	_, err = doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	_, err = doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
 	var u *UnknownOutcomeError
 	if !errors.As(err, &u) {
 		t.Fatalf("ошибка = %v; ожидался UnknownOutcomeError", err)
@@ -198,9 +222,9 @@ func TestWriteFailureAndUnknownOutcome(t *testing.T) {
 }
 
 func TestSnapshotFailureBlocksWrite(t *testing.T) {
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Dyn)
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn)
 	f.snapErr = &SnapshotError{Err: errors.New("нет места")}
-	_, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	_, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
 	var se *SnapshotError
 	if !errors.As(err, &se) || len(f.writes) != 0 {
 		t.Fatalf("ошибка = %v, записей %d", err, len(f.writes))
@@ -208,8 +232,8 @@ func TestSnapshotFailureBlocksWrite(t *testing.T) {
 }
 
 func TestVerifyFailure(t *testing.T) {
-	f := newFake(t).on(leaseByIDCmd("*1A"), lease1Dyn).on(leaseByMACCmd("AA:BB:CC:00:00:01"), lease1Dyn) // осталась динамической
-	_, err := doDHCPLease(f, domain.DHCPLeaseRequest{Action: domain.LeaseMakeStatic, LeaseID: "*1A"})
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), lease1Dyn, lease1Dyn) // осталась динамической
+	_, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
 	var ve *VerifyError
 	if !errors.As(err, &ve) {
 		t.Fatalf("ошибка = %v; ожидался VerifyError", err)
@@ -223,8 +247,10 @@ func natReq() domain.NATForwardRequest {
 		ToAddress: "192.168.1.10", ToPort: 80, InInterface: "ether1"}
 }
 
-func natLine(id, label, extra string) string {
-	return "0 .id=" + id + " chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 disabled=no comment=" + label + extra + "\n"
+// natLine — строка правила ровно в тех колонках, которые запрашивает natProps: без «.id» (он в proplist не запрашивается,
+// RouterOS 7.14+ его там не принимает).
+func natLine(label, extra string) string {
+	return "0 chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 disabled=no comment=" + label + extra + "\n"
 }
 
 func TestNATLabelDeterministic(t *testing.T) {
@@ -241,7 +267,7 @@ func TestNATLabelDeterministic(t *testing.T) {
 func TestNATAdd(t *testing.T) {
 	req := natReq()
 	label := req.Label()
-	f := newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), "", natLine("*5", label, ""))
+	f := newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), "", natLine(label, ""))
 	f.writeOut["/ip firewall nat add chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 comment="+label] = "*5"
 	out, err := doNATForward(f, req)
 	if err != nil || out.Status != domain.WriteApplied || out.ObjectID != "*5" {
@@ -250,12 +276,12 @@ func TestNATAdd(t *testing.T) {
 	f.wantWrites("/ip firewall nat add chain=dstnat action=dst-nat protocol=tcp dst-port=8080 to-addresses=192.168.1.10 to-ports=80 in-interface=ether1 comment=" + label)
 
 	// Повтор: правило с той же меткой уже есть.
-	f = newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), natLine("*5", label, ""))
+	f = newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), natLine(label, ""))
 	if out, err = doNATForward(f, req); err != nil || out.Status != domain.WriteAlreadyApplied || len(f.writes) != 0 || f.snaps != 0 {
 		t.Fatalf("повтор: %+v %v", out, err)
 	}
 	// Метка есть, но правило другое.
-	other := strings.Replace(natLine("*5", label, ""), "to-ports=80", "to-ports=81", 1)
+	other := strings.Replace(natLine(label, ""), "to-ports=80", "to-ports=81", 1)
 	f = newFake(t).on(ifaceCmd("ether1"), "0 name=ether1\n").on(natByLabelCmd(label), other)
 	_, err = doNATForward(f, req)
 	wantRefusal(t, err, domain.RefuseConflict)
@@ -273,36 +299,50 @@ func TestNATAddWithoutOptionalParts(t *testing.T) {
 	}
 }
 
-func TestNATOwnership(t *testing.T) {
-	label := natReq().Label()
-	// Disable своего правила.
-	f := newFake(t).on(natOwnedCmd("*5"), natLine("*5", label, ""), strings.Replace(natLine("*5", label, ""), "disabled=no", "disabled=yes", 1))
-	out, err := doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleID: "*5"})
+func TestNATLabelActions(t *testing.T) {
+	req := natReq()
+	label := req.Label()
+	owned := natLine(label, "")
+	off := strings.Replace(owned, "disabled=no", "disabled=yes", 1)
+	// Disable по метке.
+	f := newFake(t).on(natByLabelCmd(label), owned, off)
+	out, err := doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleLabel: label})
 	if err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("disable: %+v %v", out, err)
 	}
-	f.wantWrites("/ip firewall nat disable numbers=*5")
-	// Чужое правило: фильтр по метке ничего не вернул, но правило существует.
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "0 .id=*9\n")
-	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*9"})
-	wantRefusal(t, err, domain.RefuseNotOwned)
-	if len(f.writes) != 0 {
-		t.Fatalf("чужое правило тронуто: %v", f.writes)
+	f.wantWrites(`/ip firewall nat disable numbers=[find where comment="` + label + `"]`)
+	// Enable по метке.
+	f = newFake(t).on(natByLabelCmd(label), off, owned)
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleLabel: label}); err != nil || out.Status != domain.WriteApplied {
+		t.Fatalf("enable: %+v %v", out, err)
 	}
-	// Нет вовсе: delete — уже выполнено, disable — отказ.
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "")
-	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*9"}); err != nil || out.Status != domain.WriteAlreadyApplied {
+	f.wantWrites(`/ip firewall nat enable numbers=[find where comment="` + label + `"]`)
+	// Уже выключено — без записи.
+	f = newFake(t).on(natByLabelCmd(label), off)
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleLabel: label}); err != nil || out.Status != domain.WriteAlreadyApplied {
+		t.Fatalf("disable повторно: %+v %v", out, err)
+	}
+	// Правила с меткой нет: delete — уже выполнено, enable — отказ.
+	f = newFake(t).on(natByLabelCmd(label), "")
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleLabel: label}); err != nil || out.Status != domain.WriteAlreadyApplied {
 		t.Fatalf("delete нет: %+v %v", out, err)
 	}
-	f = newFake(t).on(natOwnedCmd("*9"), "").on(natExistsCmd("*9"), "")
-	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleID: "*9"})
+	f = newFake(t).on(natByLabelCmd(label), "")
+	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATEnable, RuleLabel: label})
 	wantRefusal(t, err, domain.RefuseNotFound)
-	// Delete своего.
-	f = newFake(t).on(natOwnedCmd("*5"), natLine("*5", label, "")).on(natExistsCmd("*5"), "")
-	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleID: "*5"}); err != nil || out.Status != domain.WriteApplied {
+	// Удаление своего правила.
+	f = newFake(t).on(natByLabelCmd(label), owned, "")
+	if out, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDelete, RuleLabel: label}); err != nil || out.Status != domain.WriteApplied {
 		t.Fatalf("delete: %+v %v", out, err)
 	}
-	f.wantWrites("/ip firewall nat remove numbers=*5")
+	f.wantWrites(`/ip firewall nat remove numbers=[find where comment="` + label + `"]`)
+	// Несколько правил с одной меткой — непонятно, какое менять: отказ без записи.
+	f = newFake(t).on(natByLabelCmd(label), owned+owned)
+	_, err = doNATForward(f, domain.NATForwardRequest{Action: domain.NATDisable, RuleLabel: label})
+	wantRefusal(t, err, domain.RefuseConflict)
+	if len(f.writes) != 0 {
+		t.Fatalf("запись при неоднозначной метке: %v", f.writes)
+	}
 }
 
 // ---- Сервисы ----
@@ -342,13 +382,20 @@ func TestDisableServices(t *testing.T) {
 // без пробелов и кавычек в заданных шаблонах доступа).
 func TestCommandsHaveNoShellMeta(t *testing.T) {
 	reqs := []string{
-		leaseByIDCmd("*1A"), leaseByAddrCmd("192.0.2.1"), leaseByMACCmd("AA:BB:CC:00:00:01"), dhcpServerCmd("dhcp-1"),
+		leaseByAddrCmd("192.0.2.1"), leaseByMACCmd("AA:BB:CC:00:00:01"), dhcpServerCmd("dhcp-1"),
 		leaseAddCmd(domain.DHCPLeaseRequest{Address: "192.0.2.50", MAC: "AA:BB:CC:00:00:50", Server: "dhcp1"}),
-		leaseVerbCmd("make-static", "*1A"), natAddCmd(natReq()), natByLabelCmd(natReq().Label()), natExistsCmd("*1A"),
-		natVerbCmd("remove", "*1A"), ifaceCmd("ether1"), serviceGetCmd("telnet"), serviceDisableCmd("api-ssl"),
+		leaseVerbCmd("make-static", leaseAddr, leaseMAC), natAddCmd(natReq()), natByLabelCmd(natReq().Label()), NatOwnedListCmd,
+		natVerbCmd("remove", natReq().Label()), ifaceCmd("ether1"), serviceGetCmd("telnet"), serviceDisableCmd("api-ssl"),
 	}
 	bad := regexpMeta()
+	// «[find where …]» — штатная конструкция RouterOS (выбор объектов: leaseVerbCmd, leaseSetCommentCmd,
+	// natVerbCmd): её скобки допустимы, значения внутри уже прошли валидаторы.
+	findSel := regexp.MustCompile(`\[find where [^\]]*\]`)
+	// Фильтр по метке сервиса: кавычки вокруг проверенной метки (pcadmin:<8 hex>) — часть шаблона.
+	labelFilter := regexp.MustCompile(` where comment(~|=)"(\^pcadmin:|pcadmin:[0-9a-f]{8})"`)
 	for _, c := range reqs {
+		c = findSel.ReplaceAllString(c, "")
+		c = labelFilter.ReplaceAllString(c, "")
 		if bad.MatchString(c) {
 			t.Errorf("служебный символ в команде: %s", c)
 		}
@@ -356,6 +403,45 @@ func TestCommandsHaveNoShellMeta(t *testing.T) {
 }
 
 func regexpMeta() *regexp.Regexp { return regexp.MustCompile(`[;$\[\]{}\\"']`) }
+
+// «.id» в proplist RouterOS 7.14+ не принимает («input does not match any value of value-name», проверено на живом
+// роутере 2026-11-13). Аренда задаётся парой «адрес + MAC»; у NAT номер объекта остаётся только в фильтре where .id=…
+// (проверяется отдельно, на живом).
+func TestNoDotIDInProplist(t *testing.T) {
+	cmds := []string{
+		leaseByAddrCmd("192.0.2.1"), leaseByMACCmd("AA:BB:CC:00:00:01"),
+		leaseCommentByMACCmd("AA:BB:CC:00:00:01"), dhcpServerCmd("dhcp-1"),
+		natByLabelCmd(natReq().Label()), NatOwnedListCmd,
+		ifaceCmd("ether1"), serviceGetCmd("telnet"),
+	}
+	for _, c := range cmds {
+		i := strings.Index(c, "proplist=")
+		if i < 0 {
+			t.Errorf("команда чтения без proplist: %s", c)
+			continue
+		}
+		cols := c[i+len("proplist="):]
+		if j := strings.IndexAny(cols, " \t"); j >= 0 {
+			cols = cols[:j]
+		}
+		for _, col := range strings.Split(cols, ",") {
+			if col == ".id" {
+				t.Errorf("«.id» в proplist: %s", c)
+			}
+		}
+	}
+}
+
+// Номер объекта в выводе (старые версии, другой формат) не мешает: разбор не опирается на «.id».
+func TestUnexpectedIDInRowIsIgnored(t *testing.T) {
+	dyn := "0 .id=*1A address=192.0.2.10 mac-address=AA:BB:CC:00:00:01 server=dhcp1 dynamic=yes disabled=no\n"
+	static := strings.Replace(dyn, "dynamic=yes", "dynamic=no", 1)
+	f := newFake(t).on(leaseByMACCmd(leaseMAC), dyn, static)
+	out, err := doDHCPLease(f, leaseSel(domain.LeaseMakeStatic))
+	if err != nil || out.Status != domain.WriteApplied {
+		t.Fatalf("итог %+v, ошибка %v", out, err)
+	}
+}
 
 // ---- Название устройства (comment аренды) ----
 

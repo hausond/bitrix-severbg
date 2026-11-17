@@ -21,14 +21,20 @@ const (
 	logLine    = "12:00:00 system,info,account user ivanov-example logged in from 192.0.2.77 via ssh"
 )
 
-// fakeTools — поддельные экспорт и журнал.
+// fakeTools — поддельные экспорт, журнал и список своих правил NAT.
 type fakeTools struct {
-	mu      sync.Mutex
-	exports int
-	logs    int
-	export  func() (routeros.ExportResult, error)
-	logFn   func(domain.LogRequest) (routeros.LogResult, error)
-	lastReq domain.LogRequest
+	mu         sync.Mutex
+	exports    int
+	logs       int
+	natList    int
+	filterList int
+	addrList   int
+	export     func() (routeros.ExportResult, error)
+	logFn      func(domain.LogRequest) (routeros.LogResult, error)
+	ownedFn    func() (routeros.OwnedNATResult, error)
+	filterFn   func() (routeros.FilterRulesResult, error)
+	addrFn     func(string) (routeros.AddrEntriesResult, error)
+	lastReq    domain.LogRequest
 }
 
 func (f *fakeTools) Export(context.Context, routeros.Target) (routeros.ExportResult, error) {
@@ -46,6 +52,39 @@ func (f *fakeTools) Log(_ context.Context, _ routeros.Target, req domain.LogRequ
 	fn := f.logFn
 	f.mu.Unlock()
 	return fn(req)
+}
+
+func (f *fakeTools) OwnedNAT(context.Context, routeros.Target) (routeros.OwnedNATResult, error) {
+	f.mu.Lock()
+	f.natList++
+	fn := f.ownedFn
+	f.mu.Unlock()
+	if fn == nil {
+		return routeros.OwnedNATResult{Result: okResult()}, nil
+	}
+	return fn()
+}
+
+func (f *fakeTools) FilterRules(context.Context, routeros.Target) (routeros.FilterRulesResult, error) {
+	f.mu.Lock()
+	f.filterList++
+	fn := f.filterFn
+	f.mu.Unlock()
+	if fn == nil {
+		return routeros.FilterRulesResult{Result: okResult()}, nil
+	}
+	return fn()
+}
+
+func (f *fakeTools) AddressEntries(_ context.Context, _ routeros.Target, list string) (routeros.AddrEntriesResult, error) {
+	f.mu.Lock()
+	f.addrList++
+	fn := f.addrFn
+	f.mu.Unlock()
+	if fn == nil {
+		return routeros.AddrEntriesResult{Result: okResult()}, nil
+	}
+	return fn(list)
 }
 
 func exportOf(text string) func() (routeros.ExportResult, error) {

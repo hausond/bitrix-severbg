@@ -1507,7 +1507,6 @@ class RouterLeaseBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["make_static", "add", "disable", "enable", "delete"]
-    lease_id: str | None = Field(default=None, max_length=12)
     address: str | None = Field(default=None, max_length=15)
     mac_address: str | None = Field(default=None, max_length=17)
     server: str | None = Field(default=None, max_length=32)
@@ -1528,12 +1527,43 @@ class RouterNatBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["add", "disable", "enable", "delete"]
-    rule_id: str | None = Field(default=None, max_length=12)
+    label: str | None = Field(default=None, max_length=20)
     protocol: Literal["tcp", "udp"] | None = None
     dst_port: str | None = Field(default=None, max_length=11)
     to_address: str | None = Field(default=None, max_length=15)
     to_port: int | None = Field(default=None, ge=0, le=65535)
     in_interface: str | None = Field(default=None, max_length=32)
+    dry_run: StrictBool = False
+
+
+class RouterFilterRuleBody(BaseModel):
+    """Правило firewall filter (шаг 10.20). Правила полей проверяет pc-admin: источник истины — он."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["add", "enable", "disable", "delete"]
+    label: str | None = Field(default=None, max_length=20)
+    chain: Literal["input", "forward", "output"] | None = None
+    rule_action: Literal["accept", "drop", "reject"] | None = None
+    protocol: Literal["tcp", "udp", "icmp"] | None = None
+    src_address: str | None = Field(default=None, max_length=18)
+    dst_address: str | None = Field(default=None, max_length=18)
+    src_port: str | None = Field(default=None, max_length=11)
+    dst_port: str | None = Field(default=None, max_length=11)
+    in_interface: str | None = Field(default=None, max_length=32)
+    out_interface: str | None = Field(default=None, max_length=32)
+    place: Literal["top", "bottom"] | None = None
+    dry_run: StrictBool = False
+
+
+class RouterAddressBody(BaseModel):
+    """Запись адресного списка (шаг 10.20): add или delete по паре «список + адрес»."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["add", "delete"]
+    list: str = Field(max_length=32)
+    address: str = Field(max_length=18)
     dry_run: StrictBool = False
 
 
@@ -1652,6 +1682,70 @@ def router_nat_forward(
         idempotency_action="router-nat-forward",
         payload=body.model_dump(exclude_none=True),
         verb=body.action + _dry(body.dry_run),
+    )
+
+
+@router.get("/routers/{router_id}/nat/owned")
+def get_router_owned_nat(router_id: str, session: Session, pc: Pc) -> Any:
+    """Свои правила проброса (метка pcadmin:) — выбор действия без номеров объектов. Ничего не пишет и не аудируется."""
+    rid = _router_id(router_id)
+    return _call(pc, session, "GET", f"/v1/routers/{rid}/nat/owned", timeout=SLOW_TIMEOUT + 30.0)
+
+
+@router.post("/routers/{router_id}/firewall/filter")
+def router_filter_rule(
+    router_id: str, body: RouterFilterRuleBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    return _router_write(
+        "pcadmin_router_filter_rule",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/firewall/filter",
+        idempotency_action="router-filter-rule",
+        payload=body.model_dump(exclude_none=True),
+        verb=body.action + _dry(body.dry_run),
+    )
+
+
+@router.get("/routers/{router_id}/firewall/rules")
+def get_router_filter_rules(router_id: str, session: Session, pc: Pc) -> Any:
+    """Свои правила filter (метка pcadmin:) — выбор действия без номеров объектов. Ничего не хранится."""
+    rid = _router_id(router_id)
+    return _call(pc, session, "GET", f"/v1/routers/{rid}/firewall/rules", timeout=SLOW_TIMEOUT + 30.0)
+
+
+@router.post("/routers/{router_id}/firewall/address-list")
+def router_address_entry(
+    router_id: str, body: RouterAddressBody, req: Request, session: Session, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    return _router_write(
+        "pcadmin_router_address_list",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/firewall/address-list",
+        idempotency_action="router-address-list",
+        payload=body.model_dump(exclude_none=True),
+        verb=body.action + _dry(body.dry_run),
+    )
+
+
+@router.get("/routers/{router_id}/firewall/address-list")
+def get_router_address_list(
+    router_id: str, session: Session, pc: Pc, list_name: Annotated[str, Query(alias="list", max_length=32)] = ""
+) -> Any:
+    """Записи адресного списка по имени (только чтение)."""
+    rid = _router_id(router_id)
+    params = {"list": list_name[:32]}
+    return _call(
+        pc, session, "GET", f"/v1/routers/{rid}/firewall/address-list", params=params, timeout=SLOW_TIMEOUT + 30.0
     )
 
 

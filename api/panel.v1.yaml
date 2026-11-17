@@ -3461,7 +3461,8 @@ paths:
         `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
         `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
         идемпотентности уникален). Проксирует POST /v1/routers/{id}/dhcp/lease-action: make_static, add, disable,
-        enable, delete. Номер аренды — вида *1A. Комментарии аренд не задаются и не читаются. Роли pc_admin и admin.
+        enable, delete. Аренда задаётся парой address + mac_address (номеров вида *1A нет). Комментарии аренд не
+        задаются и не читаются. Роли pc_admin и admin.
         Аудит панели — `pcadmin_router_dhcp_lease` (действие и итог, без адресов и MAC).
       parameters:
         - $ref: '#/components/parameters/PcAdminRouterId'
@@ -3549,9 +3550,10 @@ paths:
         `snapshot_failed`), после — проверка результата (502 `verify_failed`). Обрыв после отправки команды — 504
         `outcome_unknown`: слепого повтора нет, сначала «Обновить данные». Каждое нажатие — отдельная операция (ключ
         идемпотентности уникален). Проксирует POST /v1/routers/{id}/nat/forward: add (правило dstnat с меткой
-        сервиса), disable, enable, delete. Менять и удалять можно только правила с меткой сервиса (409
-        `write_refused_not_owned`). Порты управления роутером и порт SSH роутера пробрасывать нельзя (400). Роли
-        pc_admin и admin. Аудит — `pcadmin_router_nat_forward` (без портов и адресов).
+        сервиса), disable, enable, delete (по метке из GET …/nat/owned). Действия идут только по своим правилам:
+        чужие комментарии не читаются и не меняются, номера объектов не используются. Порты управления роутером и
+        порт SSH роутера пробрасывать нельзя (400). Роли pc_admin и admin. Аудит — `pcadmin_router_nat_forward`
+        (без портов и адресов).
       parameters:
         - $ref: '#/components/parameters/PcAdminRouterId'
       requestBody:
@@ -3579,6 +3581,173 @@ paths:
           $ref: '#/components/responses/PcAdminProblem'
         '502':
           $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/firewall/filter:
+    post:
+      tags: [PcAdmin]
+      summary: Правило firewall filter (запись)
+      description: >
+        Проксирует POST /v1/routers/{id}/firewall/filter: add, enable, disable, delete. Меняются только правила с меткой
+        сервиса. Перед записью — проверка, снимок «до», после — read-back; защита записи как у остальных действий. Роли
+        pc_admin и admin. Аудит — `pcadmin_router_filter_rule` (действие и итог).
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterFilterRuleRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/firewall/rules:
+    get:
+      tags: [PcAdmin]
+      summary: Свои правила firewall filter (чтение)
+      description: >
+        Проксирует GET /v1/routers/{id}/firewall/rules: правила с меткой сервиса, только свои. Читается с роутера при
+        запросе, ничего не хранится. Роли pc_admin и admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/firewall/address-list:
+    get:
+      tags: [PcAdmin]
+      summary: Записи адресного списка (чтение)
+      description: >
+        Проксирует GET /v1/routers/{id}/firewall/address-list?list=…: записи одного списка. Читается с роутера, ничего не
+        хранится. Роли pc_admin и admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: list
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 32
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+    post:
+      tags: [PcAdmin]
+      summary: Запись адресного списка (запись)
+      description: >
+        Проксирует POST /v1/routers/{id}/firewall/address-list: add или delete по паре «список + адрес». Снимок «до» и
+        read-back как у остальных действий. Роли pc_admin и admin. Аудит — `pcadmin_router_address_list`.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterAddressRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
+        '501':
+          $ref: '#/components/responses/PcAdminProblem'
+        '502':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+        '504':
+          $ref: '#/components/responses/PcAdminProblem'
+
+  /pcadmin/routers/{router_id}/nat/owned:
+    get:
+      tags: [PcAdmin]
+      summary: Свои правила проброса на роутере (чтение)
+      description: >
+        Проксирует GET /v1/routers/{id}/nat/owned: правила dstnat с меткой сервиса (pcadmin:<8 знаков>), только свои.
+        Читается с роутера при запросе, нигде не хранится; записей нет. Список нужен, чтобы выбрать правило для
+        disable/enable/delete без внутренних номеров *1A. Отказ команды чтения — 200 с error_code. Роли pc_admin и admin.
+      parameters:
+        - $ref: '#/components/parameters/PcAdminRouterId'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '429':
+          $ref: '#/components/responses/PcAdminTooSoon'
         '503':
           $ref: '#/components/responses/PcAdminUnavailable'
         '504':
@@ -4007,19 +4176,18 @@ components:
         action:
           type: string
           enum: [make_static, add, disable, enable, delete]
-        lease_id:
-          type: string
-          maxLength: 12
-          description: Номер аренды на роутере вида *1A (все действия, кроме add).
         address:
           type: string
           maxLength: 15
+          description: IPv4-адрес аренды; вместе с `mac_address` задаёт искомую аренду (для `add` — адрес новой).
         mac_address:
           type: string
           maxLength: 17
+          description: MAC вида AA:BB:CC:DD:EE:FF; вместе с `address` задаёт искомую аренду (для `add` — MAC новой).
         server:
           type: string
           maxLength: 32
+          description: Имя DHCP-сервера (только `add`).
         dry_run:
           type: boolean
           default: false
@@ -4046,9 +4214,10 @@ components:
         action:
           type: string
           enum: [add, disable, enable, delete]
-        rule_id:
+        label:
           type: string
-          maxLength: 12
+          maxLength: 20
+          description: Метка правила из GET …/nat/owned (pcadmin:<8 знаков>); для disable/enable/delete.
         protocol:
           type: string
           enum: [tcp, udp]
@@ -4066,6 +4235,65 @@ components:
         in_interface:
           type: string
           maxLength: 32
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterFilterRuleRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [add, enable, disable, delete]
+        label:
+          type: string
+          maxLength: 20
+        chain:
+          type: string
+          enum: [input, forward, output]
+        rule_action:
+          type: string
+          enum: [accept, drop, reject]
+        protocol:
+          type: string
+          enum: [tcp, udp, icmp]
+        src_address:
+          type: string
+          maxLength: 18
+        dst_address:
+          type: string
+          maxLength: 18
+        src_port:
+          type: string
+          maxLength: 11
+        dst_port:
+          type: string
+          maxLength: 11
+        in_interface:
+          type: string
+          maxLength: 32
+        out_interface:
+          type: string
+          maxLength: 32
+        place:
+          type: string
+          enum: [top, bottom]
+        dry_run:
+          type: boolean
+          default: false
+    PcRouterAddressRequest:
+      type: object
+      required: [action, list, address]
+      properties:
+        action:
+          type: string
+          enum: [add, delete]
+        list:
+          type: string
+          maxLength: 32
+        address:
+          type: string
+          maxLength: 18
         dry_run:
           type: boolean
           default: false

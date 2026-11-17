@@ -28,6 +28,55 @@ type LogOutcome struct {
 	ErrorCode string
 }
 
+// OwnedNATOutcome — правила dstnat с меткой сервиса (список для выбора действия в панели).
+type OwnedNATOutcome struct {
+	Router    domain.Router
+	Rules     []domain.NATRule
+	ErrorCode string
+}
+
+// OwnedNAT читает свои правила проброса по запросу. Правила нигде не сохраняются: в базе — только итог проверки роутера,
+// в аудите — число правил. Отказ самой команды чтения — не ошибка вызова: код возвращается в ErrorCode.
+func (s *Service) OwnedNAT(ctx context.Context, who Who, id string) (OwnedNATOutcome, error) {
+	p, done, err := s.session(ctx, who, id, domain.ActionRouterNATList)
+	if err != nil {
+		return OwnedNATOutcome{}, err
+	}
+	res, cerr := s.o.Tools.OwnedNAT(ctx, p.target())
+	done()
+
+	var out OwnedNATOutcome
+	code, cmdFail := commandFailure(res.Result, cerr)
+	outc := outcome(res.Result, cerr)
+	detail := fmt.Sprintf("ok; rules=%d", len(res.Rules))
+	switch {
+	case cmdFail:
+		outc, out.ErrorCode = outcome(res.Result, nil), code
+		detail = "failed; " + code
+	case cerr != nil:
+		detail = "failed; " + outc.ErrorCode
+	default:
+		out.Rules = res.Rules
+	}
+	router, _, err := s.saveWith(ctx, id, outc, nil, p.rec, detail)
+	if err != nil {
+		return OwnedNATOutcome{}, err
+	}
+	out.Router = router
+	label := "ok"
+	if out.ErrorCode != "" {
+		label = out.ErrorCode
+	} else if cerr != nil {
+		label = outc.ErrorCode
+	}
+	s.o.Metrics.Inc(metricActions, "nat_list", label)
+	s.o.Logger.InfoContext(ctx, "чтение своих правил NAT", "router_id", id, "rules", len(out.Rules))
+	if cerr != nil && !cmdFail && outc.ErrorCode == domain.RouterErrTimeout {
+		return out, &TimeoutError{Err: cerr}
+	}
+	return out, nil
+}
+
 // session — общая часть действий по запросу: замок роутера, защиты до подключения (prepare), параллельность. Отказ до
 // подключения — как у Collect; роутер занят — ErrRefreshInProgress.
 func (s *Service) session(ctx context.Context, who Who, id, action string) (prepared, func(), error) {

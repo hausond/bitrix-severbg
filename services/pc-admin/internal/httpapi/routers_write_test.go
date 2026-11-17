@@ -14,9 +14,10 @@ import (
 
 // Выдуманные значения: ни в аудит, ни в журнал, ни в метрики они попадать не должны.
 const (
-	wrLeaseID = "*1A"
-	wrFinger  = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	wrNoID    = "0192c3a4-5b6c-7d8e-9f00-112233445566"
+	wrLeaseAddr = "192.0.2.10"
+	wrLeaseMAC  = "AA:BB:CC:00:00:01"
+	wrFinger    = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	wrNoID      = "0192c3a4-5b6c-7d8e-9f00-112233445566"
 )
 
 // fakeRouterWriter — исполнитель записи с заданным итогом: проверяет слой HTTP (разбор, идемпотентность, ответы).
@@ -49,6 +50,14 @@ func (w *fakeRouterWriter) NATForward(context.Context, routers.Who, string, doma
 	return w.call()
 }
 
+func (w *fakeRouterWriter) FilterRule(context.Context, routers.Who, string, domain.FilterRuleRequest) (routers.WriteOutcome, error) {
+	return w.call()
+}
+
+func (w *fakeRouterWriter) AddressEntry(context.Context, routers.Who, string, domain.AddrEntryRequest) (routers.WriteOutcome, error) {
+	return w.call()
+}
+
 func (w *fakeRouterWriter) DisableServices(context.Context, routers.Who, string, domain.DisableServicesRequest) (routers.WriteOutcome, error) {
 	return w.call()
 }
@@ -77,7 +86,7 @@ func (w *fakeRouterWriter) InstallBatchStatus() routers.BatchStatus {
 }
 
 func leaseBody(t *testing.T) string {
-	return jsonOf(t, map[string]any{"action": "make_static", "lease_id": wrLeaseID})
+	return jsonOf(t, map[string]any{"action": "make_static", "address": wrLeaseAddr, "mac_address": wrLeaseMAC})
 }
 
 func (f *fixture) lease(t *testing.T, id, body, key string) reply {
@@ -148,8 +157,9 @@ func TestRouterWrite_Validation(t *testing.T) {
 	f := newFixture(t)
 	id := f.rcreate(t, "198.51.100.103", rtGoodPW)
 	for name, body := range map[string]string{
-		"номер без звёздочки":  jsonOf(t, map[string]any{"action": "delete", "lease_id": "1A"}),
-		"неизвестное действие": jsonOf(t, map[string]any{"action": "wipe", "lease_id": wrLeaseID}),
+		"без адреса": jsonOf(t, map[string]any{"action": "delete", "mac_address": wrLeaseMAC}),
+		"без MAC":    jsonOf(t, map[string]any{"action": "delete", "address": wrLeaseAddr}),
+		"неизвестное действие": jsonOf(t, map[string]any{"action": "wipe", "address": wrLeaseAddr, "mac_address": wrLeaseMAC}),
 		"add без параметров":   jsonOf(t, map[string]any{"action": "add"}),
 		"кавычка в сервере":    jsonOf(t, map[string]any{"action": "add", "address": "192.168.1.10", "mac_address": "AA:BB:CC:DD:EE:FF", "server": "a\"b"}),
 	} {

@@ -76,6 +76,10 @@ type Writer interface {
 	ClientComment(ctx context.Context, t Target, req domain.ClientCommentRequest) (WriteResult, error)
 	NATForward(ctx context.Context, t Target, req domain.NATForwardRequest, h WriteHooks) (WriteResult, error)
 	DisableServices(ctx context.Context, t Target, req domain.DisableServicesRequest, h WriteHooks) (WriteResult, error)
+	// FilterRule — правило firewall filter (шаг 10.20).
+	FilterRule(ctx context.Context, t Target, req domain.FilterRuleRequest, h WriteHooks) (WriteResult, error)
+	// AddressEntry — запись адресного списка (шаг 10.20).
+	AddressEntry(ctx context.Context, t Target, req domain.AddrEntryRequest, h WriteHooks) (WriteResult, error)
 	// Установка доступа по ключу и ограничение SSH (access.go).
 	InstallAccess(ctx context.Context, t Target, spec AccessSpec, h WriteHooks) (WriteResult, error)
 	RollbackAccess(ctx context.Context, t Target) (Result, error)
@@ -272,17 +276,21 @@ func (c *Client) DisableServices(ctx context.Context, t Target, req domain.Disab
 
 // ---- DHCP ----
 
-const leaseProps = "proplist=.id,address,mac-address,server,dynamic,disabled"
+// leaseProps — колонки аренды без «.id»: RouterOS 7.14+ отвечает «input does not match any value of value-name» на «.id»
+// в proplist (проверено на живом роутере 2026-11-13). Аренда задаётся парой «адрес + MAC», номера объектов `*1A` не
+// используются ни в чтении, ни в записи.
+const leaseProps = "proplist=address,mac-address,server,dynamic,disabled"
 
-func leaseByIDCmd(id string) string {
-	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where .id=" + id
-}
 func leaseByAddrCmd(addr string) string {
 	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where address=" + addr
 }
+
+// leaseByMACCmd — аренды устройства по MAC; адрес нужной сверяется в коде (составной фильтр where на живых RouterOS
+// не проверен). Комментарии аренд не читаются.
 func leaseByMACCmd(mac string) string {
 	return "/ip dhcp-server lease print terse without-paging " + leaseProps + " where mac-address=" + mac
 }
+
 func dhcpServerCmd(name string) string {
 	return "/ip dhcp-server print terse without-paging proplist=name where name=" + name
 }
@@ -290,17 +298,24 @@ func leaseAddCmd(r domain.DHCPLeaseRequest) string {
 	return "/ip dhcp-server lease add address=" + r.Address + " mac-address=" + r.MAC + " server=" + r.Server
 }
 
-// leaseCommentByMACCmd — аренда по MAC с комментарием. «.id» в proplist RouterOS 7 не принимает («input does not
-// match any value of value-name»), поэтому идентификатор не читается: запись идёт через find по тому же MAC.
+// leaseSelector — выбор аренды для команд записи: по MAC и адресу (номера объектов не используются).
+func leaseSelector(addr, mac string) string {
+	return "[find where mac-address=" + mac + " address=" + addr + "]"
+}
+func leaseVerbCmd(verb, addr, mac string) string {
+	return "/ip dhcp-server lease " + verb + " numbers=" + leaseSelector(addr, mac)
+}
+
+// leaseCommentByMACCmd — аренда по MAC с комментарием. «.id» в proplist RouterOS 7 не принимает, поэтому идентификатор
+// не читается: запись идёт через find по тому же MAC.
 func leaseCommentByMACCmd(mac string) string {
 	return "/ip dhcp-server lease print terse without-paging proplist=address,mac-address,comment,dynamic,disabled where mac-address=" + mac
 }
 func leaseSetCommentCmd(mac, comment string) string {
 	return "/ip dhcp-server lease set numbers=[find where mac-address=" + mac + "] comment=\"" + comment + "\""
 }
-func leaseVerbCmd(verb, id string) string { return "/ip dhcp-server lease " + verb + " numbers=" + id }
 
-// oneRec — первая запись вывода (запрос по .id возвращает не больше одной).
+// oneRec — первая запись вывода.
 func oneRec(x rw, cmd string) (record, bool, error) {
 	out, err := x.Read(cmd)
 	if err != nil {
@@ -313,18 +328,32 @@ func oneRec(x rw, cmd string) (record, bool, error) {
 	return rs[0], true, nil
 }
 
+// leaseByAddrMAC — аренды с таким адресом и MAC: читаются по MAC, адрес сверяется в коде. Возвращает первую запись и
+// их число (0 — аренды нет, больше одной — отказ: непонятно, какую менять).
+func leaseByAddrMAC(x rw, addr, mac string) (record, int, error) {
+	out, err := x.Read(leaseByMACCmd(mac))
+	if err != nil {
+		return record{}, 0, err
+	}
+	hit, n := record{}, 0
+	for _, r := range recs(out) {
+		if r.kv["address"] == addr {
+			hit, n = r, n+1
+		}
+	}
+	return hit, n, nil
+}
+
 func isDynamic(r record) bool  { return r.yes("dynamic", 'D') }
 func isDisabled(r record) bool { return r.yes("disabled", 'X') }
 
 func doDHCPLease(x rw, req domain.DHCPLeaseRequest) (WriteOutcome, error) {
-	var (
-		cmd      string
-		expectID bool
-		verify   func() (bool, error)
-	)
 	already := func(st string) (WriteOutcome, error) { return WriteOutcome{Status: st}, nil }
-	switch req.Action {
-	case domain.LeaseAdd:
+	var (
+		cmd    string
+		verify func() (bool, error)
+	)
+	if req.Action == domain.LeaseAdd {
 		if _, ok, err := oneRec(x, dhcpServerCmd(req.Server)); err != nil {
 			return WriteOutcome{}, err
 		} else if !ok {
@@ -350,8 +379,7 @@ func doDHCPLease(x rw, req domain.DHCPLeaseRequest) (WriteOutcome, error) {
 			}
 			return WriteOutcome{}, refuse(domain.RefuseConflict, "адрес или MAC уже заняты другой арендой")
 		}
-		cmd, expectID = leaseAddCmd(req), true
-		verify = func() (bool, error) {
+		return runWrite(x, req.DryRun, leaseAddCmd(req), true, func() (bool, error) {
 			out, err := x.Read(leaseByAddrCmd(req.Address))
 			if err != nil {
 				return false, err
@@ -362,57 +390,49 @@ func doDHCPLease(x rw, req domain.DHCPLeaseRequest) (WriteOutcome, error) {
 				}
 			}
 			return false, nil
+		})
+	}
+	rec, hits, err := leaseByAddrMAC(x, req.Address, req.MAC)
+	if err != nil {
+		return WriteOutcome{}, err
+	}
+	switch {
+	case hits == 0:
+		if req.Action == domain.LeaseDelete {
+			return already(domain.WriteAlreadyApplied)
 		}
-	default:
-		rec, found, err := oneRec(x, leaseByIDCmd(req.LeaseID))
-		if err != nil {
-			return WriteOutcome{}, err
+		return WriteOutcome{}, refuse(domain.RefuseNotFound, "аренда с таким адресом и MAC не найдена")
+	case hits > 1:
+		return WriteOutcome{}, refuse(domain.RefuseConflict, "на роутере несколько аренд с таким адресом и MAC: правка в Winbox")
+	}
+	switch req.Action {
+	case domain.LeaseMakeStatic:
+		if !isDynamic(rec) {
+			return already(domain.WriteAlreadyApplied)
 		}
-		if !found {
-			if req.Action == domain.LeaseDelete {
-				return already(domain.WriteAlreadyApplied)
-			}
-			return WriteOutcome{}, refuse(domain.RefuseNotFound, "аренда с таким номером не найдена")
+		cmd = leaseVerbCmd("make-static", req.Address, req.MAC)
+		verify = func() (bool, error) {
+			r, n, err := leaseByAddrMAC(x, req.Address, req.MAC)
+			return n == 1 && !isDynamic(r), err
 		}
-		mac, _ := domain.CheckMAC("mac", rec.kv["mac-address"])
-		switch req.Action {
-		case domain.LeaseMakeStatic:
-			if !isDynamic(rec) {
-				return already(domain.WriteAlreadyApplied)
-			}
-			cmd = leaseVerbCmd("make-static", req.LeaseID)
-			verify = func() (bool, error) {
-				// make-static может сменить номер записи: ищем по MAC, иначе — по номеру.
-				q := leaseByIDCmd(req.LeaseID)
-				if mac != "" {
-					q = leaseByMACCmd(mac)
-				}
-				out, err := x.Read(q)
-				if err != nil {
-					return false, err
-				}
-				rs := recs(out)
-				return len(rs) > 0 && !isDynamic(rs[0]), nil
-			}
-		case domain.LeaseDisable, domain.LeaseEnable:
-			want := req.Action == domain.LeaseDisable
-			if isDisabled(rec) == want {
-				return already(domain.WriteAlreadyApplied)
-			}
-			cmd = leaseVerbCmd(req.Action, req.LeaseID)
-			verify = func() (bool, error) {
-				r, ok, err := oneRec(x, leaseByIDCmd(req.LeaseID))
-				return ok && isDisabled(r) == want, err
-			}
-		case domain.LeaseDelete:
-			cmd = leaseVerbCmd("remove", req.LeaseID)
-			verify = func() (bool, error) {
-				_, ok, err := oneRec(x, leaseByIDCmd(req.LeaseID))
-				return !ok, err
-			}
+	case domain.LeaseDisable, domain.LeaseEnable:
+		want := req.Action == domain.LeaseDisable
+		if isDisabled(rec) == want {
+			return already(domain.WriteAlreadyApplied)
+		}
+		cmd = leaseVerbCmd(req.Action, req.Address, req.MAC)
+		verify = func() (bool, error) {
+			r, n, err := leaseByAddrMAC(x, req.Address, req.MAC)
+			return n == 1 && isDisabled(r) == want, err
+		}
+	case domain.LeaseDelete:
+		cmd = leaseVerbCmd("remove", req.Address, req.MAC)
+		verify = func() (bool, error) {
+			_, n, err := leaseByAddrMAC(x, req.Address, req.MAC)
+			return n == 0, err
 		}
 	}
-	return runWrite(x, req.DryRun, cmd, expectID, verify)
+	return runWrite(x, req.DryRun, cmd, false, verify)
 }
 
 // runWrite — общий хвост действия: сухой прогон, снимок «до», команда записи, проверка результата.
@@ -443,19 +463,17 @@ func runWrite(x rw, dryRun bool, cmd string, expectID bool, verify func() (bool,
 
 // ---- NAT ----
 
-const natProps = "proplist=.id,chain,action,protocol,dst-port,to-addresses,to-ports,in-interface,disabled,comment"
+// natProps — колонки правила без «.id»: RouterOS 7.14+ его в proplist не принимает. Правило опознаётся меткой сервиса
+// pcadmin:<8 hex>, которая детерминирована от параметров; номера объектов `*1A` не используются.
+const natProps = "proplist=chain,action,protocol,dst-port,to-addresses,to-ports,in-interface,disabled,comment"
 
 func natByLabelCmd(label string) string {
-	return "/ip firewall nat print terse without-paging " + natProps + " where comment=" + label
+	return "/ip firewall nat print terse without-paging " + natProps + ` where comment="` + label + `"`
 }
 
-// natOwnedCmd — правило с номером id, только если у него метка сервиса (читаются только такие комментарии).
-func natOwnedCmd(id string) string {
-	return "/ip firewall nat print terse without-paging " + natProps + ` where .id=` + id + ` comment~"^pcadmin:"`
-}
-func natExistsCmd(id string) string {
-	return "/ip firewall nat print terse without-paging proplist=.id where .id=" + id
-}
+// NatOwnedListCmd — правила только с меткой сервиса: чужие комментарии не читаются и не возвращаются.
+const NatOwnedListCmd = "/ip firewall nat print terse without-paging " + natProps + ` where comment~"^pcadmin:"`
+
 func ifaceCmd(name string) string {
 	return "/interface print terse without-paging proplist=name where name=" + name
 }
@@ -470,7 +488,11 @@ func natAddCmd(r domain.NATForwardRequest) string {
 	}
 	return cmd + " comment=" + r.Label()
 }
-func natVerbCmd(verb, id string) string { return "/ip firewall nat " + verb + " numbers=" + id }
+
+// natVerbCmd — действие над правилом по метке (номера объектов не используются).
+func natVerbCmd(verb, label string) string {
+	return "/ip firewall nat " + verb + ` numbers=[find where comment="` + label + `"]`
+}
 
 func natMatches(r record, q domain.NATForwardRequest) bool {
 	toPort := r.kv["to-ports"]
@@ -480,6 +502,7 @@ func natMatches(r record, q domain.NATForwardRequest) bool {
 }
 
 func doNATForward(x rw, req domain.NATForwardRequest) (WriteOutcome, error) {
+	already := func(st string) (WriteOutcome, error) { return WriteOutcome{Status: st}, nil }
 	if req.Action == domain.NATAdd {
 		if req.InInterface != "" {
 			if _, ok, err := oneRec(x, ifaceCmd(req.InInterface)); err != nil {
@@ -498,7 +521,7 @@ func doNATForward(x rw, req domain.NATForwardRequest) (WriteOutcome, error) {
 					return WriteOutcome{}, refuse(domain.RefuseConflict, "правило с такой меткой уже есть и отличается от запрошенного")
 				}
 			}
-			return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
+			return already(domain.WriteAlreadyApplied)
 		}
 		return runWrite(x, req.DryRun, natAddCmd(req), true, func() (bool, error) {
 			out, err := x.Read(natByLabelCmd(req.Label()))
@@ -509,39 +532,75 @@ func doNATForward(x rw, req domain.NATForwardRequest) (WriteOutcome, error) {
 			return len(rs) == 1 && natMatches(rs[0], req), nil
 		})
 	}
-	rec, found, err := oneRec(x, natOwnedCmd(req.RuleID))
+	out, err := x.Read(natByLabelCmd(req.RuleLabel))
 	if err != nil {
 		return WriteOutcome{}, err
 	}
-	if !found {
-		_, exists, err := oneRec(x, natExistsCmd(req.RuleID))
-		if err != nil {
-			return WriteOutcome{}, err
+	rs := recs(out)
+	switch {
+	case len(rs) == 0:
+		if req.Action == domain.NATDelete {
+			return already(domain.WriteAlreadyApplied)
 		}
-		switch {
-		case exists:
-			return WriteOutcome{}, refuse(domain.RefuseNotOwned, "правило создано не сервисом: менять и удалять можно только правила с меткой pcadmin")
-		case req.Action == domain.NATDelete:
-			return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
-		}
-		return WriteOutcome{}, refuse(domain.RefuseNotFound, "правило с таким номером не найдено")
+		return WriteOutcome{}, refuse(domain.RefuseNotFound, "правило с такой меткой не найдено")
+	case len(rs) > 1:
+		return WriteOutcome{}, refuse(domain.RefuseConflict, "на роутере несколько правил с такой меткой: правка в Winbox")
 	}
+	rec := rs[0]
 	switch req.Action {
 	case domain.NATDisable, domain.NATEnable:
 		want := req.Action == domain.NATDisable
 		if isDisabled(rec) == want {
-			return WriteOutcome{Status: domain.WriteAlreadyApplied}, nil
+			return already(domain.WriteAlreadyApplied)
 		}
-		return runWrite(x, req.DryRun, natVerbCmd(req.Action, req.RuleID), false, func() (bool, error) {
-			r, ok, err := oneRec(x, natOwnedCmd(req.RuleID))
+		return runWrite(x, req.DryRun, natVerbCmd(req.Action, req.RuleLabel), false, func() (bool, error) {
+			r, ok, err := oneRec(x, natByLabelCmd(req.RuleLabel))
 			return ok && isDisabled(r) == want, err
 		})
 	default: // delete
-		return runWrite(x, req.DryRun, natVerbCmd("remove", req.RuleID), false, func() (bool, error) {
-			_, ok, err := oneRec(x, natExistsCmd(req.RuleID))
+		return runWrite(x, req.DryRun, natVerbCmd("remove", req.RuleLabel), false, func() (bool, error) {
+			_, ok, err := oneRec(x, natByLabelCmd(req.RuleLabel))
 			return !ok, err
 		})
 	}
+}
+
+// OwnedNATResult — правила dstnat с меткой сервиса и сведения о входе.
+type OwnedNATResult struct {
+	Result
+	Rules []domain.NATRule
+}
+
+// OwnedNAT читает правила NAT с меткой сервиса: один сеанс, только свои правила. Фильтр — по метке; записи, где
+// комментарий не совпал с шаблоном, отбрасываются (чужие комментарии не возвращаются).
+func (c *Client) OwnedNAT(ctx context.Context, t Target) (OwnedNATResult, error) {
+	var rules []domain.NATRule
+	res, err := c.session(ctx, t, c.cfg.SessionTimeout+c.cfg.DialTimeout, func(sctx context.Context, client *ssh.Client, r *Result) error {
+		s := &wsession{c: c, ctx: sctx, client: client, info: r.Info, budget: c.cfg.MaxOutput}
+		out, err := s.Read(NatOwnedListCmd)
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs(out) {
+			label := rec.kv["comment"]
+			if domain.CheckNATLabel("label", label) != nil {
+				continue
+			}
+			rules = append(rules, domain.NATRule{
+				Label:       label,
+				Chain:       rec.kv["chain"],
+				Action:      rec.kv["action"],
+				Protocol:    rec.kv["protocol"],
+				DstPort:     rec.kv["dst-port"],
+				ToAddresses: rec.kv["to-addresses"],
+				ToPorts:     rec.kv["to-ports"],
+				InInterface: rec.kv["in-interface"],
+				Disabled:    isDisabled(rec),
+			})
+		}
+		return nil
+	})
+	return OwnedNATResult{Result: res, Rules: rules}, err
 }
 
 // ---- Сервисы ----
@@ -639,4 +698,20 @@ func runWriteNoSnapshot(x rw, dryRun bool, cmd string, verify func() (bool, erro
 		return WriteOutcome{}, &VerifyError{}
 	}
 	return WriteOutcome{Status: domain.WriteApplied, ObjectID: objectID}, nil
+}
+
+// ---- Firewall filter и address-list (шаг 10.20) ----
+
+// FilterRule выполняет действие над своим правилом firewall filter.
+func (c *Client) FilterRule(ctx context.Context, t Target, req domain.FilterRuleRequest, h WriteHooks) (WriteResult, error) {
+	var out WriteOutcome
+	res, err := c.writeSession(ctx, t, h, func(x *wsession) (err error) { out, err = doFilterRule(x, req); return })
+	return WriteResult{Result: res, WriteOutcome: out}, err
+}
+
+// AddressEntry добавляет или удаляет запись адресного списка.
+func (c *Client) AddressEntry(ctx context.Context, t Target, req domain.AddrEntryRequest, h WriteHooks) (WriteResult, error) {
+	var out WriteOutcome
+	res, err := c.writeSession(ctx, t, h, func(x *wsession) (err error) { out, err = doAddrEntry(x, req); return })
+	return WriteResult{Result: res, WriteOutcome: out}, err
 }
