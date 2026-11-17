@@ -2778,6 +2778,7 @@ paths:
           schema: {type: string, format: uuid}
         - $ref: '#/components/parameters/PcAdminClientSource'
         - $ref: '#/components/parameters/PcAdminClientActive'
+        - $ref: '#/components/parameters/PcAdminClientPresent'
         - $ref: '#/components/parameters/PcAdminClientLimit'
         - $ref: '#/components/parameters/PcAdminClientCursor'
       responses:
@@ -2999,6 +3000,7 @@ paths:
           schema: {type: string, maxLength: 64}
         - $ref: '#/components/parameters/PcAdminClientSource'
         - $ref: '#/components/parameters/PcAdminClientActive'
+        - $ref: '#/components/parameters/PcAdminClientPresent'
         - name: interface
           in: query
           required: false
@@ -3045,6 +3047,508 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/summary:
+    get:
+      tags: [PcAdmin]
+      summary: Сводка по роутерам и опросу
+      description: >
+        Проксирует GET /v1/routers/summary: роутеры по состояниям, открытые и неподтверждённые события по важности,
+        состояние планировщика, время последнего цикла. Только чтение из базы pc-admin; ролям admin и pc_admin.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/poller:
+    get:
+      tags: [PcAdmin]
+      summary: Состояние планировщика опроса роутеров
+      description: >
+        Проксирует GET /v1/routers/poller: `status` (`off`, `running`, `halted` с причиной), режим сеанса `collect`,
+        интервалы, предохранитель. Ролям admin и pc_admin.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/poller/resume:
+    post:
+      tags: [PcAdmin]
+      summary: Возобновить опрос после остановки предохранителем
+      description: >
+        Проксирует POST /v1/routers/poller/resume (только из `halted`, иначе 409 `poller_not_halted`). Только роль
+        admin. Аудит панели — `pcadmin_router_poller_resume`.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/poller/enable:
+    post:
+      tags: [PcAdmin]
+      summary: Включить планировщик до перезапуска
+      description: >
+        Проксирует POST /v1/routers/poller/enable (рантайм-переключатель: не переживает перезапуск; из `halted` —
+        409 `poller_halted`). Только роль admin. Аудит панели — `pcadmin_router_poller_enable`.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/poller/disable:
+    post:
+      tags: [PcAdmin]
+      summary: Выключить планировщик до перезапуска
+      description: >
+        Проксирует POST /v1/routers/poller/disable: автоматические подключения прекращаются сразу. Только роль admin.
+        Аудит панели — `pcadmin_router_poller_disable`.
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/poll/enable:
+    post:
+      tags: [PcAdmin]
+      summary: Включить опрос по расписанию у роутеров (до 50)
+      description: >
+        Проксирует POST /v1/routers/poll/enable. Нужно `confirm=true`: роутеры будут подключаться по SSH по расписанию, в
+        журнале роутера останутся записи о входах. Роутеры без пароля пропускаются. Ролям admin и pc_admin. Аудит
+        панели — `pcadmin_router_poll_enable` (число роутеров).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterPollToggleRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/poll/disable:
+    post:
+      tags: [PcAdmin]
+      summary: Выключить опрос по расписанию у роутеров (до 50)
+      description: >
+        Проксирует POST /v1/routers/poll/disable. Ролям admin и pc_admin. Аудит панели — `pcadmin_router_poll_disable`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterPollToggleRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-events:
+    get:
+      tags: [PcAdmin]
+      summary: Журнал событий роутеров
+      description: >
+        Проксирует GET /v1/router-events. События содержат MAC, IP и интерфейс устройства (данные о сети заказчика); имени
+        хоста и комментария в них нет. Только ролям admin и pc_admin; значения в журнал и аудит панели не попадают.
+        - name: router_id
+          in: query
+          required: false
+          description: Только события этого роутера.
+          schema: {type: string}
+        - name: kind
+          in: query
+          required: false
+          description: Вид события (см. контракт pc-admin).
+          schema: {type: string}
+        - name: severity
+          in: query
+          required: false
+          description: Важность.
+          schema: {type: string, enum: [info, warn, critical]}
+        - name: open
+          in: query
+          required: false
+          description: Только открытые.
+          schema: {type: boolean}
+        - name: acked
+          in: query
+          required: false
+          description: Только подтверждённые (`true`) или неподтверждённые (`false`).
+          schema: {type: boolean}
+        - name: from
+          in: query
+          required: false
+          description: Не раньше этого времени (RFC 3339).
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          required: false
+          description: Не позже этого времени (RFC 3339).
+          schema: {type: string, format: date-time}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-events/ack:
+    post:
+      tags: [PcAdmin]
+      summary: Подтвердить несколько событий (до 200)
+      description: >
+        Проксирует POST /v1/router-events/ack от имени вошедшего пользователя. Ролям admin и pc_admin. Аудит панели —
+        `pcadmin_router_event_ack` (число событий).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PcRouterEventAckRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-events/{event_id}/ack:
+    post:
+      tags: [PcAdmin]
+      summary: Подтвердить событие
+      description: Проксирует POST /v1/router-events/{id}/ack от имени вошедшего пользователя. Ролям admin и pc_admin. Аудит панели — `pcadmin_router_event_ack`.
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          $ref: '#/components/responses/PcAdminObject'
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-events/export.csv:
+    get:
+      tags: [PcAdmin]
+      summary: События роутеров в CSV
+      description: >
+        Проксирует GET /v1/router-events/export.csv (те же фильтры, что у списка). Файл отдаётся потоком, содержимое в
+        журнал панели не попадает. Ролям admin и pc_admin. Аудит панели — `pcadmin_router_export` (вид выгрузки).
+        - name: router_id
+          in: query
+          required: false
+          description: Только события этого роутера.
+          schema: {type: string}
+        - name: kind
+          in: query
+          required: false
+          description: Вид события (см. контракт pc-admin).
+          schema: {type: string}
+        - name: severity
+          in: query
+          required: false
+          description: Важность.
+          schema: {type: string, enum: [info, warn, critical]}
+        - name: open
+          in: query
+          required: false
+          description: Только открытые.
+          schema: {type: boolean}
+        - name: acked
+          in: query
+          required: false
+          description: Только подтверждённые (`true`) или неподтверждённые (`false`).
+          schema: {type: boolean}
+        - name: from
+          in: query
+          required: false
+          description: Не раньше этого времени (RFC 3339).
+          schema: {type: string, format: date-time}
+        - name: to
+          in: query
+          required: false
+          description: Не позже этого времени (RFC 3339).
+          schema: {type: string, format: date-time}
+      responses:
+        '200':
+          description: Файл CSV (UTF-8 с BOM, разделитель «;»), отдаётся потоком.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              description: Имя файла без адреса и названия роутера, например `router-clients-2026-11-17.csv`.
+          content:
+            text/csv:
+              schema: {type: string}
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/export.csv:
+    get:
+      tags: [PcAdmin]
+      summary: Реестр роутеров в CSV
+      description: >
+        Проксирует GET /v1/routers/export.csv: объект, состояние, версия, число устройств; без адресов, логинов и паролей.
+        Ролям admin и pc_admin. Аудит панели — `pcadmin_router_export`.
+        - name: state
+          in: query
+          required: false
+          description: Состояние.
+          schema: {type: string, enum: [unchecked, ok, unreachable, paused, no_password]}
+        - name: q
+          in: query
+          required: false
+          description: Название или адрес.
+          schema: {type: string, maxLength: 120}
+      responses:
+        '200':
+          description: Файл CSV (UTF-8 с BOM, разделитель «;»), отдаётся потоком.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              description: Имя файла без адреса и названия роутера, например `router-clients-2026-11-17.csv`.
+          content:
+            text/csv:
+              schema: {type: string}
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/router-clients/export.csv:
+    get:
+      tags: [PcAdmin]
+      summary: Устройства всех роутеров в CSV
+      description: >
+        Проксирует GET /v1/router-clients/export.csv (фильтры как у сквозного поиска). Колонки «имя хоста» и «комментарий» —
+        только по `include_hostname` и `include_comment`. Строк больше предела — 422 `export_too_large`. Ролям admin и
+        pc_admin. Аудит панели — `pcadmin_router_export` (вид, какие необязательные колонки; без значений).
+        - name: router_id
+          in: query
+          required: false
+          description: Только устройства этого роутера.
+          schema: {type: string}
+        - name: q
+          in: query
+          required: false
+          description: Строка поиска: MAC, начало IP или название.
+          schema: {type: string, maxLength: 64}
+        - name: source
+          in: query
+          required: false
+          description: Источник.
+          schema: {type: string, enum: [dhcp, arp, bridge]}
+        - name: active
+          in: query
+          required: false
+          description: Только активные или неактивные.
+          schema: {type: boolean}
+        - name: present
+          in: query
+          required: false
+          description: Присутствие: по умолчанию только присутствующие, `false` — только пропавшие, `any` — все.
+          schema: {type: string, enum: ['true', 'false', any]}
+        - name: include_hostname
+          in: query
+          required: false
+          description: Добавить колонку «имя хоста» (возможные персональные данные; по умолчанию выключена).
+          schema: {type: boolean, default: false}
+        - name: include_comment
+          in: query
+          required: false
+          description: Добавить колонку «комментарий» аренды (возможные персональные данные; по умолчанию выключена).
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Файл CSV (UTF-8 с BOM, разделитель «;»), отдаётся потоком.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              description: Имя файла без адреса и названия роутера, например `router-clients-2026-11-17.csv`.
+          content:
+            text/csv:
+              schema: {type: string}
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/PcAdminProblem'
+        '503':
+          $ref: '#/components/responses/PcAdminUnavailable'
+
+  /pcadmin/routers/{router_id}/clients/export.csv:
+    get:
+      tags: [PcAdmin]
+      summary: Устройства роутера в CSV
+      description: >
+        Проксирует GET /v1/routers/{id}/clients/export.csv. Колонки «имя хоста» и «комментарий» — только по флагам. Ролям
+        admin и pc_admin. Аудит панели — `pcadmin_router_export`.
+        - $ref: '#/components/parameters/PcAdminRouterId'
+        - name: q
+          in: query
+          required: false
+          description: Строка поиска: MAC, начало IP или название.
+          schema: {type: string, maxLength: 64}
+        - name: source
+          in: query
+          required: false
+          description: Источник.
+          schema: {type: string, enum: [dhcp, arp, bridge]}
+        - name: active
+          in: query
+          required: false
+          description: Только активные или неактивные.
+          schema: {type: boolean}
+        - name: present
+          in: query
+          required: false
+          description: Присутствие: по умолчанию только присутствующие, `false` — только пропавшие, `any` — все.
+          schema: {type: string, enum: ['true', 'false', any]}
+        - name: include_hostname
+          in: query
+          required: false
+          description: Добавить колонку «имя хоста» (возможные персональные данные; по умолчанию выключена).
+          schema: {type: boolean, default: false}
+        - name: include_comment
+          in: query
+          required: false
+          description: Добавить колонку «комментарий» аренды (возможные персональные данные; по умолчанию выключена).
+          schema: {type: boolean, default: false}
+        - name: interface
+          in: query
+          required: false
+          description: Точное имя порта или интерфейса.
+          schema: {type: string, maxLength: 120}
+        - name: include_router_interfaces
+          in: query
+          required: false
+          description: Показывать собственные интерфейсы роутера.
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Файл CSV (UTF-8 с BOM, разделитель «;»), отдаётся потоком.
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              description: Имя файла без адреса и названия роутера, например `router-clients-2026-11-17.csv`.
+          content:
+            text/csv:
+              schema: {type: string}
+        '400':
+          $ref: '#/components/responses/PcAdminProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
           $ref: '#/components/responses/PcAdminProblem'
         '503':
           $ref: '#/components/responses/PcAdminUnavailable'
@@ -4019,6 +4523,16 @@ components:
       description: Только активные (`true`) или только неактивные (`false`) — по эвристике активности.
       schema:
         type: boolean
+    PcAdminClientPresent:
+      name: present
+      in: query
+      required: false
+      description: >
+        Присутствие устройства в последнем снимке: по умолчанию только присутствующие, `false` — только пропавшие,
+        `any` — все.
+      schema:
+        type: string
+        enum: ['true', 'false', any]
     PcAdminClientLimit:
       name: limit
       in: query
@@ -4149,6 +4663,36 @@ components:
         read_only:
           type: boolean
           description: "`false` — разрешить запись на роутер (при включённом режиме записи в pc-admin); `true` — защитить. Аудит панели хранит значение."
+        poll_enabled:
+          type: boolean
+          description: >
+            Опрос роутера по расписанию (по умолчанию `true`). Одно это поле в запросе — отдельное действие журнала
+            `pcadmin_router_poll_enable` / `pcadmin_router_poll_disable`; доступно ролям admin и pc_admin.
+    PcRouterPollToggleRequest:
+      type: object
+      description: Роутеры, у которых включается или выключается опрос по расписанию (до 50, без повторов).
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: {type: string}
+        confirm:
+          type: boolean
+          description: Обязательно `true` при включении (роутеры начнут подключаться по SSH по расписанию).
+    PcRouterEventAckRequest:
+      type: object
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: {type: integer, minimum: 1}
     PcRouterCredentialsRequest:
       type: object
       properties:
