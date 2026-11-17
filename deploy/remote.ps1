@@ -76,3 +76,33 @@ function Read-LocalFileList([string] $Root) {
     }
     $list
 }
+
+# Как Invoke-Remote, но возвращает то, что скрипт вывел в stdout (строки). Для чтения состояния: скрипт ничего не
+# меняет на машине. Ошибка удалённой команды — исключение с текстом stderr.
+function Invoke-RemoteOutput {
+    param(
+        [string] $RemoteHost = $DefaultRemoteHost,
+        [Parameter(Mandatory)] [string] $Script
+    )
+    $full = "`$ProgressPreference = 'SilentlyContinue'`n`$ErrorActionPreference = 'Stop'`n" + $Script
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($full))
+    if ($b64.Length -gt 8000) { throw "удалённый скрипт слишком длинный ($($b64.Length) символов в base64)" }
+
+    $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+    $pinfo.FileName = "ssh"
+    $pinfo.Arguments = "-o BatchMode=yes -o LogLevel=ERROR $RemoteHost ""powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64"""
+    $pinfo.RedirectStandardOutput = $true
+    $pinfo.RedirectStandardError = $true
+    $pinfo.UseShellExecute = $false
+    $pinfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $pinfo.StandardErrorEncoding = [System.Text.Encoding]::GetEncoding(866)
+    $p = [System.Diagnostics.Process]::Start($pinfo)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $stdout = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) {
+        $parsed = ConvertFrom-CliXmlString $errTask.Result
+        throw "удалённая команда завершилась с кодом $($p.ExitCode)" + $(if ($parsed) { ":`n$parsed" } else { '' })
+    }
+    @($stdout -split "`r?`n" | Where-Object { $_ -ne '' })
+}
