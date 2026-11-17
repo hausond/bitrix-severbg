@@ -95,6 +95,8 @@ const (
 	ConfigReasonManual    = "manual"
 	ConfigReasonScheduled = "scheduled"
 	ConfigReasonPreChange = "pre-change"
+	// ConfigReasonPostChange — снимок сразу после записи на роутер из панели: ожидаемое изменение не считается внешним.
+	ConfigReasonPostChange = "post-change"
 )
 
 // Пределы истории конфигураций.
@@ -107,7 +109,7 @@ const (
 
 // ValidConfigReason — известная причина снимка.
 func ValidConfigReason(s string) bool {
-	return s == ConfigReasonManual || s == ConfigReasonScheduled || s == ConfigReasonPreChange
+	return s == ConfigReasonManual || s == ConfigReasonScheduled || s == ConfigReasonPreChange || s == ConfigReasonPostChange
 }
 
 // ConfigSnapshot — версия конфигурации роутера. Content заполнен только при чтении конкретной версии.

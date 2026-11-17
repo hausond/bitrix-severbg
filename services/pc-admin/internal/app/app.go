@@ -23,6 +23,7 @@ import (
 	"bitrix-auto/services/pc-admin/internal/remote"
 	"bitrix-auto/services/pc-admin/internal/routerkeys"
 	"bitrix-auto/services/pc-admin/internal/routeros"
+	"bitrix-auto/services/pc-admin/internal/routerpoll"
 	"bitrix-auto/services/pc-admin/internal/routers"
 	"bitrix-auto/services/pc-admin/internal/sshx"
 	"bitrix-auto/services/pc-admin/internal/store"
@@ -115,13 +116,25 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		ConfigKeep:     cfg.Routers.ConfigKeep,
 		StoreHostnames: cfg.Routers.StoreHostnames, MaxClients: cfg.Routers.MaxClients, ActiveWindow: cfg.Routers.ActiveWindow,
 		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log,
-		PollEnabled: cfg.Routers.PollEnabled, PollInterval: cfg.Routers.PollInterval, PollBackoffMax: cfg.Routers.PollBackoffMax})
+		Poller: rosClient, StoreConfig: cfg.Secrets != nil})
 	if err != nil {
 		return err
 	}
 	defer rtr.Close()
-	// Автоопрос роутеров (шаг 10.18c): отдельный выключатель, по умолчанию выключен.
-	rtr.StartPolling()
+
+	// Опрос роутеров по расписанию (шаги 10.18c, 10.21): только чтение, те же защиты, что у ручных проверок. Стартовое
+	// состояние — PC_ADMIN_ROUTER_POLL_ENABLED (по умолчанию выключен: ни одного подключения). Планировщик
+	// останавливается раньше сервиса роутеров и базы (defer-ы выполняются в обратном порядке).
+	st.SetMonitorConfig(store.MonitorConfig{GoneAfter: cfg.RouterPoll.GoneAfter, ClientKeep: cfg.RouterPoll.ClientKeep,
+		UnreachableAfter: cfg.RouterPoll.AlertUnreachableAfter})
+	routerPoll, err := routerpoll.New(routerpoll.Options{Store: st, Routers: rtr, Config: cfg.RouterPoll, Metrics: reg, Logger: log})
+	if err != nil {
+		return err
+	}
+	rpctx, rpcancel := context.WithCancel(ctx)
+	rpDone := make(chan struct{})
+	go func() { defer close(rpDone); routerPoll.Run(rpctx) }()
+	defer func() { rpcancel(); <-rpDone }()
 
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
@@ -129,7 +142,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		RouterCheckTimeout:   cfg.Routers.SessionTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
 		RouterCollectTimeout: cfg.Routers.CollectTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
 		RouterRefreshTimeout: cfg.Routers.RefreshTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
-		LastTick:             lastTick, Metrics: reg, Logger: log,
+		RouterPoller:         routerPoll, RouterExportMaxRows: cfg.RouterPoll.ExportMaxRows,
+		LastTick: lastTick, Metrics: reg, Logger: log,
 	})
 	if err != nil {
 		return err

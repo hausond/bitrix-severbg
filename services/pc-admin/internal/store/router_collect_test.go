@@ -114,7 +114,9 @@ func TestSaveRouterCollectAtomicRollback(t *testing.T) {
 	mustCreateRouter(t, s, newRouter("r1", "203.0.113.1", 22), rtPwOne)
 	saveCollect(t, s, "r1", snapshot(t0, 1, 2), runOK(t0), t0)
 	before, _ := s.GetRouter(context.Background(), "r1")
-	bad := snapshot(t0.Add(time.Hour), 5, 6, 5) // повтор MAC → нарушение первичного ключа на последней вставке
+	bad := snapshot(t0.Add(time.Hour), 5, 6, 7)
+	badVID := -1 // отрицательный VID нарушает CHECK на последней вставке
+	bad.Clients[2].VID = &badVID
 	_, _, err := s.SaveRouterCollect(context.Background(), "r1", domain.RouterCollectSave{Outcome: okOutcome(), Run: runOK(t0.Add(time.Hour)),
 		Snapshot: bad}, t0.Add(time.Hour), collectRec())
 	if err == nil {
@@ -339,7 +341,9 @@ func TestMigration0014KeepsRouters(t *testing.T) {
 	before, _ := s.GetRouter(ctx, "r1")
 	rawBefore, _ := rawRouterPassword(t, s, "r1")
 	for _, q := range []string{"DROP TABLE router_clients", "DROP TABLE router_neighbors", "DROP TABLE router_collect_runs",
-		"DELETE FROM schema_migrations WHERE version = '0014_router_collect'"} {
+		"DROP TABLE router_events", "DROP TABLE router_poll_state", "DROP TABLE router_poller_state",
+		"ALTER TABLE routers DROP COLUMN poll_enabled",
+		"DELETE FROM schema_migrations WHERE version IN ('0014_router_collect', '0017_router_poll')"} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

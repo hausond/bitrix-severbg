@@ -48,8 +48,8 @@ func (s *Store) SetRouterClientName(ctx context.Context, routerID, mac, name str
 	if name != "" {
 		host, lc = name, strings.ToLower(name)
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE router_clients SET hostname = ?, hostname_lc = ? WHERE router_id = ? AND mac = ?",
-		host, lc, routerID, mac); err != nil {
+	if _, err := s.db.ExecContext(ctx, "UPDATE router_clients SET hostname = ?, hostname_lc = ?, lease_comment = ? WHERE router_id = ? AND mac = ?",
+		host, lc, host, routerID, mac); err != nil {
 		return fmt.Errorf("название устройства роутера: %w", err)
 	}
 	return nil

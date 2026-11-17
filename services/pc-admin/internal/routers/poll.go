@@ -1,125 +1,149 @@
 package routers
 
 import (
-	"errors"
-	"sync"
+	"context"
 	"time"
 
-	"bitrix-auto/libs/go/reqid"
-
 	"bitrix-auto/services/pc-admin/internal/domain"
+	"bitrix-auto/services/pc-admin/internal/routeros"
 )
 
-// Автоопрос роутеров по расписанию (шаг 10.18c). Отдельный выключатель (по умолчанию выключен): пока
-// PC_ADMIN_ROUTER_POLL_ENABLED не включён, сервис сам ничего не опрашивает. Сам опрос — обычный Check: он соблюдает
-// минимальный интервал на роутер, один сеанс, паузу и остановку после двух отказов пароля, пишет аудит с актором system.
+const metricPolls = "pc_admin_router_polls_total"
 
-// pollable — автоопрос не трогает роутер на паузе (в том числе после отказов пароля), без учётных данных и без пароля.
-func pollable(r domain.Router) bool {
-	if r.State == domain.RouterPaused || r.State == domain.RouterNoPass || r.PausedReason != "" {
-		return false
-	}
-	return r.PasswordSet || r.Access != nil
+// Опрос роутеров по расписанию (шаги 10.18c и 10.21). Расписание, профили, предохранитель и сетевая эвристика — в
+// пакете routerpoll; здесь — исполнитель одного опроса. Он идёт через те же защиты, что Check и Collect: замок роутера
+// (ручное действие и опрос не идут одновременно), пауза и «нет пароля», минимальный интервал, общий предел
+// параллельности, один сеанс на роутер.
+
+// PollDecision — решение планировщика по итогу сеанса: когда опрашивать дальше, сколько неудач подряд записать и
+// создавать ли событие недоступности. Принимается после сеанса и до записи итога (сетевая эвристика планировщика
+// должна учесть этот итог раньше, чем он попадёт в базу).
+type PollDecision struct {
+	NextDue             time.Time
+	Failures            int
+	SuppressUnreachable bool
 }
 
-// pollBackoff — пауза перед следующей проверкой: после неудачи — PollBackoffMax, иначе — PollInterval.
-func (s *Service) pollBackoff(r domain.Router) time.Duration {
-	if r.LastErrorCode != "" && s.o.PollBackoffMax > 0 {
-		return s.o.PollBackoffMax
-	}
-	return s.o.PollInterval
+// PollRequest — запрос опроса одного роутера.
+type PollRequest struct {
+	// CheckOnly — только проверка связи (как опрос шага 10.18c): ни устройств, ни разделов, ни конфигурации; Profiles
+	// в этом случае пуст.
+	CheckOnly bool
+	// Profiles — какие профили выполнить в сеансе (лёгкий — сбор устройств — входит всегда, если не CheckOnly).
+	Profiles domain.PollProfiles
+	// Decide вызывается один раз после сеанса. Обязателен.
+	Decide func(o domain.RouterCheckOutcome) PollDecision
 }
 
-// pollDue — кому пора проверяться: не на паузе, с учётными данными и с истёкшей паузой после прошлой попытки.
-func (s *Service) pollDue(now time.Time, routers []domain.Router) []domain.Router {
-	var out []domain.Router
-	for _, r := range routers {
-		if !pollable(r) {
-			continue
-		}
-		if r.LastAttemptAt != nil && now.Sub(*r.LastAttemptAt) < s.pollBackoff(r) {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
+// PollOutcome — итог опроса.
+type PollOutcome struct {
+	Router  domain.Router
+	Outcome domain.RouterCheckOutcome
+	Run     domain.CollectRun
+	// Profiles — профили, выполненные в сеансе (конфигурация отключается, если её негде хранить).
+	Profiles domain.PollProfiles
 }
 
-// pollTick — как часто планировщик смотрит список: пятая часть интервала, не больше минуты и не меньше 10 секунд.
-func (s *Service) pollTick() time.Duration {
-	t := s.o.PollInterval / 5
-	if t > time.Minute {
-		t = time.Minute
+// Poll — опрос роутера планировщиком: один SSH-сеанс выполняет все профили, которым подошло время (лёгкий — сбор
+// устройств; тяжёлый — плюс разделы данных; конфигурация — плюс экспорт; в режиме CheckOnly — только проверка связи).
+// Отказ до подключения — ErrNoPassword, ErrPaused, *TooSoonError, ErrCollectInProgress, store.ErrRouterNotFound,
+// *SecretsError; к роутеру тогда ничего не отправлялось и расписание не менялось. Неудача сеанса — не ошибка вызова:
+// итог (расписание, события) записан одной транзакцией. Запись в аудит — только по Who.Quiet == false.
+func (s *Service) Poll(ctx context.Context, who Who, id string, req PollRequest) (PollOutcome, error) {
+	if req.Decide == nil || (!req.CheckOnly && s.o.Poller == nil) {
+		return PollOutcome{}, ErrCollectDisabled
 	}
-	if t < 10*time.Second {
-		t = 10 * time.Second
+	mu := s.lockFor(id)
+	if !mu.TryLock() {
+		return PollOutcome{}, ErrCollectInProgress
 	}
-	return t
-}
+	defer mu.Unlock()
 
-// StartPolling запускает фоновый автоопрос, если он включён. Останавливается вместе с сервисом (Close).
-func (s *Service) StartPolling() {
-	if !s.o.PollEnabled || s.o.PollInterval <= 0 {
-		return
-	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		t := time.NewTicker(s.pollTick())
-		defer t.Stop()
-		for {
-			select {
-			case <-s.ctx.Done():
-				return
-			case now := <-t.C:
-				s.pollOnce(now)
-			}
-		}
-	}()
-	s.o.Logger.InfoContext(s.ctx, "автоопрос роутеров включён",
-		"interval", s.o.PollInterval.String(), "backoff_max", s.o.PollBackoffMax.String())
-}
-
-// pollOnce — один проход планировщика: выбрать должников и проверить их (не больше Concurrency одновременно).
-// Отказы «слишком рано», «уже идёт», пауза и «нет пароля» — штатные пропуски, не ошибки.
-func (s *Service) pollOnce(now time.Time) {
-	routers, err := s.o.Store.ListRoutersForPoll(s.ctx)
+	action := domain.ActionRouterPoll
+	p, err := s.prepare(ctx, who, id, action)
 	if err != nil {
-		s.o.Logger.WarnContext(s.ctx, "автоопрос роутеров: список не получен", "err", err.Error())
-		return
+		return PollOutcome{}, err
 	}
-	due := s.pollDue(now, routers)
-	if len(due) == 0 {
-		s.o.Metrics.Inc(metricPollTicks, "none")
-		return
+	if err := s.acquire(ctx); err != nil {
+		return PollOutcome{}, err
 	}
-	s.o.Metrics.Inc(metricPollTicks, "due")
-	s.o.Logger.DebugContext(s.ctx, "автоопрос роутеров: пора проверять", "routers", len(due))
+	prof := req.Profiles
+	if req.CheckOnly || !s.o.StoreConfig {
+		prof.Config = false
+	}
+	if req.CheckOnly {
+		prof = domain.PollProfiles{}
+	}
+	started := s.o.Now()
+	var (
+		res  routeros.PollResult
+		perr error
+	)
+	if req.CheckOnly {
+		var cres routeros.Result
+		cres, perr = s.o.Checker.Check(ctx, p.target())
+		res.Result = cres
+	} else {
+		res, perr = s.o.Poller.Poll(ctx, p.target(), routeros.PollRequest{Sections: prof.Sections, Config: prof.Config})
+	}
+	s.release()
+	finished := s.o.Now()
 
-	sem := make(chan struct{}, s.o.Concurrency)
-	var wg sync.WaitGroup
-	for _, r := range due {
-		if s.ctx.Err() != nil {
-			break
-		}
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(id string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			who := Who{Actor: domain.ActorSystem, Caller: domain.CallerSystem, RequestID: reqid.New(), Quiet: true}
-			if _, err := s.Check(s.ctx, who, id); err != nil {
-				var tooSoon *TooSoonError
-				switch {
-				case errors.As(err, &tooSoon), errors.Is(err, ErrCheckInProgress),
-					errors.Is(err, ErrPaused), errors.Is(err, ErrNoPassword):
-					// штатные пропуски: роутер занят, на паузе или без пароля
-				default:
-					s.o.Logger.WarnContext(s.ctx, "автоопрос роутеров: проверка не запущена",
-						"router_id", id, "err", err.Error())
-				}
-			}
-		}(r.ID)
+	if req.CheckOnly {
+		return s.finishCheckOnly(ctx, p, id, res.Result, perr, req, finished)
 	}
-	wg.Wait()
+	save, _ := s.buildCollect(res.CollectResult, perr, started, finished)
+	d := req.Decide(save.Outcome)
+	ps := &domain.PollSave{Profiles: prof, NextDue: d.NextDue, Failures: d.Failures, SuppressUnreachable: d.SuppressUnreachable}
+	if res.Config != nil && res.Config.ErrorCode == "" && save.Outcome.OK {
+		ps.Config = &domain.ConfigSave{Reason: domain.ConfigReasonScheduled, Content: res.Config.Text,
+			ROSVersion: res.Info.Version, Keep: s.keep()}
+	}
+	save.Poll = ps
+
+	rec := p.rec
+	rec.Result, rec.Detail = domain.ResultOK, auditDetail(save.Run, save.Snapshot)
+	if save.Run.Result != domain.CollectOK {
+		rec.Result = domain.ResultError
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	router, run, err := s.o.Store.SaveRouterCollect(sctx, id, save, finished, rec)
+	if err != nil {
+		return PollOutcome{}, err
+	}
+	label := run.Result
+	if save.Outcome.ErrorCode != "" {
+		label = save.Outcome.ErrorCode
+	} else if run.Result == domain.CollectFailed && run.ErrorCode != "" {
+		label = run.ErrorCode
+	}
+	s.o.Metrics.Inc(metricPolls, prof.Name(), label)
+	s.o.Logger.InfoContext(ctx, "опрос роутера", "router_id", id, "profile", prof.Name(), "result", label,
+		"clients", run.Clients, "failures", d.Failures)
+	return PollOutcome{Router: router, Outcome: save.Outcome, Run: run, Profiles: prof}, nil
+}
+
+// finishCheckOnly записывает итог опроса «только проверка связи»: тот же итог, что у Check, плюс расписание и события
+// роутера (недоступность, пауза, перезагрузка, версия) одной транзакцией.
+func (s *Service) finishCheckOnly(ctx context.Context, p prepared, id string, res routeros.Result, cerr error,
+	req PollRequest, finished time.Time) (PollOutcome, error) {
+	out := outcome(res, cerr)
+	d := req.Decide(out)
+	rec := p.rec
+	rec.Result, rec.Detail = domain.ResultOK, "ok"
+	if !out.OK {
+		rec.Result, rec.Detail = domain.ResultError, out.ErrorCode
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	router, err := s.o.Store.SaveRouterPollCheck(sctx, id, out, domain.PollSave{NextDue: d.NextDue, Failures: d.Failures,
+		SuppressUnreachable: d.SuppressUnreachable}, finished, rec)
+	if err != nil {
+		return PollOutcome{}, err
+	}
+	s.o.Metrics.Inc(metricChecks, resultLabel(out))
+	s.o.Metrics.Inc(metricPolls, "check", resultLabel(out))
+	s.o.Logger.InfoContext(ctx, "опрос роутера", "router_id", id, "profile", "check", "result", resultLabel(out), "failures", d.Failures)
+	return PollOutcome{Router: router, Outcome: out}, nil
 }

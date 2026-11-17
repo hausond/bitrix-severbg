@@ -232,8 +232,6 @@ func (r Routers) Validate() error {
 		return fmt.Errorf("%s: ожидаются латинские буквы, цифры, «_», «.», «-», до 64 символов", EnvRouterDefaultUser)
 	case r.MinInterval < MinRouterMinInterval:
 		return fmt.Errorf("%s: не меньше %s", EnvRouterMinInterval, MinRouterMinInterval)
-	case r.PollInterval < MinRouterPollInterval:
-		return fmt.Errorf("%s: не меньше %s", EnvRouterPollInterval, MinRouterPollInterval)
 	case r.PollBackoffMax < r.PollInterval:
 		return fmt.Errorf("%s: не меньше %s", EnvRouterPollBackoffMax, EnvRouterPollInterval)
 	case r.PollBackoffMax > MaxRouterPollBackoffMax:

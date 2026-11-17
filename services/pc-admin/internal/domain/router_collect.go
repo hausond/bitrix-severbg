@@ -156,6 +156,13 @@ type RouterClient struct {
 	IsRouterIface   bool
 	FirstSeenAt     time.Time
 	LastCollectedAt time.Time
+	// Present — устройство есть в последнем снимке; GoneAt — когда его впервые не нашлось (только у Present == false).
+	Present bool
+	GoneAt  *time.Time
+	// DHCPHostname и LeaseComment — имя хоста и комментарий аренды по отдельности (только для необязательных колонок
+	// выгрузки; Hostname — название для показа). Пусто, пока хранение имён выключено.
+	DHCPHostname string
+	LeaseComment string
 }
 
 // RouterNeighbor — сосед роутера.
@@ -227,6 +234,21 @@ type RouterCollectSave struct {
 	Snapshot *RouterSnapshot
 	// Sections — разделы данных роутера (шаг 10.19a), если сеанс их собирал: каждый заменяется независимо от остальных.
 	Sections []RouterSectionSave
+	// Poll — итоги опроса планировщиком (шаг 10.18c): расписание и снимок конфигурации; nil — сбор по запросу человека.
+	Poll *PollSave
+}
+
+// PollSave — то, что опрос по расписанию записывает вместе со сбором одной транзакцией.
+type PollSave struct {
+	// Profiles — профили, выполненные в сеансе.
+	Profiles PollProfiles
+	// NextDue и Failures — расписание после этого сеанса (число неудач подряд, 0 после успеха).
+	NextDue  time.Time
+	Failures int
+	// SuppressUnreachable — алерт router_unreachable не создаётся (сетевая проблема на нашей стороне).
+	SuppressUnreachable bool
+	// Config — снимок конфигурации сеанса (reason scheduled); nil — конфигурация не снималась или не получена.
+	Config *ConfigSave
 }
 
 // MergeOptions — параметры объединения.
@@ -374,7 +396,7 @@ func MergeSnapshot(raw RawSnapshot, fresh time.Duration, o MergeOptions) RouterS
 }
 
 func buildClient(a *clientAcc, o MergeOptions) RouterClient {
-	c := RouterClient{MAC: a.mac, IsRouterIface: a.local, FirstSeenAt: o.Now, LastCollectedAt: o.Now}
+	c := RouterClient{MAC: a.mac, IsRouterIface: a.local, FirstSeenAt: o.Now, LastCollectedAt: o.Now, Present: true}
 	for _, s := range clientSourceOrder {
 		if a.sources[s] {
 			c.Sources = append(c.Sources, s)
@@ -386,6 +408,8 @@ func buildClient(a *clientAcc, o MergeOptions) RouterClient {
 		c.DHCPDynamic = a.lease.Dynamic
 		c.LastSeenRouter = a.lease.LastSeenRaw
 		if o.StoreHostnames {
+			c.DHCPHostname = SanitizeRouterText(a.lease.Hostname)
+			c.LeaseComment = SanitizeRouterText(a.lease.Comment)
 			// Название из комментария аренды важнее host-name, который сообщает само устройство.
 			if name := SanitizeRouterText(a.lease.Comment); name != "" {
 				c.Hostname = name

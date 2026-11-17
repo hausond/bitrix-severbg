@@ -32,9 +32,13 @@ const (
 	CodeAccessLoginFailed       problem.Code = "access_login_failed"
 	CodeRestrictLoginFailed     problem.Code = "restrict_login_failed"
 	CodeRouterKeysNotConfigured problem.Code = "router_keys_not_configured"
-	codeWriteRefusedPrefix                   = "write_refused_"
-	entityRouter                             = "router"
-	detailRouterKeyBroken                    = "пароль роутера не расшифровать (нет ключа шифрования, ключ другой или значение повреждено); задайте пароль заново"
+	// Опрос по расписанию и выгрузки (шаг 10.18c).
+	CodePollerHalted       problem.Code = "poller_halted"
+	CodePollerNotHalted    problem.Code = "poller_not_halted"
+	CodeExportTooLarge     problem.Code = "export_too_large"
+	codeWriteRefusedPrefix              = "write_refused_"
+	entityRouter                        = "router"
+	detailRouterKeyBroken               = "пароль роутера не расшифровать (нет ключа шифрования, ключ другой или значение повреждено); задайте пароль заново"
 )
 
 // errImportTooLarge — файл импорта больше предела (413).
@@ -44,18 +48,19 @@ var errImportTooLarge = errors.New("файл импорта больше пре�
 // логинов и паролей.
 func classifyRouter(err error) (spec, bool) {
 	var (
-		soon    *routers.TooSoonError
-		timeout *routers.TimeoutError
-		secrets *routers.SecretsError
-		notConf secretsNotConfiguredError
-		query   *domain.ClientQueryError
-		refusal *domain.WriteRefusal
-		snap    *routeros.SnapshotError
-		verify  *routeros.VerifyError
-		unknown *routeros.UnknownOutcomeError
-		accessV *routers.AccessVerifyError
-		restrV  *routers.RestrictVerifyError
-		rosErr  *routeros.Error
+		soon     *routers.TooSoonError
+		timeout  *routers.TimeoutError
+		secrets  *routers.SecretsError
+		notConf  secretsNotConfiguredError
+		query    *domain.ClientQueryError
+		refusal  *domain.WriteRefusal
+		snap     *routeros.SnapshotError
+		verify   *routeros.VerifyError
+		unknown  *routeros.UnknownOutcomeError
+		accessV  *routers.AccessVerifyError
+		restrV   *routers.RestrictVerifyError
+		rosErr   *routeros.Error
+		tooLarge *errExportTooLarge
 	)
 	conflict := func(code problem.Code, detail string) (spec, bool) {
 		return spec{status: http.StatusConflict, code: code, title: "Конфликт состояния", detail: detail}, true
@@ -139,6 +144,16 @@ func classifyRouter(err error) (spec, bool) {
 			detail: "не задан каталог ключей роутеров (PC_ADMIN_ROUTER_KEY_DIR) или ключ шифрования"}, true
 	case errors.As(err, &rosErr):
 		return routerRosSpec(rosErr.Code), true
+	case errors.Is(err, errPollerHalted):
+		return conflict(CodePollerHalted, "планировщик остановлен предохранителем: сначала снимите остановку (resume)")
+	case errors.Is(err, errPollerNotHalted):
+		return conflict(CodePollerNotHalted, "планировщик не остановлен предохранителем: возобновлять нечего")
+	case errors.Is(err, store.ErrEventNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("router_event"), title: "Событие не найдено",
+			detail: "события с таким номером нет"}, true
+	case errors.As(err, &tooLarge):
+		return spec{status: http.StatusUnprocessableEntity, code: CodeExportTooLarge, title: "Строк в выгрузке слишком много",
+			detail: "строк больше предела выгрузки: сузьте выборку"}, true
 	case errors.Is(err, errImportTooLarge):
 		return spec{status: http.StatusRequestEntityTooLarge, code: problem.CodePayloadTooLarge, title: "Файл слишком большой",
 			detail: "файл импорта роутеров больше 256 КиБ"}, true

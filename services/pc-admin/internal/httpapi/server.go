@@ -92,6 +92,14 @@ type Store interface {
 	GetRouterSection(ctx context.Context, id, section string) (domain.RouterSection, error)
 	ListConfigSnapshots(ctx context.Context, id string) ([]domain.ConfigSnapshot, error)
 	GetConfigSnapshot(ctx context.Context, id string, sid int64) (domain.ConfigSnapshot, error)
+	// Автоопрос роутеров, события и выгрузки (шаг 10.18c).
+	CountRouterClients(ctx context.Context, f store.ClientFilter) (int, error)
+	SetRoutersPoll(ctx context.Context, ids []string, enabled bool, now time.Time, a domain.AuditRecord) (store.PollToggleResult, error)
+	ListEvents(ctx context.Context, f store.EventFilter) ([]domain.RouterEvent, error)
+	CountEvents(ctx context.Context, f store.EventFilter) (int, error)
+	AckEvents(ctx context.Context, ids []int64, by string, now time.Time) (acked, skipped int, err error)
+	AckEvent(ctx context.Context, id int64, by string, now time.Time) (domain.RouterEvent, error)
+	Summary(ctx context.Context) (store.RoutersSummary, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).
@@ -167,8 +175,12 @@ type Options struct {
 	RouterRefreshTimeout time.Duration
 	// RouterConfigKeep — сколько версий конфигурации хранится на роутер (для ответов API); 0 — 20.
 	RouterConfigKeep int
-	Info             Info
-	Auth             *bearer.Authenticator
+	// RouterPoller — планировщик опроса роутеров (шаг 10.18c); nil — состояние «off», команды отвечают 501.
+	RouterPoller RouterPoller
+	// RouterExportMaxRows — предел строк выгрузки CSV; 0 — 100000.
+	RouterExportMaxRows int
+	Info                Info
+	Auth                *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64

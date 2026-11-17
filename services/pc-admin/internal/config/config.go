@@ -138,6 +138,8 @@ type Config struct {
 	OneC OneC
 	// Routers — проверка роутеров MikroTik (шаг 10.18a).
 	Routers Routers
+	// RouterPoll — опрос роутеров по расписанию и журнал событий (шаг 10.18c).
+	RouterPoll RouterPoll
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -192,6 +194,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.Routers, err = LoadRouters(getenv); err != nil {
 		return Config{}, err
 	}
+	if c.RouterPoll, err = LoadRouterPoll(getenv, c.Routers); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -202,6 +207,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.Routers.Guard.Mode() == domain.WriteAll && !c.DeployRole.Role.AllowsLiveAll() {
 		return Config{}, fmt.Errorf("%s=all запрещён на машине с ролью %s (роль — файл %s; all — только reference и production)",
 			EnvRouterWriteMode, c.DeployRole.Role, deployrole.EnvFile)
+	}
+	// Роль известна только здесь: на dev интервал опроса может быть коротким (проверки на поддельных роутерах).
+	if err := c.RouterPoll.Validate(c.Routers.MinInterval, c.DeployRole.Role.AllowsLiveAll()); err != nil {
+		return Config{}, err
 	}
 	return c, nil
 }

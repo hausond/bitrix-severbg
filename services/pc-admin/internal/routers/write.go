@@ -156,6 +156,15 @@ func (s *Service) hooks(id string) routeros.WriteHooks {
 		_, err := s.o.Store.SaveRouterSnapshot(sctx, id, domain.ConfigSave{Reason: domain.ConfigReasonPreChange, Content: text,
 			ROSVersion: info.Version, Keep: s.keep()}, s.o.Now())
 		return err
+	}, PostChange: func(ctx context.Context, text string, info routeros.Info) error {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_, err := s.o.Store.SaveRouterSnapshot(sctx, id, domain.ConfigSave{Reason: domain.ConfigReasonPostChange, Content: text,
+			ROSVersion: info.Version, Keep: s.keep()}, s.o.Now())
+		if err != nil {
+			s.o.Logger.WarnContext(ctx, "снимок конфигурации после записи не сохранён", "router_id", id)
+		}
+		return err
 	}}
 }
 

@@ -105,11 +105,18 @@ func (c *Client) Refresh(ctx context.Context, t Target) (CollectResult, error) {
 }
 
 func (c *Client) collect(ctx context.Context, t Target, withSections bool) (CollectResult, error) {
+	return c.collectWith(ctx, t, withSections, 0, nil)
+}
+
+// collectWith — сеанс сбора; after (если задан) выполняется в том же сеансе после источников и разделов, extra
+// добавляется к сроку сеанса (на работу after).
+func (c *Client) collectWith(ctx context.Context, t Target, withSections bool, extra time.Duration,
+	after func(ctx context.Context, client *ssh.Client, out *CollectResult)) (CollectResult, error) {
 	timeout, budget := c.cfg.CollectTimeout, c.cfg.CollectMaxOutput
 	if withSections {
 		timeout, budget = c.cfg.RefreshTimeout, c.cfg.RefreshMaxOutput
 	}
-	sctx, cancel := context.WithTimeout(ctx, timeout)
+	sctx, cancel := context.WithTimeout(ctx, timeout+extra)
 	defer cancel()
 
 	var out CollectResult
@@ -154,6 +161,9 @@ func (c *Client) collect(ctx context.Context, t Target, withSections bool) (Coll
 	}
 	if withSections {
 		out.Sections = c.collectSections(sctx, client, &budget)
+	}
+	if after != nil {
+		after(sctx, client, &out)
 	}
 	return out, nil
 }

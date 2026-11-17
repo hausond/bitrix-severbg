@@ -3130,6 +3130,7 @@ paths:
         - $ref: "#/components/parameters/ClientQuery"
         - $ref: "#/components/parameters/ClientSource"
         - $ref: "#/components/parameters/ClientActive"
+        - $ref: "#/components/parameters/ClientPresent"
         - name: interface
           in: query
           description: Только устройства на этом интерфейсе (точное совпадение).
@@ -3643,6 +3644,7 @@ paths:
             format: uuid
         - $ref: "#/components/parameters/ClientSource"
         - $ref: "#/components/parameters/ClientActive"
+        - $ref: "#/components/parameters/ClientPresent"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
       responses:
@@ -3661,6 +3663,550 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "422":
           $ref: "#/components/responses/ClientQueryRejected"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/summary:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: getRoutersSummary
+      summary: Сводка по роутерам и опросу (шаг 10.18c)
+      description: |
+        Число роутеров по состояниям (`ok`, `unreachable`, `paused`, `no_password`, `unchecked`) и отдельно — сколько не
+        опрашивается по расписанию; число открытых событий и неподтверждённых событий по важности; состояние планировщика
+        (`off`, `running`, `halted` с причиной); время последнего цикла. Идентификаторов роутеров и данных устройств в
+        ответе нет.
+      responses:
+        "200":
+          description: Сводка.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutersSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/poller:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: getRoutersPoller
+      summary: Состояние планировщика опроса роутеров
+      description: |
+        `status`: `off` (опрос выключен настройкой или командой `disable`), `running` или `halted` — общий
+        предохранитель остановил автоматические подключения (`halted_reason`), снять может только человек командой
+        `POST /v1/routers/poller/resume`. Настройки (интервалы профилей, джиттер, предохранитель) — только значения,
+        без данных роутеров.
+      responses:
+        "200":
+          description: Состояние планировщика.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterPoller"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/poller/resume:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: resumeRoutersPoller
+      summary: Возобновить опрос после остановки предохранителем
+      description: |
+        Только из состояния `halted`; иначе `409 poller_not_halted`. Снимает остановку и пишет событие
+        `scheduler_resumed`. Роль проверяет панель (только `admin`). Аудит `router_poller_resume`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Опрос возобновлён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterPoller"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/poller/enable:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: enableRoutersPoller
+      summary: Включить планировщик опроса до перезапуска
+      description: |
+        Рантайм-переключатель: не переживает перезапуск сервиса (стартовое состояние задаёт
+        `PC_ADMIN_ROUTER_POLL_ENABLED`). Из состояния `halted` — `409 poller_halted` (сначала `resume`). Роль проверяет
+        панель (только `admin`). Аудит `router_poller_enable`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Планировщик включён.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterPoller"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/poller/disable:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: disableRoutersPoller
+      summary: Выключить планировщик опроса до перезапуска
+      description: |
+        Рантайм-переключатель: автоматические подключения прекращаются сразу (текущий опрос роутера доводится до конца),
+        после перезапуска состояние снова задаёт `PC_ADMIN_ROUTER_POLL_ENABLED`. Роль проверяет панель (только `admin`).
+        Аудит `router_poller_disable`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Планировщик выключен.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterPoller"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/poll/enable:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: enableRoutersPolling
+      summary: Включить опрос по расписанию у роутеров (пачка до 50)
+      description: |
+        Включает `poll_enabled` у перечисленных роутеров. Требует `confirm=true`: роутер будет подключаться по SSH каждые
+        `PC_ADMIN_ROUTER_POLL_INTERVAL`, в журнале роутера останутся записи о входах. Первый опрос включённого роутера
+        запоминает состояние как исходное и событий не порождает. Роутеры без пароля пропускаются (`skipped_no_password`).
+        Аудит `router_poll_enable` (число роутеров).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterPollToggle"
+      responses:
+        "200":
+          description: Итог.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterPollToggleResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/poll/disable:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: disableRoutersPolling
+      summary: Выключить опрос по расписанию у роутеров (пачка до 50)
+      description: |
+        Выключает `poll_enabled` у перечисленных роутеров; открытые события роутера остаются. Аудит `router_poll_disable`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterPollToggle"
+      responses:
+        "200":
+          description: Итог.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterPollToggleResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "409":
+          $ref: "#/components/responses/RouterConflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/router-events:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: listRouterEvents
+      summary: Журнал событий роутеров
+      description: |
+        События от новых к старым. Содержат MAC, IP и интерфейс устройства (данные о сети заказчика) — только ролям
+        `admin` и `pc_admin`. Имя хоста и комментарий устройства в событиях не хранятся. `open=true` — только открытые (для
+        событий-состояний — пока условие действует, для остальных — пока не подтверждены); `acked=false` — только
+        неподтверждённые. Курсор — по номеру события.
+      parameters:
+        - name: router_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/RouterEventKind"
+        - name: severity
+          in: query
+          schema:
+            $ref: "#/components/schemas/RouterEventSeverity"
+        - name: open
+          in: query
+          schema:
+            type: boolean
+        - name: acked
+          in: query
+          schema:
+            type: boolean
+        - name: from
+          in: query
+          description: Не раньше этого времени (RFC 3339).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Не позже этого времени (RFC 3339).
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Страница событий.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterEventList"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/router-events/ack:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [routers]
+      operationId: ackRouterEventsBatch
+      summary: Подтвердить несколько событий (до 200)
+      description: |
+        Подтверждает перечисленные события от имени `X-Actor`. Уже подтверждённые и неизвестные номера пропускаются. Аудит
+        `router_event_ack` (число событий).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouterEventAckBatch"
+      responses:
+        "200":
+          description: Итог.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterEventAckResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/router-events/{event_id}/ack:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - name: event_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    post:
+      tags: [routers]
+      operationId: ackRouterEvent
+      summary: Подтвердить событие
+      description: |
+        Подтверждение ставит `ack_at` и `ack_by` (из `X-Actor`); событие-разовое после подтверждения закрывается (`open=false`).
+        Повторное подтверждение ничего не меняет. Аудит `router_event_ack` (номер события).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          description: Событие после подтверждения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouterEvent"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterEventNotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/router-events/export.csv:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: exportRouterEventsCsv
+      summary: Выгрузка событий роутеров в CSV
+      description: |
+        Те же фильтры, что у списка событий. Формат — раздел «Выгрузка CSV» в описании сервиса (UTF-8 с BOM, разделитель
+        `;`, защита от формульной инъекции, потоковая запись). Строк больше `PC_ADMIN_ROUTER_EXPORT_MAX_ROWS` —
+        `422 export_too_large`, файл не отдаётся. Имя файла — `router-events-<дата>.csv`. Аудит `router_export` (вид, число строк).
+      parameters:
+        - name: router_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/RouterEventKind"
+        - name: severity
+          in: query
+          schema:
+            $ref: "#/components/schemas/RouterEventSeverity"
+        - name: open
+          in: query
+          schema:
+            type: boolean
+        - name: acked
+          in: query
+          schema:
+            type: boolean
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          $ref: "#/components/responses/CsvFile"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ExportTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/export.csv:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: exportRoutersCsv
+      summary: Выгрузка реестра роутеров в CSV
+      description: |
+        Колонки: название объекта, состояние, версия RouterOS, последняя удачная проверка, опрос включён, число устройств,
+        активных устройств. Адреса, логины и пароли не выгружаются. Формат и защиты — как у остальных выгрузок. Имя файла —
+        `routers-<дата>.csv`. Аудит `router_export`.
+      parameters:
+        - name: state
+          in: query
+          schema:
+            $ref: "#/components/schemas/RouterState"
+        - name: q
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          $ref: "#/components/responses/CsvFile"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ExportTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/router-clients/export.csv:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [routers]
+      operationId: exportRouterClientsCsv
+      summary: Выгрузка устройств всех роутеров в CSV
+      description: |
+        Те же фильтры, что у сквозного поиска устройств (`q` необязателен). Колонки: объект (название роутера), MAC, IP,
+        интерфейс, источники, активно, присутствует, впервые у нас, последний раз по роутеру. Необязательные колонки —
+        `include_hostname=true` (имя хоста из DHCP) и `include_comment=true` (комментарий аренды): это возможные персональные
+        данные, по умолчанию выключены. Имя файла — `router-clients-<дата>.csv`. Аудит `router_export` (какие необязательные
+        колонки включены, без значений).
+      parameters:
+        - $ref: "#/components/parameters/ClientQueryOptional"
+        - name: router_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/ClientSource"
+        - $ref: "#/components/parameters/ClientActive"
+        - $ref: "#/components/parameters/ClientPresent"
+        - $ref: "#/components/parameters/IncludeHostname"
+        - $ref: "#/components/parameters/IncludeComment"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          $ref: "#/components/responses/CsvFile"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ExportTooLarge"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/routers/{router_id}/clients/export.csv:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+      - $ref: "#/components/parameters/RouterID"
+    get:
+      tags: [routers]
+      operationId: exportRouterClientsOfRouterCsv
+      summary: Выгрузка устройств одного роутера в CSV
+      description: |
+        Те же фильтры, что у списка устройств роутера. Колонки, необязательные колонки, формат и защиты — как у
+        `GET /v1/router-clients/export.csv`. Имя файла — `router-clients-<дата>.csv` (без названия роутера).
+      parameters:
+        - $ref: "#/components/parameters/ClientQueryOptional"
+        - $ref: "#/components/parameters/ClientSource"
+        - $ref: "#/components/parameters/ClientActive"
+        - $ref: "#/components/parameters/ClientPresent"
+        - name: interface
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
+        - name: include_router_interfaces
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/IncludeHostname"
+        - $ref: "#/components/parameters/IncludeComment"
+        - $ref: "#/components/parameters/Actor"
+      responses:
+        "200":
+          $ref: "#/components/responses/CsvFile"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/RouterNotFound"
+        "422":
+          $ref: "#/components/responses/ExportTooLarge"
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -4482,6 +5028,42 @@ components:
       description: Только активные (`true`) или только неактивные (`false`). Правило активности — эвристическое (см. описание схемы `RouterClient`).
       schema:
         type: boolean
+    ClientPresent:
+      name: present
+      in: query
+      required: false
+      description: |
+        `true` (по умолчанию) — только устройства, которые есть в последнем снимке; `false` — только пропавшие (хранятся
+        `PC_ADMIN_ROUTER_CLIENT_KEEP` после последнего присутствия); `any` — все.
+      schema:
+        type: string
+        enum: ["true", "false", any]
+        default: "true"
+    ClientQueryOptional:
+      name: q
+      in: query
+      required: false
+      description: Поиск, как в списке устройств (фрагмент MAC от 4 символов, начало IP или часть имени от 3 символов).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    IncludeHostname:
+      name: include_hostname
+      in: query
+      required: false
+      description: Добавить в выгрузку колонку «имя хоста» (возможные персональные данные; по умолчанию выключена).
+      schema:
+        type: boolean
+        default: false
+    IncludeComment:
+      name: include_comment
+      in: query
+      required: false
+      description: Добавить в выгрузку колонку «комментарий» аренды DHCP (возможные персональные данные; по умолчанию выключена).
+      schema:
+        type: boolean
+        default: false
 
   headers:
     RequestID:
@@ -4675,6 +5257,42 @@ components:
             detail: "состояние ПК появится на этапе а"
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
 
+    RouterEventNotFound:
+      description: Событие не найдено (`router_event_not_found`).
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    ExportTooLarge:
+      description: |
+        Строк больше `PC_ADMIN_ROUTER_EXPORT_MAX_ROWS` (`export_too_large`): сузьте выборку, файл не формируется.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    CsvFile:
+      description: |
+        Файл CSV вложением: UTF-8 с BOM, разделитель `;`, строки заканчиваются `\r\n`. Ячейки, начинающиеся с `=`, `+`, `-`, `@`,
+        табуляции или перевода строки, дополняются префиксом `'` (защита от формульной инъекции в Excel). Файл пишется
+        потоком, без буферизации целиком.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/RequestID"
+        Content-Disposition:
+          description: Вложение с безопасным именем файла (без адреса и названия роутера).
+          schema:
+            type: string
+      content:
+        text/csv:
+          schema:
+            type: string
+            format: binary
     RouterNotFound:
       description: Роутер не найден (`router_not_found`).
       headers:
@@ -4701,7 +5319,9 @@ components:
         правило уже есть иначе), `not_configured` (нечего подтверждать или
         не заданы источники), `source_unknown` (не определён адрес, с которого сервис подключён), `source_not_allowed`
         (этого адреса нет в `PC_ADMIN_ROUTER_SOURCE_ADDRS`), `revert_pending` (ограничение SSH уже ждёт подтверждения),
-        `revert_happened` (таймер отката уже сработал), `already_installed` (доступ по ключу уже установлен).
+        `revert_happened` (таймер отката уже сработал), `already_installed` (доступ по ключу уже установлен). Опрос по
+        расписанию (шаг 10.21): `poller_halted` (планировщик остановлен предохранителем — сначала `resume`),
+        `poller_not_halted` (возобновлять нечего).
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestID"
@@ -6985,7 +7605,7 @@ components:
         host_key_fingerprint, host_key_pending, last_attempt_at, last_ok_at, last_error_code, last_error_detail, identity,
         board_name, model, ros_version, uptime_seconds, clients_count, active_clients_count, neighbors_count,
         last_collected_at, collect_result, read_only, access_mode, access_fingerprint, restrict_ssh, restrict_until,
-        created_at, updated_at]
+        poll_enabled, last_polled_at, next_due_at, poll_error_code, created_at, updated_at]
       properties:
         id:
           type: string
@@ -7097,12 +7717,240 @@ components:
           x-go-type: "*string"
           format: date-time
           description: До какого времени роутер сам вернёт прежний адрес SSH, пока `restrict_ssh=pending`.
+        poll_enabled:
+          type: boolean
+          description: |
+            Роутер опрашивается по расписанию (шаги 10.18c, 10.21). По умолчанию `true`: автоопрос с самого начала
+            опрашивает все роутеры, которые можно опрашивать (не на паузе, с учётными данными); выключает человек (`PATCH`
+            или пачка `POST /v1/routers/poll/disable`). Опрос идёт, только пока работает планировщик (`status=running`).
+        last_polled_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда планировщик последний раз подключался к роутеру (любой результат).
+        next_due_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда роутер опросят в следующий раз (`null` — опрос выключен).
+        poll_error_code:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Код ошибки последнего опроса планировщиком; `null` — последний опрос удался или опросов не было.
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    RouterPollerStatus:
+      type: string
+      enum: [off, running, halted]
+      description: |
+        `off` — планировщик не работает (выключен настройкой или командой); `running`; `halted` — предохранитель остановил
+        автоматические подключения (снять может только человек).
+    RouterPoller:
+      type: object
+      required: [status, halted_reason, halted_at, env_enabled, runtime_enabled, collect, network_issue, last_cycle_at, polling_routers,
+        light_interval_seconds, sections_interval_seconds, config_interval_seconds, max_backoff_seconds, breaker_window_seconds, breaker_threshold]
+      properties:
+        status:
+          $ref: "#/components/schemas/RouterPollerStatus"
+        halted_reason:
+          type: [string, "null"]
+          x-go-type: "*string"
+          description: Причина остановки (`auth_failed_breaker`); только при `halted`.
+        halted_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        env_enabled:
+          type: boolean
+          description: Что задано при запуске (`PC_ADMIN_ROUTER_POLL_ENABLED`).
+        runtime_enabled:
+          type: boolean
+          description: Рантайм-переключатель (команды `enable`/`disable`; не переживает перезапуск).
+        network_issue:
+          type: boolean
+          description: |
+            Сетевая проблема на нашей стороне: за последний цикл не ответили по сети (`timeout`, `refused`) не меньше половины
+            опрошенных роутеров. Пока она есть, backoff роутеров не растёт и событий `router_unreachable` нет.
+        last_cycle_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда планировщик последний раз брал роутеры в опрос.
+        collect:
+          type: boolean
+          description: |
+            Что делает лёгкий профиль (`PC_ADMIN_ROUTER_POLL_COLLECT`). `false` — только проверка связи (одна проверка на
+            роутер за интервал; события — недоступность, пауза, перезагрузка, версия); `true` — ещё клиенты и соседи, а
+            тяжёлый профиль (разделы) и снимок конфигурации выполняются по своим интервалам.
+        polling_routers:
+          type: integer
+          minimum: 0
+          description: Сколько роутеров с включённым опросом.
+        light_interval_seconds:
+          type: integer
+        sections_interval_seconds:
+          type: integer
+        config_interval_seconds:
+          type: integer
+        max_backoff_seconds:
+          type: integer
+          description: "Пауза после неудачной попытки (`PC_ADMIN_ROUTER_POLL_BACKOFF_MAX`) — сразу она, без наращивания."
+        breaker_window_seconds:
+          type: integer
+        breaker_threshold:
+          type: integer
+    RouterSummaryStates:
+      type: object
+      required: [total, ok, unreachable, paused, no_password, unchecked, not_polled]
+      properties:
+        total:
+          type: integer
+        ok:
+          type: integer
+        unreachable:
+          type: integer
+        paused:
+          type: integer
+        no_password:
+          type: integer
+        unchecked:
+          type: integer
+        not_polled:
+          type: integer
+          description: Роутеры, у которых опрос по расписанию не включён (пересекается с остальными счётчиками).
+    RouterSummarySeverity:
+      type: object
+      required: [critical, warn, info]
+      properties:
+        critical:
+          type: integer
+        warn:
+          type: integer
+        info:
+          type: integer
+    RoutersSummary:
+      type: object
+      required: [routers, open_events, unacked_events, poller]
+      properties:
+        routers:
+          $ref: "#/components/schemas/RouterSummaryStates"
+        open_events:
+          $ref: "#/components/schemas/RouterSummarySeverity"
+        unacked_events:
+          $ref: "#/components/schemas/RouterSummarySeverity"
+        poller:
+          $ref: "#/components/schemas/RouterPoller"
+    RouterPollToggle:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            format: uuid
+        confirm:
+          type: boolean
+          description: Обязателен (`true`) при включении опроса — подтверждение, что роутеры будут подключаться по SSH по расписанию.
+    RouterPollToggleResult:
+      type: object
+      required: [changed, unchanged, skipped_no_password]
+      properties:
+        changed:
+          type: integer
+        unchanged:
+          type: integer
+        skipped_no_password:
+          type: integer
+    RouterEventKind:
+      type: string
+      enum: [device_appeared, device_gone, device_ip_changed, device_port_changed, router_unreachable, router_recovered,
+        router_paused, router_rebooted, router_version_changed, router_config_changed, router_service_exposed,
+        scheduler_halted, scheduler_resumed, network_issue]
+    RouterEventSeverity:
+      type: string
+      enum: [info, warn, critical]
+    RouterEvent:
+      type: object
+      required: [id, at, router_id, router_name, kind, severity, mac, ip, interface, details, open, ack_at, ack_by]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        router_id:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: uuid
+          description: Роутер события; `null` у системных событий (`scheduler_*`, `network_issue`).
+        router_name:
+          type: [string, "null"]
+          x-go-type: "*string"
+        kind:
+          $ref: "#/components/schemas/RouterEventKind"
+        severity:
+          $ref: "#/components/schemas/RouterEventSeverity"
+        mac:
+          type: [string, "null"]
+          x-go-type: "*string"
+        ip:
+          type: [string, "null"]
+          x-go-type: "*string"
+        interface:
+          type: [string, "null"]
+          x-go-type: "*string"
+        details:
+          type: object
+          additionalProperties:
+            type: string
+          description: Короткие поля без персональных данных (прежний IP, причина паузы, сервис, версии); имени хоста и комментария нет.
+        open:
+          type: boolean
+        ack_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+        ack_by:
+          type: [string, "null"]
+          x-go-type: "*string"
+    RouterEventList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouterEvent"
+        next_cursor:
+          type: string
+    RouterEventAckBatch:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+    RouterEventAckResult:
+      type: object
+      required: [acked, skipped]
+      properties:
+        acked:
+          type: integer
+        skipped:
+          type: integer
     RouterDhcpLeaseRequest:
       type: object
       required: [action]
@@ -7453,6 +8301,11 @@ components:
         read_only:
           type: boolean
           description: "`false` — разрешить запись на этот роутер (при включённом режиме записи); `true` — защитить."
+        poll_enabled:
+          type: boolean
+          description: |
+            Включить или выключить опрос роутера по расписанию (шаг 10.18c). Включение без пароля у роутера — `409 router_no_password`.
+            Одно поле `poll_enabled` в запросе не требует остальных; аудит `router_poll_enable` / `router_poll_disable`.
     RouterCredentials:
       type: object
       required: [password]
@@ -7941,7 +8794,7 @@ components:
         не failed/incomplete/invalid; MAC виден в хостах моста и это не собственный интерфейс роутера; DHCP-аренда
         `bound`, а `last-seen` свежее `PC_ADMIN_ROUTER_ACTIVE_WINDOW` (15 минут по умолчанию).
       required: [mac, lease_address, arp_address, ip_mismatch, hostname, dhcp_status, dhcp_dynamic, arp_status, interface,
-        vid, sources, active, last_seen_router, is_router_interface, first_seen_at, last_collected_at]
+        vid, sources, active, last_seen_router, is_router_interface, first_seen_at, last_collected_at, present, gone_at]
       properties:
         mac:
           type: string
@@ -7998,6 +8851,15 @@ components:
         last_collected_at:
           type: string
           format: date-time
+          description: Когда устройство в последний раз было в снимке роутера (у пропавшего — время последнего присутствия).
+        present:
+          type: boolean
+          description: Устройство есть в последнем снимке. `false` — пропало, хранится `PC_ADMIN_ROUTER_CLIENT_KEEP` после последнего присутствия.
+        gone_at:
+          type: [string, "null"]
+          x-go-type: "*string"
+          format: date-time
+          description: Когда устройство впервые не нашлось в снимке (только у `present=false`).
     RouterClientList:
       type: object
       required: [items]
