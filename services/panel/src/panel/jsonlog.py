@@ -17,7 +17,7 @@ import uuid
 from typing import Any, TextIO
 
 SERVICE_NAME = "panel"
-SERVICE_VERSION = "1.7"
+SERVICE_VERSION = "1.8"
 
 # Контекстная переменная для сквозной передачи request_id между вызовами в потоке
 _CURRENT_REQUEST_ID: contextvars.ContextVar[str] = contextvars.ContextVar("current_request_id", default="")
