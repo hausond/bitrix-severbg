@@ -2257,3 +2257,300 @@ def router_confirm_ssh(router_id: str, req: Request, session: AdminSession, pc: 
         f"/v1/routers/{rid}/access/restrict-ssh/confirm",
         idempotency_action="router-restrict-confirm",
     )
+
+
+# --- обслуживание роутеров (шаг 10.22): бэкапы, перезагрузка, обновление RouterOS и прошивки -------------------------
+# Права: проверка обновлений, создание бэкапа, список бэкапов, сводка и состояние — pc_admin и admin; всё остальное
+# (права обслуживания, перезагрузка, обновление RouterOS и прошивки, утверждение версии, скачивание и удаление бэкапа) —
+# только admin. Слово подтверждения (название объекта) панель не проверяет и не пишет в аудит: сверку делает pc-admin,
+# в аудит панели идут действие, id роутера и итог. Тело бинарного бэкапа отдаётся потоком и нигде не журналируется.
+MAINT_TIMEOUT = SLOW_TIMEOUT + 450.0
+MAINT_ACCESS_WORD = "maintenance"
+_BACKUP_NAME = re.compile(r'^attachment; filename="pcadmin-\d{8}-\d{6}-\d{1,12}\.backup"$')
+
+
+class RouterMaintenanceBody(BaseModel):
+    """Тяжёлая операция: слово подтверждения — название объекта (вводится вручную) и подтверждение запасного доступа.
+    Сверку названия делает pc-admin: источник истины — он."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: str = Field(max_length=300)
+    fallback_access: StrictBool
+
+
+class RouterMaintenanceAccessBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enable: StrictBool
+    confirm: str = Field(max_length=40)
+    dry_run: StrictBool = False
+
+
+class ApprovedVersionBody(BaseModel):
+    """Разрешённая версия линейки. Шаблон версии и совпадение линейки проверяет pc-admin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(max_length=16)
+
+
+def _maint_write(
+    action: str,
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+    rid: str,
+    path: str,
+    *,
+    idempotency_action: str,
+    payload: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    verb: str = "",
+    method: str = "POST",
+) -> Any:
+    """Действие обслуживания через pc-admin. В аудит панели: действие, итог и код отказа — без значений запроса."""
+    kwargs: dict[str, Any] = {"idempotency_action": idempotency_action, "timeout": MAINT_TIMEOUT}
+    if payload is not None:
+        kwargs["json"] = payload
+    if params is not None:
+        kwargs["params"] = params
+    prefix = f"{verb}; " if verb else ""
+    try:
+        answer = _call(pc, session, method, path, **kwargs)
+    except APIProblem as exc:
+        _audit(store, session, req, action, rid, f"{prefix}отказ {exc.code}")
+        raise
+    status = answer.get("status", "") if isinstance(answer, dict) else ""
+    if isinstance(answer, dict) and isinstance(answer.get("operation"), dict):
+        status = f"{status}; операция {answer['operation'].get('id', '')}"
+    _audit(store, session, req, action, rid, f"{prefix}итог {status}".rstrip())
+    return answer
+
+
+@router.get("/routers/updates/status")
+def routers_updates_status(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/routers/updates/status")
+
+
+@router.put("/routers/updates/approved/{major}")
+def set_router_approved_version(
+    major: int, body: ApprovedVersionBody, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> Any:
+    if major not in (6, 7):
+        raise APIProblem(400, "validation_failed", "Неверный запрос", "major: ожидается линейка 6 или 7")
+    return _maint_write(
+        "pcadmin_router_update_approve",
+        req,
+        session,
+        pc,
+        store,
+        f"major-{major}",
+        f"/v1/routers/updates/approved/{major}",
+        idempotency_action="router-update-approve",
+        payload=body.model_dump(),
+        method="PUT",
+    )
+
+
+@router.get("/routers/{router_id}/maintenance")
+def get_router_maintenance(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/maintenance")
+
+
+@router.post("/routers/{router_id}/updates/check")
+def check_router_updates(router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    rid = _router_id(router_id)
+    return _maint_write(
+        "pcadmin_router_update_check",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/updates/check",
+        idempotency_action="router-update-check",
+    )
+
+
+@router.post("/routers/{router_id}/access/maintenance")
+def router_maintenance_access(
+    router_id: str, body: RouterMaintenanceAccessBody, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    if body.confirm != MAINT_ACCESS_WORD:
+        raise APIProblem(400, "validation_failed", "Неверный запрос", f"confirm: ожидается слово {MAINT_ACCESS_WORD}")
+    return _maint_write(
+        "pcadmin_router_maintenance_access",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/access/maintenance",
+        idempotency_action="router-maintenance-access",
+        payload=body.model_dump(),
+        verb=("включить" if body.enable else "выключить") + _dry(body.dry_run),
+    )
+
+
+@router.get("/routers/{router_id}/backups")
+def list_router_backups(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/backups")
+
+
+@router.post("/routers/{router_id}/backups")
+def create_router_backup(
+    router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep, dry_run: bool = False
+) -> Any:
+    rid = _router_id(router_id)
+    return _maint_write(
+        "pcadmin_router_backup_create",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/backups",
+        idempotency_action="router-backup-create",
+        params={"dry_run": "true"} if dry_run else None,
+        verb=_dry(dry_run).lstrip("; "),
+    )
+
+
+@router.delete("/routers/{router_id}/backups/{backup_id}", status_code=204)
+def delete_router_backup(
+    router_id: str, backup_id: int, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> Response:
+    rid = _router_id(router_id)
+    bid = max(backup_id, 0)
+    try:
+        _call(pc, session, "DELETE", f"/v1/routers/{rid}/backups/{bid}")
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_router_backup_delete", rid, f"отказ {exc.code}")
+        raise
+    _audit(store, session, req, "pcadmin_router_backup_delete", rid, f"бэкап {bid}")
+    return Response(status_code=204)
+
+
+@router.get("/routers/{router_id}/backups/{backup_id}/download")
+def download_router_backup(
+    router_id: str, backup_id: int, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> StreamingResponse:
+    """Бинарный бэкап потоком: тело не буферизуется и не журналируется (в нём пароли и ключи роутера). Аудит — до
+    первого байта (ошибка pc-admin приходит до тела)."""
+    rid = _router_id(router_id)
+    bid = max(backup_id, 0)
+    try:
+        stream = pc.open_stream(
+            "GET",
+            f"/v1/routers/{rid}/backups/{bid}/download",
+            actor=session.user_login,
+            request_id=get_current_request_id(),
+            timeout=SLOW_TIMEOUT + 110.0,
+        )
+    except PcAdminError as exc:
+        _audit(store, session, req, "pcadmin_router_backup_download", rid, f"отказ {exc.code}")
+        headers = {"Retry-After": exc.retry_after} if exc.retry_after else None
+        raise APIProblem(exc.status, exc.code, exc.title, exc.detail, headers) from None
+    _audit(store, session, req, "pcadmin_router_backup_download", rid, f"бэкап {bid}")
+    disposition = stream.headers.get("content-disposition", "")
+    if not _BACKUP_NAME.match(disposition):
+        disposition = 'attachment; filename="pcadmin-backup.backup"'
+    return StreamingResponse(
+        stream.iter_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
+    )
+
+
+def _heavy(
+    action: str,
+    path: str,
+    idempotency_action: str,
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+    dry_run: bool,
+) -> Any:
+    rid = _router_id(router_id)
+    return _maint_write(
+        action,
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}{path}",
+        idempotency_action=idempotency_action,
+        payload=body.model_dump(),
+        params={"dry_run": "true"} if dry_run else None,
+        verb=_dry(dry_run).lstrip("; "),
+    )
+
+
+@router.post("/routers/{router_id}/reboot", status_code=202)
+def reboot_router(
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: AdminSession,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = False,
+) -> Any:
+    return _heavy(
+        "pcadmin_router_reboot", "/reboot", "router-reboot", router_id, body, req, session, pc, store, dry_run
+    )
+
+
+@router.post("/routers/{router_id}/updates/install", status_code=202)
+def install_router_update(
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: AdminSession,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = False,
+) -> Any:
+    return _heavy(
+        "pcadmin_router_update_install",
+        "/updates/install",
+        "router-update-install",
+        router_id,
+        body,
+        req,
+        session,
+        pc,
+        store,
+        dry_run,
+    )
+
+
+@router.post("/routers/{router_id}/updates/firmware", status_code=202)
+def upgrade_router_firmware(
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: AdminSession,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = False,
+) -> Any:
+    return _heavy(
+        "pcadmin_router_update_firmware",
+        "/updates/firmware",
+        "router-update-firmware",
+        router_id,
+        body,
+        req,
+        session,
+        pc,
+        store,
+        dry_run,
+    )

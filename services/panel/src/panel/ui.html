@@ -1817,6 +1817,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <button class="sec sm" id="pc-rt-check-sel" onclick="rtCheckSelected()">Проверить выбранные</button>
         <button class="sec sm" id="pc-rt-collect-sel">Собрать с выбранных</button>
         <button class="sec sm" id="pc-rt-refresh-sel" title="Устройства и разделы данных (как в Winbox), только чтение">Обновить данные у выбранных</button>
+        <button class="sec sm" onclick="mtFleetOpen()" title="Версии RouterOS по парку, разрешённые версии, обслуживание роутеров">Обслуживание</button>
         <button class="sec sm" id="pc-rt-install-sel" title="Запись на роутеры: пользователь pcadmin и вход по ключу (до 10, по одному)">Установить доступ по ключу</button>
         <button class="sec sm" id="pc-rp-on-sel" title="Роутеры начнут подключаться по SSH по расписанию (только чтение)">Включить опрос у выбранных</button>
         <button class="sec sm" id="pc-rp-off-sel">Выключить опрос у выбранных</button>
@@ -4952,13 +4953,14 @@ const RP_KIND={
   router_version_changed:'Сменилась версия RouterOS',
   router_config_changed:'Конфигурация изменилась вне панели',
   router_service_exposed:'Открыта служба на роутере',
+  router_maintenance_attention:'Роутер ожидает осмотра после обслуживания',
   scheduler_halted:'Опрос остановлен предохранителем',
   scheduler_resumed:'Опрос возобновлён',
   network_issue:'Сетевая проблема на нашей стороне'
 };
 const RP_SEV={critical:['b-err','критично'],warn:['b-rev','внимание'],info:['b-mut','сведения']};
 const RP_DETAIL={old_ip:'прежний IP',old_interface:'прежний порт',reason:'причина',code:'код',service:'служба',old:'было',new:'стало',
-  uptime_seconds:'работает, с',routers:'роутеров',window_seconds:'окно, с'};
+  uptime_seconds:'работает, с',op:'операция',state:'итог',expected:'ожидаемое',routers:'роутеров',window_seconds:'окно, с'};
 const RP_POLLER={off:'выключен',running:'работает',halted:'остановлен'};
 let RP_READY=false;
 let RP_CURSOR='';
@@ -5758,7 +5760,7 @@ function rtDevInit(){
 /* ---- карточка роутера «как в Winbox» (шаг 10.19a): разделы данных, журнал, конфигурация; только чтение ----
    Всё, что пришло от роутера (имена, адреса, строки журнала, текст конфигурации), выводится через textContent. */
 const RC_TABS=[['overview','Обзор'],['interfaces','Интерфейсы'],['addr','Адреса и маршруты'],['dhcp','DHCP'],
-  ['firewall','Firewall'],['queues','Очереди'],['svc','Сервисы и пользователи'],['log','Журнал'],['config','Конфиг'],['write','Запись']];
+  ['firewall','Firewall'],['queues','Очереди'],['svc','Сервисы и пользователи'],['log','Журнал'],['config','Конфиг'],['maint','Обслуживание'],['write','Запись']];
 const RC_SEC_STATE={ok:['b-ok','актуально'],stale:['b-rev','устарело'],failed:['b-err','нет данных']};
 const RC_CMD_ERR={command_failed:'роутер отклонил команду',output_too_large:'слишком большой ответ',timeout:'нет ответа (таймаут)',
   secrets_unavailable:RT_NOKEY};
@@ -5913,6 +5915,7 @@ const RC_VIEWS={
       ['last-logged-in','Последний вход'],['address','Разрешённые адреса']]]]}]),
   log:seq=>rcViewLog(seq),
   config:seq=>rcViewConfig(seq),
+  maint:seq=>rcViewMaint(seq),
   write:seq=>rcViewWrite(seq)
 };
 
@@ -5949,7 +5952,7 @@ function rcOpen(r){
     <div class="toolbar" id="rc-tabs"></div>
     <div class="hint" id="rc-note" style="display:none"></div>
     <div id="rc-body"></div>
-    <div class="hint" data-no-collapse="1">На всех вкладках, кроме «Запись», на роутере ничего не меняется. Данные разделов хранятся в базе pc-admin; журнал не хранится вообще, конфигурация хранится шифрованной. Комментарии объектов и пользователей показываются, только если их чтение включено в настройке сервиса; комментарии аренд DHCP, ARP, Wi-Fi и пользователей не читаются никогда.</div>`,true);
+    <div class="hint" data-no-collapse="1">На всех вкладках, кроме «Обслуживание» и «Запись», на роутере ничего не меняется. Данные разделов хранятся в базе pc-admin; журнал не хранится вообще, конфигурация хранится шифрованной. Комментарии объектов и пользователей показываются, только если их чтение включено в настройке сервиса; комментарии аренд DHCP, ARP, Wi-Fi и пользователей не читаются никогда.</div>`,true);
   const tabs=rtEl('rc-tabs');
   RC_TABS.forEach(t=>{
     const b=rtButton(t[1],()=>rcShowTab(t[0]),'sec sm');
@@ -6617,6 +6620,385 @@ async function rtInstallPoll(){
   if(st.running&&MODULE==='pcadmin'&&rtEl('v-prouters').classList.contains('active')){
     RT_IPOLL_TIMER=setTimeout(rtInstallPoll,5000);
   }
+}
+
+/* ---- обслуживание роутеров (шаг 10.22): бэкапы, перезагрузка, обновление RouterOS и прошивки ----
+   Всё, что пришло от роутера и сервиса (версии, статусы, названия), выводится через textContent. Опасные действия
+   (перезагрузка, обновление RouterOS и прошивки, права обслуживания, разрешённая версия, скачивание и удаление бэкапа)
+   доступны только роли admin; проверка обновлений и создание бэкапа — pc_admin и admin. Сервис перепроверяет всё сам. */
+const MT_STATE={running:['b-rev','идёт'],returned:['b-ok','вернулся'],updated:['b-ok','обновлён'],
+  not_returned:['b-err','не вернулся: ожидает осмотра'],version_mismatch:['b-err','версия не та: ожидает осмотра'],
+  failed:['b-err','не удалось'],interrupted:['b-err','прервана перезапуском сервиса: ожидает осмотра']};
+const MT_KIND={reboot:'перезагрузка',update:'обновление RouterOS',firmware:'обновление прошивки'};
+const MT_UPD={current:['b-ok','актуальна'],outdated:['b-rev','устарела'],ahead:['b-mut','новее разрешённой'],unknown:['b-mut','неизвестно']};
+const MT_CODE={reboot_not_started:'команда перезагрузки не сработала (аптайм не сбросился)',download_failed:'роутер не смог скачать пакеты',
+  install_not_started:'установка не началась',firmware_unconfirmed:'конец записи прошивки не подтверждён, перезагрузки не было',
+  firmware_not_applied:'после перезагрузки прошивка не обновилась',auth_failed:'роутер не принял вход сервиса после операции',
+  service_restarted:'сервис перезапускался во время операции'};
+const MT_BACKUP_REASON={manual:'вручную',scheduled:'по расписанию','pre-update':'перед обновлением'};
+let MT_TIMER=null;
+let MT={st:null,backups:[],fleet:null};
+
+function mtBase(){return '/api/v1/pcadmin/routers/'+encodeURIComponent(RC.r.id)}
+function mtAdmin(){return wrIsAdmin()}
+function mtLine(label,value){
+  const p=document.createElement('div');
+  p.appendChild(rtText('span',label+': ','mut'));
+  p.appendChild(rtText('span',value));
+  return p;
+}
+function mtOpText(op){
+  if(!op)return 'операций не было';
+  const m=MT_STATE[op.state]||['b-mut',op.state];
+  let t=(MT_KIND[op.kind]||op.kind)+' — '+m[1]+', начата '+pcTime(op.started_at);
+  if(op.finished_at)t+=', закончена '+pcTime(op.finished_at);
+  if(op.version_before||op.version_after)t+='; версия '+(op.version_before||'?')+' → '+(op.version_after||'?');
+  if(op.downtime_seconds!=null)t+='; простой '+op.downtime_seconds+' с';
+  if(op.code)t+='; '+(MT_CODE[op.code]||op.code);
+  return t;
+}
+/* Причина, по которой кнопка недоступна (пусто — доступна). Это подсказка: решает сервис. */
+function mtReason(r,st,kind){
+  if(!st)return 'состояние обслуживания не получено';
+  if(st.write_mode!=='all')return 'запись на роутеры выключена в сервисе (режим off)';
+  if(r.read_only)return 'у роутера включена защита записи (read_only)';
+  if(!st.maintenance_enabled)return 'права обслуживания у pcadmin не включены';
+  if(st.operation&&st.operation.state==='running')return 'на роутере идёт операция обслуживания';
+  if(st.fleet_busy)return 'идёт другая тяжёлая операция: дождитесь её конца';
+  if(st.attention_open)return 'роутер ожидает осмотра: подтвердите событие после осмотра';
+  if(r.state!=='ok')return 'роутер не в состоянии «на связи»: сначала проверьте связь';
+  if(kind==='reboot'&&st.reboot_cooldown_until&&new Date(st.reboot_cooldown_until)>new Date())return 'повтор перезагрузки возможен после '+pcTime(st.reboot_cooldown_until);
+  if(kind==='firmware'){
+    const u=st.update||{};
+    if(!u.firmware_current||!u.firmware_upgrade)return 'сведения о прошивке не получены: проверьте обновления';
+    if(u.firmware_current===u.firmware_upgrade)return 'прошивка уже актуальна';
+  }
+  return '';
+}
+function mtButton(label,fn,reason,cls,title){
+  const b=rtButton(label,fn,cls||'sec sm',title||'');
+  if(reason){b.disabled=true;b.title=reason}
+  return b;
+}
+
+async function mtLoad(seq){
+  const [st,bk]=await Promise.all([pcCall(mtBase()+'/maintenance',null,true),pcCall(mtBase()+'/backups',null,true)]);
+  if(seq!==undefined&&seq!==RC.seq)return null;
+  MT.st=st;
+  MT.backups=(bk&&bk.items)||[];
+  return st;
+}
+
+async function rcViewMaint(seq){
+  const st=await mtLoad(seq);
+  if(seq!==RC.seq)return;
+  const body=rcBody();
+  body.textContent='';
+  const r=RC.r;
+  if(!st){body.appendChild(rcNote('Состояние обслуживания недоступно.','err'));return}
+  if(st.write_mode!=='all'){
+    const a=rtText('div','Запись на роутеры выключена в сервисе (режим off): бэкапы, перезагрузка и обновления недоступны. Проверка обновлений тоже требует включённых прав обслуживания.','alert err');
+    a.style.display='block';
+    body.appendChild(a);
+  }
+  body.appendChild(rcNote('Перезагрузка отключает интернет жильцам объекта на 1–3 минуты. Обновление RouterOS откатить без выезда на объект нельзя: автоматического отката нет. Если роутер не вернулся — Winbox по MAC-адресу или выезд; снимок конфигурации «до» (вкладка «Конфиг») и бинарный бэкап «перед обновлением» лежат в сервисе.'));
+  const u=st.update||{};
+  const tbl=[['Версия RouterOS',r.ros_version||'—'],['Канал',u.channel||'—'],['Последняя версия канала',u.latest_version||'—'],
+    ['Статус обновления',u.error_code?'роутер не получил сведения об обновлениях ('+(u.status_text||u.error_code)+')':(u.status_text||'—')],
+    ['Проверка обновлений',u.checked_at?pcTime(u.checked_at):'не выполнялась'],
+    ['Прошивка',(u.firmware_current||'—')+(u.firmware_upgrade&&u.firmware_upgrade!==u.firmware_current?' → доступна '+u.firmware_upgrade:'')],
+    ['Права обслуживания у pcadmin',st.maintenance_enabled?'включены':'выключены'],
+    ['Последний бэкап',st.last_backup_at?pcTime(st.last_backup_at)+' ('+pcAgo(st.last_backup_at)+')':'нет'],
+    ['Последняя операция',mtOpText(st.operation)]];
+  const kv=document.createElement('div');
+  tbl.forEach(x=>kv.appendChild(mtLine(x[0],x[1])));
+  body.appendChild(kv);
+  const bar=wrBar();
+  const upd=r.state==='ok'&&st.maintenance_enabled?'':(st.maintenance_enabled?'роутер не в состоянии «на связи»':'права обслуживания не включены');
+  bar.appendChild(mtButton('Проверить обновления',b=>mtCheck(b,seq),st.write_mode!=='all'?'запись на роутеры выключена в сервисе':upd,'sm','Команда check-for-updates на роутере; канал не меняется'));
+  bar.appendChild(mtButton('Бэкап сейчас',b=>mtBackupNow(b),mtReason(r,st,'backup'),'sec sm','Бинарный бэкап: сервис забирает файл с роутера и хранит его шифрованным'));
+  if(mtAdmin()){
+    bar.appendChild(mtButton(st.maintenance_enabled?'Выключить права обслуживания':'Включить права обслуживания',b=>mtAccess(b,!st.maintenance_enabled),
+      st.write_mode!=='all'?'запись на роутеры выключена в сервисе':(r.read_only?'у роутера включена защита записи (read_only)':(r.access_mode!=='key'?'сначала установите доступ по ключу (вкладка «Запись»)':'')),
+      'sec sm','Группа pcadmin получает права reboot, test, ftp; нужен пароль администратора роутера в реестре'));
+    bar.appendChild(mtButton('Перезагрузить',b=>mtDialog('reboot',b),mtReason(r,st,'reboot'),'sec sm'));
+    bar.appendChild(mtButton('Обновить RouterOS',b=>mtDialog('update',b),mtReason(r,st,'update'),'sec sm'));
+    bar.appendChild(mtButton('Обновить прошивку',b=>mtDialog('firmware',b),mtReason(r,st,'firmware'),'sec sm','Прошивка RouterBOARD и перезагрузка'));
+  }
+  body.appendChild(bar);
+  body.appendChild(rcTitle('Бинарные бэкапы'));
+  body.appendChild(rcNote('Бэкап содержит пароли, ключи и секреты роутера: хранится только шифрованным, содержимое видит и скачивает только администратор. Хранится последних '+(st.keep||4)+' обычных и не больше двух «перед обновлением».'));
+  body.appendChild(mtBackups(seq));
+  if(st.operation&&st.operation.state==='running')mtWatch(seq);
+}
+
+function mtBackups(seq){
+  const box=document.createElement('div');
+  box.className='tablebox';
+  const t=document.createElement('table');
+  const hr=document.createElement('tr');
+  ['Снят','Причина','Размер, байт','Хеш sha256',''].forEach(h=>hr.appendChild(rtText('th',h)));
+  const th=document.createElement('thead');
+  th.appendChild(hr);
+  t.appendChild(th);
+  const tb=document.createElement('tbody');
+  if(!MT.backups.length){
+    const tr=document.createElement('tr');
+    const td=rtText('td','Бэкапов нет','empty');
+    td.colSpan=5;
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  }
+  MT.backups.forEach(b=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(rtText('td',pcTime(b.taken_at)));
+    tr.appendChild(rtText('td',MT_BACKUP_REASON[b.reason]||b.reason));
+    tr.appendChild(rtText('td',b.size));
+    tr.appendChild(rtText('td',b.sha256.slice(0,16)+'…'));
+    const act=document.createElement('td');
+    if(mtAdmin()){
+      const dl=document.createElement('a');
+      dl.className='btn sec sm';
+      dl.textContent='Скачать';
+      dl.href=apiUrl(mtBase()+'/backups/'+b.id+'/download');
+      dl.title='Файл .backup со всеми секретами роутера; скачивание пишется в журнал действий';
+      act.appendChild(dl);
+      act.appendChild(rtButton('Удалить',async btn=>{
+        if(!confirm('Удалить бэкап от '+pcTime(b.taken_at)+' из истории сервиса? Файла на роутере уже нет.'))return;
+        await btnLoad(btn,()=>rtCall(mtBase()+'/backups/'+b.id,{method:'DELETE'}));
+        if(seq===RC.seq)rcShowTab('maint');
+      },'sec sm'));
+    }
+    tr.appendChild(act);
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb);
+  box.appendChild(t);
+  return box;
+}
+
+async function mtCheck(btn,seq){
+  const res=await btnLoad(btn,()=>rtCall(mtBase()+'/updates/check',{method:'POST'}));
+  if(res){
+    const u=res.update||{};
+    rtNotice(u.error_code?'Роутер не получил сведения об обновлениях: '+(u.status_text||u.error_code):'Версия роутера '+(u.installed_version||'?')+', последняя в канале '+(u.latest_version||'?')+' ('+(MT_UPD[res.state]||[0,res.state])[1]+')');
+  }
+  await rtLoad(true);
+  const fresh=RT_ITEMS.find(x=>x.id===RC.r.id);
+  if(fresh)RC.r=fresh;
+  if(seq===RC.seq)rcShowTab('maint');
+}
+async function mtBackupNow(btn){
+  if(!confirm('Создать бинарный бэкап роутера «'+RC.r.name+'»? На роутере появится файл pcadmin-….backup; сервис заберёт его по SCP и сразу удалит на роутере.'))return;
+  const res=await btnLoad(btn,()=>rtCall(mtBase()+'/backups',{method:'POST'}));
+  if(res)rtNotice('Бэкап создан'+(res.backup?': '+res.backup.size+' байт':''));
+  rcShowTab('maint');
+}
+async function mtAccess(btn,enable){
+  const word='maintenance';
+  const txt=enable?'Включить права обслуживания (reboot, test, ftp) у пользователя pcadmin на роутере «'+RC.r.name+'»? Для этого сервис войдёт администратором по паролю из реестра (если пароль стёрт, задайте его заново). Неверный пароль поставит роутер на паузу.':
+    'Вернуть пользователю pcadmin права ssh, read, write на роутере «'+RC.r.name+'»?';
+  if(!confirm(txt))return;
+  const res=await btnLoad(btn,()=>rtCall(mtBase()+'/access/maintenance',wrJson({enable:enable,confirm:word,dry_run:false})));
+  if(res)rtNotice('Права обслуживания '+(enable?'включены':'выключены')+' ('+(WR_STATUS[res.status]||res.status)+')');
+  await rtLoad(true);
+  const fresh=RT_ITEMS.find(x=>x.id===RC.r.id);
+  if(fresh)RC.r=fresh;
+  rcShowTab('maint');
+}
+
+const MT_DIALOG={
+  reboot:{title:'Перезагрузить роутер',path:'/reboot',
+    warn:'ПЕРЕЗАГРУЗКА ОТКЛЮЧИТ ИНТЕРНЕТ ЖИЛЬЦАМ ОБЪЕКТА на 1–3 минуты (оценка не измерена). Сервис ждёт возврата роутера до заданного срока; не вернётся — событие «ожидает осмотра».'},
+  update:{title:'Обновить RouterOS',path:'/updates/install',
+    warn:'ОТКАТИТЬ ОБНОВЛЕНИЕ БЕЗ ВЫЕЗДА НА ОБЪЕКТ НЕЛЬЗЯ. Роутер скачает пакеты и перезагрузится сам: интернет объекта пропадёт на несколько минут. Перед установкой сервис снимет конфигурацию «до» и бинарный бэкап; не получится — обновления не будет. Обновить можно только до утверждённой версии той же линейки.'},
+  firmware:{title:'Обновить прошивку RouterBOARD',path:'/updates/firmware',
+    warn:'Прошивка записывается в загрузчик, затем роутер перезагружается: ИНТЕРНЕТ ОБЪЕКТА ПРОПАДЁТ на несколько минут, откатить без выезда нельзя. Если конец записи прошивки подтвердить нельзя, перезагрузки не будет.'}
+};
+function mtDialog(kind){
+  const r=RC.r,st=MT.st,d=MT_DIALOG[kind];
+  const u=(st&&st.update)||{};
+  pcShowModal(`
+    <div class="modal-h"><h2 class="sec" id="mt-title"></h2><button class="sm ghost icon-btn" id="mt-x" aria-label="Закрыть">✕</button></div>
+    <div class="alert err" style="display:block;font-size:1.05em;font-weight:600" id="mt-warn"></div>
+    <div id="mt-info" style="margin-top:10px"></div>
+    <label style="display:block;margin-top:12px" id="mt-lab"></label>
+    <input type="text" id="mt-name" autocomplete="off" maxlength="300" style="width:100%">
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="mt-fb"> <span id="mt-fbt"></span></label>
+    <div class="hint" id="mt-out" style="margin-top:10px"></div>
+    <div class="toolbar" style="margin-top:16px">
+      <button class="sm" id="mt-go" disabled>Выполнить</button>
+      <button class="sec sm" id="mt-dry" disabled title="Проверка условий на роутере без выполнения">Проверить без выполнения</button>
+      <button class="sec sm" id="mt-cancel">Закрыть</button>
+    </div>`);
+  rtEl('mt-title').textContent=d.title+': '+r.name;
+  rtEl('mt-warn').textContent=d.warn;
+  const info=rtEl('mt-info');
+  info.appendChild(mtLine('Версия RouterOS',r.ros_version||'—'));
+  if(kind==='update')info.appendChild(mtLine('Последняя версия канала на роутере',u.latest_version||'—'));
+  if(kind==='firmware')info.appendChild(mtLine('Прошивка',(u.firmware_current||'—')+' → '+(u.firmware_upgrade||'—')));
+  info.appendChild(mtLine('Ожидание возврата роутера',Math.round(((kind==='reboot'?st.wait_reboot_seconds:st.wait_update_seconds)||0)/60)+' мин'));
+  rtEl('mt-lab').textContent='Для подтверждения введите название объекта роутера вручную: «'+r.name+'»';
+  rtEl('mt-fbt').textContent='У меня есть выезд на объект или доступ Winbox/MAC на случай сбоя';
+  const name=rtEl('mt-name'),fb=rtEl('mt-fb'),go=rtEl('mt-go'),dry=rtEl('mt-dry'),out=rtEl('mt-out');
+  const sync=()=>{
+    const okName=name.value===r.name&&r.name!=='';
+    go.disabled=!(okName&&fb.checked);
+    dry.disabled=!okName;
+  };
+  name.addEventListener('input',sync);
+  fb.addEventListener('change',sync);
+  rtEl('mt-x').addEventListener('click',rtCloseModal);
+  rtEl('mt-cancel').addEventListener('click',rtCloseModal);
+  const send=async(btn,dryRun)=>{
+    const body={confirm:name.value,fallback_access:fb.checked};
+    const res=await btnLoad(btn,()=>rtCall(mtBase()+d.path+(dryRun?'?dry_run=true':''),wrJson(body)));
+    if(!res)return;
+    out.textContent='';
+    if(dryRun){
+      const p=res.preview||{};
+      out.appendChild(rtText('div','Проверка пройдена, на роутере ничего не менялось.'));
+      out.appendChild(mtLine('Версия',(p.version||'?')+(p.target_version?' → '+p.target_version:'')));
+      if(p.estimated_downtime)out.appendChild(mtLine('Оценка простоя',p.estimated_downtime));
+      if(p.will_backup)out.appendChild(mtLine('Перед установкой','конфигурация «до» и бинарный бэкап'));
+      return;
+    }
+    go.disabled=true;dry.disabled=true;name.disabled=true;fb.disabled=true;
+    out.appendChild(rtText('div','Операция запущена. Ждём возврата роутера…'));
+    mtProgress(out,res.operation&&res.operation.id);
+  };
+  go.addEventListener('click',()=>send(go,false));
+  dry.addEventListener('click',()=>send(dry,true));
+}
+/* Ожидание возврата с таймером: состояние читается у сервиса раз в 5 секунд. */
+function mtProgress(out,opId){
+  clearInterval(MT_TIMER);
+  const t0=Date.now();
+  const line=rtText('div','');
+  out.appendChild(line);
+  const tick=async()=>{
+    if(!rtEl('mt-out')){clearInterval(MT_TIMER);return}
+    const sec=Math.round((Date.now()-t0)/1000);
+    const st=await pcCall(mtBase()+'/maintenance',null,true);
+    const op=st&&st.operation;
+    if(op&&op.id===opId&&op.state!=='running'){
+      clearInterval(MT_TIMER);
+      line.textContent='Итог: '+mtOpText(op);
+      line.className=(op.state==='returned'||op.state==='updated')?'':'alert err';
+      await rtLoad(true);
+      const fresh=RT_ITEMS.find(x=>x.id===RC.r.id);
+      if(fresh)RC.r=fresh;
+      rcHeader();
+      return;
+    }
+    line.textContent='Прошло '+Math.floor(sec/60)+' мин '+(sec%60)+' с: роутер перезагружается или обновляется…';
+  };
+  tick();
+  MT_TIMER=setInterval(tick,5000);
+}
+/* Вкладка открыта, пока идёт операция, начатая раньше: показать ход. */
+function mtWatch(seq){
+  clearInterval(MT_TIMER);
+  MT_TIMER=setInterval(async()=>{
+    if(seq!==RC.seq||RC.tab!=='maint'){clearInterval(MT_TIMER);return}
+    const st=await pcCall(mtBase()+'/maintenance',null,true);
+    if(st&&st.operation&&st.operation.state!=='running'){clearInterval(MT_TIMER);rcShowTab('maint')}
+  },5000);
+}
+
+/* ---- сводка парка: версии RouterOS, статусы, разрешённые версии ---- */
+async function mtFleetOpen(){
+  pcShowModal(`
+    <div class="modal-h"><h2 class="sec">Обслуживание роутеров: версии RouterOS</h2><button class="sm ghost icon-btn" id="mtf-x" aria-label="Закрыть">✕</button></div>
+    <div class="alert err" style="display:none" id="mtf-banner"></div>
+    <div id="mtf-appr"></div>
+    <div class="toolbar" style="flex-wrap:wrap">
+      <select id="mtf-major"><option value="">все линейки</option><option value="6">RouterOS 6</option><option value="7">RouterOS 7</option></select>
+      <select id="mtf-state"><option value="">все статусы</option><option value="current">актуальна</option><option value="outdated">устарела</option><option value="ahead">новее разрешённой</option><option value="unknown">неизвестно</option></select>
+      <label class="check"><input type="checkbox" id="mtf-old"> только устаревшие</label>
+    </div>
+    <div class="hint" id="mtf-counts"></div>
+    <div id="mtf-table"></div>
+    <div class="hint" data-no-collapse="1">Обновить роутер можно, только если последняя версия канала на роутере равна разрешённой версии его линейки. Утверждайте версию, затем обновляйте роутеры по одному. Смена основной версии (6 → 7), понижение, смена канала и массовые операции этим разделом не выполняются.</div>`,true);
+  rtEl('mtf-x').addEventListener('click',rtCloseModal);
+  ['mtf-major','mtf-state','mtf-old'].forEach(id=>rtEl(id).addEventListener('change',mtFleetRender));
+  MT.fleet=await pcCall('/api/v1/pcadmin/routers/updates/status',null,true);
+  mtFleetRender();
+}
+function mtFleetRender(){
+  const f=MT.fleet;
+  if(!rtEl('mtf-table'))return;
+  if(!f){rtEl('mtf-table').textContent='Сводка недоступна.';return}
+  const ban=rtEl('mtf-banner');
+  ban.style.display=f.write_mode&&f.write_mode!=='all'?'block':'none';
+  ban.textContent='Запись на роутеры выключена в сервисе (режим off): бэкапы, перезагрузка и обновления недоступны.';
+  const ap=rtEl('mtf-appr');
+  ap.textContent='';
+  [6,7].forEach(m=>{
+    const a=(f.approved||[]).find(x=>x.major===m);
+    const row=document.createElement('div');
+    row.className='toolbar';
+    row.appendChild(rtText('span','Разрешённая версия RouterOS '+m+': '+(a?a.version+' (утвердил '+a.approved_by+', '+pcTime(a.approved_at)+')':'не утверждена')));
+    if(mtAdmin())row.appendChild(rtButton('Изменить',async b=>{
+      const v=prompt('Разрешённая версия линейки '+m+' (стабильная, например '+(m===7?'7.15.1':'6.49.10')+'; rc и beta не принимаются)',a?a.version:'');
+      if(v==null)return;
+      if(!confirm('Утвердить версию '+v+' для линейки '+m+'? Роутеры этой линейки можно будет обновить до неё, когда её предложит канал на самом роутере.'))return;
+      const res=await btnLoad(b,()=>rtCall('/api/v1/pcadmin/routers/updates/approved/'+m,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:v.trim()})}));
+      if(res)mtFleetOpen();
+    },'sec sm'));
+    ap.appendChild(row);
+  });
+  const c=f.counts||{};
+  rtEl('mtf-counts').textContent='Актуальны: '+(c.current||0)+' · устарели: '+(c.outdated||0)+' · новее разрешённой: '+(c.ahead||0)+' · неизвестно: '+(c.unknown||0);
+  const mj=rtEl('mtf-major').value,stt=rtEl('mtf-state').value,old=rtEl('mtf-old').checked;
+  const rows=(f.items||[]).filter(r=>(!mj||String(r.major)===mj)&&(!stt||r.state===stt)&&(!old||r.state==='outdated'));
+  const cols=[['name','Объект'],['ros_version','Версия'],['channel','Канал'],['latest_version','Последняя в канале'],['state','Статус'],
+    ['firmware','Прошивка'],['last_backup_at','Последний бэкап'],['op','Последняя операция'],['act','']];
+  const box=document.createElement('div');
+  box.className='tablebox';
+  const t=document.createElement('table');
+  const hr=document.createElement('tr');
+  cols.forEach(x=>hr.appendChild(rtText('th',x[1])));
+  const th=document.createElement('thead');
+  th.appendChild(hr);
+  t.appendChild(th);
+  const tb=document.createElement('tbody');
+  if(!rows.length){
+    const tr=document.createElement('tr');
+    const td=rtText('td','Нет роутеров по выбранным условиям','empty');
+    td.colSpan=cols.length;
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  }
+  rows.forEach(r=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(rtText('td',r.name));
+    tr.appendChild(rtText('td',r.ros_version||'—'));
+    tr.appendChild(rtText('td',r.channel||'—'));
+    tr.appendChild(rtText('td',r.latest_version||'—'));
+    const sc=document.createElement('td');
+    const m=MT_UPD[r.state]||['b-mut',r.state];
+    sc.appendChild(rtBadge(m[0],m[1]));
+    tr.appendChild(sc);
+    tr.appendChild(rtText('td',r.firmware_current?(r.firmware_current+(r.firmware_outdated?' → '+r.firmware_upgrade:'')):'—'));
+    tr.appendChild(rtText('td',r.last_backup_at?pcAgo(r.last_backup_at):'нет'));
+    tr.appendChild(rtText('td',r.operation?(MT_KIND[r.operation.kind]||r.operation.kind)+': '+((MT_STATE[r.operation.state]||[0,r.operation.state])[1]):'—'));
+    const act=document.createElement('td');
+    act.appendChild(rtButton('Открыть',()=>{
+      const item=RT_ITEMS.find(x=>x.id===r.router_id);
+      if(!item)return;
+      rtCloseModal();
+      rcOpen(item);
+      rcShowTab('maint');
+    },'sec sm'));
+    tr.appendChild(act);
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb);
+  box.appendChild(t);
+  const holder=rtEl('mtf-table');
+  holder.textContent='';
+  holder.appendChild(box);
 }
 
 // --- конец Микротики ---
