@@ -74,6 +74,16 @@ services:
       # устройств, разделов и конфигурации по расписанию включается true — по решению владельца, после проверки на одном
       # роутере (см. deploy/README.md и services/pc-admin/README.md). Остальные PC_ADMIN_ROUTER_* опроса — по умолчанию.
       PC_ADMIN_ROUTER_POLL_COLLECT: "false"
+      # Шаг 10.22: обслуживание роутеров (бэкапы, перезагрузка, обновления). Значения безопасные: плановые бэкапы выключены (0),
+      # ожидания возврата умеренные, общий замок тяжёлых операций включён. Сами переменные запись не включают.
+      PC_ADMIN_ROUTER_BACKUP_INTERVAL: "0"
+      PC_ADMIN_ROUTER_BACKUP_KEEP: "4"
+      PC_ADMIN_ROUTER_BACKUP_MAX_BYTES: "16777216"
+      PC_ADMIN_ROUTER_REBOOT_WAIT: "5m"
+      PC_ADMIN_ROUTER_UPDATE_WAIT: "15m"
+      PC_ADMIN_ROUTER_REBOOT_COOLDOWN: "10m"
+      PC_ADMIN_ROUTER_MAINTENANCE_LOCK: "true"
+      PC_ADMIN_ROUTER_UPDATE_MIN_FREE_BYTES: "31457280"
       PC_ADMIN_POLL_BACKOFF_MAX: "1h"
     volumes:
       - type: bind
