@@ -36,10 +36,11 @@ const routerSelect = `SELECT routers.id, name, host, port, routers.username, pas
 	routers.last_error_code, last_error_detail, identity, board_name, model, ros_version, uptime_seconds, created_at, updated_at,
 	COALESCE(c.clients, 0), COALESCE(c.active_clients, 0), COALESCE(c.neighbors, 0), c.finished_at, c.result,
 	read_only, a.username, a.key_type, a.fingerprint, a.installed_at, a.restrict_state, a.restrict_until,
-	routers.poll_enabled, p.last_polled_at, p.next_due_at, p.last_error_code
+	routers.poll_enabled, p.last_polled_at, p.next_due_at, p.last_error_code, COALESCE(ma.enabled, 0)
 	FROM routers LEFT JOIN router_collect_runs c ON c.router_id = routers.id
 	LEFT JOIN router_access a ON a.router_id = routers.id
-	LEFT JOIN router_poll_state p ON p.router_id = routers.id`
+	LEFT JOIN router_poll_state p ON p.router_id = routers.id
+	LEFT JOIN router_maint_access ma ON ma.router_id = routers.id`
 
 func scanRouter(row rowScanner) (domain.Router, error) {
 	var (
@@ -54,11 +55,12 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 		accUser, accType, accFP, accAt, accState, accUntil         sql.NullString
 		pollOn                                                     int
 		polledAt, nextDue, pollErr                                 sql.NullString
+		maint                                                      int
 	)
 	if err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Port, &r.Username, &pwSet, &credAt, &fp, &pending, &legacy, &r.State,
 		&paused, &attempt, &okAt, &errCode, &errDt, &identity, &board, &model, &ver, &uptime, &created, &updated,
 		&r.ClientsCount, &r.ActiveClientsCount, &r.NeighborsCount, &collectedAt, &collectResult,
-		&readOnly, &accUser, &accType, &accFP, &accAt, &accState, &accUntil, &pollOn, &polledAt, &nextDue, &pollErr); err != nil {
+		&readOnly, &accUser, &accType, &accFP, &accAt, &accState, &accUntil, &pollOn, &polledAt, &nextDue, &pollErr, &maint); err != nil {
 		return domain.Router{}, err
 	}
 	r.PasswordSet, r.LegacySSH, r.ReadOnly = pwSet == 1, legacy == 1, readOnly == 1
@@ -77,6 +79,7 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 			}
 			acc.RestrictUntil = &u
 		}
+		acc.Maintenance = maint == 1
 		r.Access = &acc
 	}
 	r.HostKeyFingerprint, r.HostKeyPending, r.PausedReason = fp.String, pending.String, paused.String

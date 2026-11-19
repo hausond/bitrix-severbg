@@ -140,6 +140,8 @@ type Config struct {
 	Routers Routers
 	// RouterPoll — опрос роутеров по расписанию и журнал событий (шаг 10.18c).
 	RouterPoll RouterPoll
+	// RouterMaint — обслуживание роутеров: бэкапы, перезагрузка, обновления (шаг 10.22).
+	RouterMaint RouterMaint
 }
 
 // Load читает окружение (getenv — os.Getenv или подмена в тестах). Ошибка
@@ -197,6 +199,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.RouterPoll, err = LoadRouterPoll(getenv, c.Routers); err != nil {
 		return Config{}, err
 	}
+	if c.RouterMaint, err = LoadRouterMaint(getenv); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -210,6 +215,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	// Роль известна только здесь: на dev интервал опроса может быть коротким (проверки на поддельных роутерах).
 	if err := c.RouterPoll.Validate(c.Routers.MinInterval, c.DeployRole.Role.AllowsLiveAll()); err != nil {
+		return Config{}, err
+	}
+	if err := c.RouterMaint.Validate(c.DeployRole.Role.AllowsLiveAll()); err != nil {
 		return Config{}, err
 	}
 	return c, nil

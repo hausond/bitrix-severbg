@@ -66,10 +66,20 @@ type Router interface {
 	Poll(ctx context.Context, who routers.Who, id string, req routers.PollRequest) (routers.PollOutcome, error)
 }
 
+// Backuper — плановые бинарные бэкапы роутеров (шаг 10.22; реализация — routers.Service). Бэкап — запись на роутер
+// (создаёт файл), поэтому он идёт отдельным сеансом теми же защитами записи, что и ручной, а не внутри сеанса опроса,
+// который только читает.
+type Backuper interface {
+	BackupDue(ctx context.Context) ([]string, error)
+	ScheduledBackup(ctx context.Context, id string) error
+}
+
 // Options — зависимости и настройки.
 type Options struct {
 	Store   Store
 	Routers Router
+	// Backups — плановые бэкапы; nil — выключены.
+	Backups Backuper
 	Config  config.RouterPoll
 	Metrics *metrics.Registry
 	Logger  *slog.Logger
@@ -239,8 +249,41 @@ func (s *Scheduler) Tick(ctx context.Context) int {
 			s.poll(ctx, c.t, c.prof)
 		}(c)
 	}
+	dispatched += s.dispatchBackups(ctx)
 	s.recordCycle(ctx, now, dispatched > 0, issue)
 	return dispatched
+}
+
+// dispatchBackups запускает плановые бэкапы, которым пора (интервал PC_ADMIN_ROUTER_BACKUP_INTERVAL; 0 — выключены),
+// на свободные места. Роутер, который сейчас опрашивается, пропускается до следующего прохода.
+func (s *Scheduler) dispatchBackups(ctx context.Context) int {
+	if s.o.Backups == nil {
+		return 0
+	}
+	ids, err := s.o.Backups.BackupDue(ctx)
+	if err != nil {
+		s.o.Logger.WarnContext(ctx, "роутеры для планового бэкапа не прочитаны", "error", err)
+		return 0
+	}
+	n := 0
+	for _, id := range ids {
+		if s.isInflight(id) {
+			continue
+		}
+		if !s.reserve(id) {
+			break
+		}
+		n++
+		s.wg.Add(1)
+		go func(id string) {
+			defer s.wg.Done()
+			defer s.release(id)
+			if err := s.o.Backups.ScheduledBackup(ctx, id); err != nil && ctx.Err() == nil {
+				s.o.Logger.InfoContext(ctx, "плановый бэкап роутера не выполнен", "router_id", id)
+			}
+		}(id)
+	}
+	return n
 }
 
 func (s *Scheduler) isInflight(id string) bool {

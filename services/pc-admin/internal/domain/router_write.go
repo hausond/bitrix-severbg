@@ -374,6 +374,8 @@ type RouterAccess struct {
 	// RestrictState — состояние ограничения SSH; RestrictUntil — срок, до которого роутер сам вернёт прежний адрес.
 	RestrictState string
 	RestrictUntil *time.Time
+	// Maintenance — у группы pcadmin на роутере включены права обслуживания (шаг 10.22: reboot, test, ftp сверх ssh,read,write).
+	Maintenance bool
 }
 
 // ParseSourceAddrs разбирает список адресов-источников SSH: IP или сети через запятую. Результат — каноничный вид.

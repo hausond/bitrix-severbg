@@ -64,6 +64,7 @@ type fixtureOpts struct {
 	noRouters      bool             // проверка роутеров не подключена (реестр работает, проверки отвечают 501)
 	routerWriteAll bool             // режим записи на роутеры all (по умолчанию off)
 	routerWriter   RouterWriter     // свой исполнитель записи вместо настоящего сервиса (nil — настоящий)
+	routerMaint    RouterMaintainer // обслуживание роутеров (nil — не подключено, 501)
 	maxBody        int64            // предел тела запроса, байт; 0 — 4 КиБ
 	routerPoller   RouterPoller     // планировщик опроса роутеров (nil — не подключён)
 	exportMaxRows  int              // предел строк выгрузки CSV; 0 — по умолчанию
@@ -528,7 +529,7 @@ func newFixtureOpts(t *testing.T, o fixtureOpts) *fixture {
 		maxBody = 4 << 10
 	}
 	h, err := NewHandler(Options{
-		Routers: rsvc, RouterWrite: rwr, RouterDefaultUser: "admin", RouterPoller: o.routerPoller, RouterExportMaxRows: o.exportMaxRows,
+		Routers: rsvc, RouterWrite: rwr, RouterMaint: o.routerMaint, RouterDefaultUser: "admin", RouterPoller: o.routerPoller, RouterExportMaxRows: o.exportMaxRows,
 		Store: st, Remote: sf.remote, OneC: oc, OneCUpdate: upd, Bases: bs, Info: info, Auth: auth, MaxBodyBytes: maxBody, IdempotencyTTL: 24 * time.Hour,
 		Metrics: reg, Logger: log,
 		LastTick: func() (time.Time, bool) {

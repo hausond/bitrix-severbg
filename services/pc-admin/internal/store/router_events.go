@@ -71,11 +71,19 @@ func raiseEvent(ctx context.Context, tx *sql.Tx, routerID string, d domain.Event
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO router_events
 		(at, router_id, kind, severity, subject, mac, ip, interface, details_json, open) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-		formatTime(now), rid, d.Kind, domain.EventSeverityOf(d.Kind), d.Subject, nullString(d.MAC), nullString(d.IP),
+		formatTime(now), rid, d.Kind, eventSeverity(d), d.Subject, nullString(d.MAC), nullString(d.IP),
 		nullString(d.Interface), domain.DetailsJSON(d.Details)); err != nil {
 		return false, fmt.Errorf("событие роутера: %w", err)
 	}
 	return true, nil
+}
+
+// eventSeverity — важность события: заданная в черновике или принятая для вида.
+func eventSeverity(d domain.EventDraft) string {
+	if d.Severity != "" && domain.ValidEventSeverity(d.Severity) {
+		return d.Severity
+	}
+	return domain.EventSeverityOf(d.Kind)
 }
 
 // closeEvents закрывает открытые события вида kind роутера (все subject, если subject == nil). Возвращает число закрытых.

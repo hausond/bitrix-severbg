@@ -116,18 +116,27 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		ConfigKeep:     cfg.Routers.ConfigKeep,
 		StoreHostnames: cfg.Routers.StoreHostnames, MaxClients: cfg.Routers.MaxClients, ActiveWindow: cfg.Routers.ActiveWindow,
 		MinInterval: cfg.Routers.MinInterval, Concurrency: cfg.Routers.Concurrency, Metrics: reg, Logger: log,
-		Poller: rosClient, StoreConfig: cfg.Secrets != nil})
+		Poller: rosClient, StoreConfig: cfg.Secrets != nil,
+		Maint: rosClient, MaintCfg: routers.MaintConfig{BackupMaxBytes: cfg.RouterMaint.BackupMaxBytes, BackupKeep: cfg.RouterMaint.BackupKeep,
+			RebootWait: cfg.RouterMaint.RebootWait, UpdateWait: cfg.RouterMaint.UpdateWait, RebootCooldown: cfg.RouterMaint.RebootCooldown,
+			MinFree: cfg.RouterMaint.UpdateMinFree, BackupInterval: cfg.RouterMaint.BackupInterval}})
 	if err != nil {
 		return err
 	}
 	defer rtr.Close()
+	// Операции обслуживания, прерванные перезапуском сервиса, помечаются interrupted: роутер ждёт осмотра (шаг 10.22).
+	if n, rerr := rtr.RecoverMaintenance(ctx); rerr != nil {
+		return rerr
+	} else if n > 0 {
+		log.WarnContext(ctx, "операции обслуживания роутеров прерваны перезапуском", "count", n)
+	}
 
 	// Опрос роутеров по расписанию (шаги 10.18c, 10.21): только чтение, те же защиты, что у ручных проверок. Стартовое
 	// состояние — PC_ADMIN_ROUTER_POLL_ENABLED (по умолчанию выключен: ни одного подключения). Планировщик
 	// останавливается раньше сервиса роутеров и базы (defer-ы выполняются в обратном порядке).
 	st.SetMonitorConfig(store.MonitorConfig{GoneAfter: cfg.RouterPoll.GoneAfter, ClientKeep: cfg.RouterPoll.ClientKeep,
 		UnreachableAfter: cfg.RouterPoll.AlertUnreachableAfter})
-	routerPoll, err := routerpoll.New(routerpoll.Options{Store: st, Routers: rtr, Config: cfg.RouterPoll, Metrics: reg, Logger: log})
+	routerPoll, err := routerpoll.New(routerpoll.Options{Store: st, Routers: rtr, Backups: rtr, Config: cfg.RouterPoll, Metrics: reg, Logger: log})
 	if err != nil {
 		return err
 	}
@@ -138,7 +147,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	handler, err := httpapi.NewHandler(httpapi.Options{
 		Store: st, Remote: rs, OneC: oc, OneCUpdate: updater, Bases: bases, Info: info, Auth: auth, MaxBodyBytes: cfg.MaxBodyBytes, IdempotencyTTL: cfg.IdempotencyTTL,
-		Routers: rtr, RouterWrite: rtr, RouterDefaultUser: cfg.Routers.DefaultUser,
+		Routers: rtr, RouterWrite: rtr, RouterMaint: rtr, RouterDefaultUser: cfg.Routers.DefaultUser,
 		RouterCheckTimeout:   cfg.Routers.SessionTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
 		RouterCollectTimeout: cfg.Routers.CollectTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,
 		RouterRefreshTimeout: cfg.Routers.RefreshTimeout + 2*cfg.Routers.DialTimeout + 60*time.Second,

@@ -435,3 +435,50 @@ func (j jsonResponse) VisitEnableRoutersPollingResponse(w http.ResponseWriter) e
 func (j jsonResponse) VisitDisableRoutersPollingResponse(w http.ResponseWriter) error {
 	return j.visit(w)
 }
+
+// Обслуживание роутеров (шаг 10.22).
+
+// VisitSetRouterMaintenanceAccessResponse пишет ответ.
+func (j jsonResponse) VisitSetRouterMaintenanceAccessResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitListRouterBackupsResponse пишет ответ.
+func (j jsonResponse) VisitListRouterBackupsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitCreateRouterBackupResponse пишет ответ.
+func (j jsonResponse) VisitCreateRouterBackupResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitDeleteRouterBackupResponse пишет ответ.
+func (j jsonResponse) VisitDeleteRouterBackupResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitRebootRouterResponse пишет ответ.
+func (j jsonResponse) VisitRebootRouterResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRouterMaintenanceResponse пишет ответ.
+func (j jsonResponse) VisitGetRouterMaintenanceResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitCheckRouterUpdatesResponse пишет ответ.
+func (j jsonResponse) VisitCheckRouterUpdatesResponse(w http.ResponseWriter) error { return j.visit(w) }
+
+// VisitGetRoutersUpdatesStatusResponse пишет ответ.
+func (j jsonResponse) VisitGetRoutersUpdatesStatusResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitSetRouterApprovedVersionResponse пишет ответ.
+func (j jsonResponse) VisitSetRouterApprovedVersionResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitInstallRouterUpdateResponse пишет ответ.
+func (j jsonResponse) VisitInstallRouterUpdateResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}
+
+// VisitUpgradeRouterFirmwareResponse пишет ответ.
+func (j jsonResponse) VisitUpgradeRouterFirmwareResponse(w http.ResponseWriter) error {
+	return j.visit(w)
+}

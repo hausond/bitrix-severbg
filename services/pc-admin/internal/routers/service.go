@@ -111,6 +111,9 @@ type Options struct {
 	Tools routeros.Tools
 	// Writer — запись на роутеры (шаг 10.19b/c); nil — запись недоступна (ErrWriteDisabled).
 	Writer routeros.Writer
+	// Maint — обслуживание: бэкапы, перезагрузка, обновления (шаг 10.22); nil — обслуживание недоступно (ErrMaintDisabled).
+	Maint    routeros.Maintainer
+	MaintCfg MaintConfig
 	// Keys — закрытые ключи сервиса для роутеров; nil или недоступны — доступ по ключу установить нельзя.
 	Keys KeyStore
 	// Guard — защита записи: PC_ADMIN_ROUTER_WRITE_MODE и флаг read_only роутера.
@@ -148,9 +151,11 @@ const (
 
 // Service — проверка связи с роутерами. Безопасен для горутин.
 type Service struct {
-	o      Options
-	sem    chan struct{}
-	locks  sync.Map // id роутера → *sync.Mutex
+	o     Options
+	sem   chan struct{}
+	locks sync.Map // id роутера → *sync.Mutex
+	// heavy — общий замок парка: не больше одной тяжёлой операции обслуживания (перезагрузка, обновление, прошивка) за раз.
+	heavy  sync.Mutex
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup

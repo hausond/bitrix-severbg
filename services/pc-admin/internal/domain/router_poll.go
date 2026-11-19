@@ -13,20 +13,23 @@ import (
 // Виды событий. Событие-состояние живёт, пока действует условие (недоступен, пауза, пропало устройство, сервис включён,
 // остановка планировщика, сетевая проблема); разовое — до подтверждения.
 const (
-	EventDeviceAppeared     = "device_appeared"
-	EventDeviceGone         = "device_gone"
-	EventDeviceIPChanged    = "device_ip_changed"
-	EventDevicePortChanged  = "device_port_changed"
-	EventRouterUnreachable  = "router_unreachable"
-	EventRouterRecovered    = "router_recovered"
-	EventRouterPaused       = "router_paused"
-	EventRouterRebooted     = "router_rebooted"
-	EventRouterVersion      = "router_version_changed"
-	EventRouterConfig       = "router_config_changed"
-	EventRouterServiceOpen  = "router_service_exposed"
-	EventSchedulerHalted    = "scheduler_halted"
-	EventSchedulerResumed   = "scheduler_resumed"
-	EventNetworkIssue       = "network_issue"
+	EventDeviceAppeared    = "device_appeared"
+	EventDeviceGone        = "device_gone"
+	EventDeviceIPChanged   = "device_ip_changed"
+	EventDevicePortChanged = "device_port_changed"
+	EventRouterUnreachable = "router_unreachable"
+	EventRouterRecovered   = "router_recovered"
+	EventRouterPaused      = "router_paused"
+	EventRouterRebooted    = "router_rebooted"
+	EventRouterVersion     = "router_version_changed"
+	EventRouterConfig      = "router_config_changed"
+	EventRouterServiceOpen = "router_service_exposed"
+	EventSchedulerHalted   = "scheduler_halted"
+	EventSchedulerResumed  = "scheduler_resumed"
+	EventNetworkIssue      = "network_issue"
+	// EventMaintAttention — операция обслуживания закончилась так, что роутер ждёт осмотра (шаг 10.22). Разовое событие:
+	// закрывается подтверждением; пока открыто, новые тяжёлые операции на роутер запрещены.
+	EventMaintAttention     = "router_maintenance_attention"
 	SeverityInfo            = "info"
 	SeverityWarn            = "warn"
 	SeverityCritical        = "critical"
@@ -59,12 +62,13 @@ var eventKinds = map[string]eventMeta{
 	EventSchedulerHalted:   {SeverityCritical, true},
 	EventSchedulerResumed:  {SeverityInfo, false},
 	EventNetworkIssue:      {SeverityWarn, true},
+	EventMaintAttention:    {SeverityCritical, false},
 }
 
 // EventKinds — все виды событий в стабильном порядке (для проверок и справочников).
 var EventKinds = []string{EventDeviceAppeared, EventDeviceGone, EventDeviceIPChanged, EventDevicePortChanged,
 	EventRouterUnreachable, EventRouterRecovered, EventRouterPaused, EventRouterRebooted, EventRouterVersion,
-	EventRouterConfig, EventRouterServiceOpen, EventSchedulerHalted, EventSchedulerResumed, EventNetworkIssue}
+	EventRouterConfig, EventRouterServiceOpen, EventSchedulerHalted, EventSchedulerResumed, EventNetworkIssue, EventMaintAttention}
 
 // ValidEventKind — известный вид события.
 func ValidEventKind(k string) bool { _, ok := eventKinds[k]; return ok }
@@ -99,7 +103,9 @@ type RouterEvent struct {
 
 // EventDraft — событие, которое нужно записать. Subject различает события одного вида на одном роутере.
 type EventDraft struct {
-	Kind      string
+	Kind string
+	// Severity — важность вместо принятой для вида события (пусто — по виду): ожидаемая перезагрузка из панели — info.
+	Severity  string
 	Subject   string
 	MAC       string
 	IP        string
