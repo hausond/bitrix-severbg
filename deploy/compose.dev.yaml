@@ -71,7 +71,9 @@ services:
 
   panel:
     environment:
-      INTERCOM_ENABLED: "false"
+      # Домофония включена для черновика: нужны чтение меток/лиц/кодов, движки
+      # (лица и коды КТО-ТАМ — по умолчанию в теневом режиме) и автосбор меток.
+      INTERCOM_ENABLED: "true"
       VIDEO_DATA_SOURCE: api
       B24_TRANSPORT: gateway
       REDLINE_TRANSPORT: gateway

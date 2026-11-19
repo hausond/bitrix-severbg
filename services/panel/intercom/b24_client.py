@@ -269,10 +269,10 @@ class B24Client:
         return self.call("crm.contact.get", {"id": contact_id})
 
     def contact_info(self, contact_id: int) -> dict:
-        """ФИО и телефон контакта по его id.
+        """ФИО, телефон и email контакта по его id.
 
-        ФИО = «Фамилия Имя Отчество» (регистр нормализуется), телефон — первый
-        из мультиполя PHONE.
+        ФИО = «Фамилия Имя Отчество» (регистр нормализуется), телефон/email — первый
+        из соответствующих мультиполей.
         """
         c = self.get_contact(contact_id)
         ct = (c.get("result", {}) or {}) if isinstance(c, dict) else {}
@@ -283,7 +283,12 @@ class B24Client:
             if isinstance(p, dict) and p.get("VALUE"):
                 phone = str(p["VALUE"]).strip()
                 break
-        return {"fio": fio, "phone": phone, "contact_id": contact_id}
+        email = ""
+        for p in (ct.get("EMAIL") or []):
+            if isinstance(p, dict) and p.get("VALUE"):
+                email = str(p["VALUE"]).strip()
+                break
+        return {"fio": fio, "phone": phone, "email": email, "contact_id": contact_id}
 
     def deal_contact(self, deal_id: int) -> dict:
         """ФИО и телефон контакта, привязанного к сделке (contactId из сделки)."""
@@ -353,6 +358,32 @@ class B24Client:
         return self.call("crm.timeline.comment.add", {
             "fields": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal", "COMMENT": text},
         })
+
+    def add_email_activity(self, deal_id: int, subject: str, body: str,
+                           to: str = "", from_: str = "") -> dict:
+        """Добавляет письмо (email-активность) в таймлайн сделки.
+
+        crm.activity.add с TYPE_ID=4 (письмо), PROVIDER_ID=CRM_EMAIL —
+        как отправленные вручную письма домофонии. Возвращает ответ портала.
+        """
+        fields: dict = {
+            "OWNER_TYPE_ID": 2,        # сделка
+            "OWNER_ID": deal_id,
+            "TYPE_ID": 4,              # письмо
+            "PROVIDER_ID": "CRM_EMAIL",
+            "SUBJECT": subject,
+            "DESCRIPTION": body,
+            "DESCRIPTION_TYPE": 3,     # HTML
+            "DIRECTION": 2,            # исходящее
+            "COMPLETED": "Y",
+        }
+        if to:
+            fields["SETTINGS"] = {"EMAIL": {"TO": [{"VALUE": to}]}}
+        if from_:
+            fields["SETTINGS"] = {**(fields.get("SETTINGS") or {}),
+                                  "EMAIL": {**((fields.get("SETTINGS") or {}).get("EMAIL") or {}),
+                                            "FROM": from_}}
+        return self.call("crm.activity.add", {"fields": fields})
 
 
 def main() -> None:

@@ -739,13 +739,62 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <th class="admin-only" style="width:150px">Действия</th>
       </tr></thead><tbody id="icDevRows"></tbody></table></div>
     </div>
+
+    <div class="panel admin-only">
+      <h2 class="sec">Время панелей</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>ncLoadTime())"><svg class="i"><use href="#i-refresh"/></svg>Проверить время</button>
+        <button class="sm danger" onclick="btnLoad(this,()=>ncSyncTime())"><svg class="i"><use href="#i-refresh"/></svg>Синхронизировать время</button>
+        <span class="sp"></span><span class="mut" id="ncTimeInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:480px">
+        <table><thead><tr>
+          <th>Объект</th><th style="width:150px">Подъезд</th><th style="width:120px">IP</th>
+          <th style="width:170px">Время панели</th><th style="width:120px">Расхождение</th>
+          <th style="width:70px">NTP</th><th style="width:60px">TZ</th><th style="width:90px"></th>
+        </tr></thead><tbody id="ncTimeRows"></tbody></table></div>
+      <div class="hint">Сравнивается время панели с нашим (Екатеринбург, UTC+5). Кнопка «Синхронизировать время»
+      записывает текущее время во все панели <b>реально</b> и включает NTP с часовым поясом Екб (<b>TZ=25</b>).
+      Важно: у панелей со старым <b>TZ=21</b> NTP ставит московское время (−2ч), поэтому время «уезжает» — синхронизация исправляет зону.</div>
+    </div>
   </section>
 
   <!-- ДОМОФОНИЯ: СОБЫТИЯ -->
   <section id="v-devents" class="view">
     <div class="panel">
-      <h2 class="sec">События</h2>
-      <div class="empty">Сводки по всем панелям пока нет. Лог отдельной панели — в разделе «Обзор» → «Лог панели».</div>
+      <h2 class="sec">События домофонии (сводно по всем панелям)</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>icEvLoad())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icEvCollect())"><svg class="i"><use href="#i-download"/></svg>Собрать логи с панелей</button>
+        <label class="mut"><input type="checkbox" id="icEvAuto"> автосбор</label>
+        <a class="sec sm" id="icEvCsv" href="#" onclick="icEvCsv();return false"><svg class="i"><use href="#i-download"/></svg>CSV</a>
+        <span class="sp"></span><span class="mut" id="icEvInfo"></span>
+      </div>
+      <div class="kpi" id="icEvKpi" style="margin-bottom:14px"></div>
+      <div class="toolbar">
+        <select id="icEvSite" onchange="icEvLoad()" style="min-width:220px"><option value="">все объекты</option></select>
+        <input id="icEvQuery" placeholder="поиск по тексту" style="width:200px" onkeydown="if(event.key==='Enter')icEvLoad()">
+        <select id="icEvCat" onchange="icEvLoad()" style="width:150px">
+          <option value="">все категории</option>
+          <option value="door">открытие двери</option>
+          <option value="call">вызов</option>
+          <option value="error">ошибка</option>
+          <option value="sip">SIP</option>
+          <option value="other">прочее</option>
+        </select>
+        <input id="icEvFrom" type="date" style="width:150px" onchange="icEvLoad()">
+        <input id="icEvTo" type="date" style="width:150px" onchange="icEvLoad()">
+        <label class="mut"><input type="checkbox" id="icEvUnack" onchange="icEvLoad()"> только неподтверждённые</label>
+      </div>
+      <div class="tablebox" style="max-height:560px">
+        <table><thead><tr>
+          <th style="width:150px">Время</th><th style="width:170px">Объект</th>
+          <th style="width:110px">Подъезд</th><th style="width:90px">Категория</th>
+          <th>Событие</th><th style="width:90px">Статус</th>
+        </tr></thead><tbody id="icEvRows"></tbody></table></div>
+      <div class="hint">Сводная лента логов со всех панелей Beward. Категории: открытие двери, вызов,
+      ошибка, SIP, прочее. Служебные запросы программы скрываются. Автосбор периодически снимает
+      логи и пополняет базу (в составе монитора панелей). SIP-пароли и настройки не читаются.</div>
     </div>
   </section>
 
@@ -772,6 +821,24 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
           <th style="width:160px">Панель</th><th style="width:60px">Фото</th>
           <th>ФИО</th><th style="width:120px">Итог</th>
         </tr></thead><tbody id="icDealsRows"></tbody></table></div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Проведение заявок по кодам КТО-ТАМ</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>icCodeRun(0))"><svg class="i"><use href="#i-play"/></svg>Прогнать (теневой)</button>
+        <button class="sm danger" onclick="btnLoad(this,()=>icCodeRun(1))"><svg class="i"><use href="#i-play"/></svg>Прогнать БОЕВОЙ</button>
+        <label class="mut"><input type="checkbox" id="icCodeAuto" onchange="icCodeAutoToggle()"> авто</label>
+        <span class="sp"></span>
+        <span class="mut" id="icCodeInfo"></span>
+      </div>
+      <div class="kpi" id="icCodeKpi" style="margin-bottom:14px"></div>
+      <div class="hint">Заявки домофонии смешанные: наши (услуга <b>KtoTam/BEWARD</b>) и
+      автомаршалы (услуга <b>MARSHAL</b>, другие домофоны по SIM) — различаются по услуге
+      (товарной позиции сделки). Обрабатываются только наши: по адресу и подъезду находится
+      устройство в КТО-ТАМ, берётся код активации квартиры (<code>activation_password</code>) и
+      отправляется письмом жильцу («Пароль от приложения Kto-tam.com и инструкция»). Автомаршалы
+      пропускаются. Теневой режим ничего не отправляет, только показывает. SIP не затрагивается.</div>
     </div>
 
     <div class="panel">
@@ -921,6 +988,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <button class="sec" onclick="btnLoad(this,()=>mfLoad())"><svg class="i"><use href="#i-refresh"/></svg>Показать из БД</button>
         <button class="sec" onclick="btnLoad(this,()=>mfCollect())"><svg class="i"><use href="#i-download"/></svg>Собрать со всех панелей</button>
         <button onclick="btnLoad(this,()=>mfSave())"><svg class="i"><use href="#i-key"/></svg>Сохранить в БД</button>
+        <label class="mut"><input type="checkbox" id="mfAutoPoll" onchange="mfAutoPollToggle()"> автоопрос</label>
         <span class="sp"></span><span class="mut" id="mfInfo"></span>
       </div>
       <div class="tablebox" style="max-height:560px">
@@ -933,8 +1001,9 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
           <th style="width:260px"></th>
         </tr></thead><tbody id="mfRows"></tbody></table>
       </div>
-      <div class="hint">Список прописанных Mifare-ключей (до 177 на панель). «Собрать со всех
-      панелей» читает метки с устройств; «Сохранить в БД» кладёт прочитанное в базу панели.
+      <div class="hint">Список прописанных Mifare-ключей панели (число меток у каждой панели своё).
+      «Собрать со всех панелей» читает метки с устройств; «Сохранить в БД» кладёт прочитанное в базу панели.
+      <b>Автоопрос</b> периодически сам снимает метки со всех панелей и обновляет базу (в фоне, в составе мониторинга панелей).
       «Экспорт CSV» — как кнопка Export в панели; «Импорт CSV» — записывает метки в панель
       (как кнопка Import). UID/заводские коды — <b>секрет</b>: доступ только администратору.</div>
     </div>
@@ -2556,10 +2625,11 @@ function igo(v){
   if(v==='dsrvcodes')scLoad();
   if(v==='dmifare')mfLoad();
   if(v==='dktotam')ktLoad();
+  if(v==='devents')icEvLoad();
   if(v==='djournal')loadIcJournal();
   if(v==='dbackups'){loadIcBackups();loadIcImports()}
   if(v==='doverview'){icFillDevSelect();icLoadLogFiles();icMonitorLoad()}
-  if(v==='ddevices'){icCheckAll(true)}
+  if(v==='ddevices'){icCheckAll(true);ncLoadTime()}
   if(v==='daccess'){faEnsureDevs();icLoadDeals()}
 }
 
@@ -7507,6 +7577,40 @@ async function icAutoToggle(){
   await icLoadDeals();
 }
 
+/* ---- домофония: проведение заявок по кодам КТО-ТАМ ---- */
+async function icCodeLoad(){
+  let st; try{ st=await j('/api/intercom/ic-code-state') }catch(e){ return }
+  const c=st.counts||{};
+  document.getElementById('icCodeKpi').innerHTML=`
+    <div class="box"><div class="v">${c.new||0}</div><div class="l">в очереди</div></div>
+    <div class="box"><div class="v">${c.done||0}</div><div class="l">обработано</div></div>
+    <div class="box"><div class="v">${c.review||0}</div><div class="l">на проверку</div></div>
+    <div class="box"><div class="v">${c.error||0}</div><div class="l">ошибки</div></div>`;
+  document.getElementById('icCodeAuto').checked=!!st.running;
+  const mode=st.dry_run?'теневой':'БОЕВОЙ';
+  document.getElementById('icCodeInfo').textContent=
+    (st.running?'авто ВКЛ':'авто выкл')+' · режим: '+mode
+    +(st.available?'':' · КТО-ТАМ не настроен')
+    +(st.halt&&st.halt.reason?(' · СТОП: '+st.halt.reason):'');
+}
+async function icCodeRun(live){
+  const msg=live?('БОЕВОЙ прогон: письма с кодами будут РЕАЛЬНО отправлены жильцам, заявки переведены в «Исполнено».\nПродолжить?'):
+    ('Теневой прогон: ничего не отправлять, только показать, что было бы сделано.');
+  if(!confirm(msg))return;
+  document.getElementById('icCodeInfo').textContent='прогон…';
+  const r=await j('/api/intercom/ic-code-run?live='+live+'&limit=50',{method:'POST'});
+  document.getElementById('icCodeInfo').textContent=r.ok?
+    ('прочитано '+r.read+', обработано '+r.done+', на проверку '+r.review+
+     ', ошибок '+r.error+', пропущено '+r.skipped):
+    ('ошибка: '+(r.error||JSON.stringify(r)));
+  await icCodeLoad();
+}
+async function icCodeAutoToggle(){
+  const on=document.getElementById('icCodeAuto').checked;
+  await j('/api/intercom/ic-code-set?action='+(on?'start':'stop'),{method:'POST'});
+  await icCodeLoad();
+}
+
 /* ---- домофония: доступ лиц ---- */
 async function faEnsureDevs(){
   if(!IC_DEVS.length){const r=await j('/api/intercom/devices'); IC_DEVS=r.devices||[]}
@@ -7805,6 +7909,137 @@ async function mfLoad(){
     <td class="mut">${fmtTs(r.updated_at)} ${r.updated_by?('· '+esc(r.updated_by)):''}</td>
     <td><a class="mut" href="#" onclick="mfOpen(${jsArg(r.panel_id)});return false">открыть</a></td>
   </tr>`).join('')||'<tr><td colspan="6" class="empty">в БД пока ничего нет — «Собрать со всех панелей»</td></tr>';
+  try{
+    const st=await j('/api/intercom/monitor');
+    const mf=(st&&st.mifare)||{};
+    const cb=document.getElementById('mfAutoPoll');
+    if(cb)cb.checked=!!mf.on&&!!st.running;
+  }catch(e){}
+}
+async function mfAutoPollToggle(){
+  const cb=document.getElementById('mfAutoPoll');
+  const on=cb&&cb.checked;
+  const d=await j('/api/v1/intercom/mifare/poll-set?on='+(on?'1':'0'),{method:'POST'});
+  if(on&&!(d&&d.on)){alert('не удалось включить автоопрос');cb&&(cb.checked=false);return}
+  document.getElementById('mfInfo').textContent=
+    'автоопрос меток: '+(d&&d.on?'включён':'выключен')+', интервал '+((d&&d.interval)||0)+' с';
+}
+async function mfCollect(){
+  document.getElementById('mfInfo').textContent='читаю метки со всех панелей…';
+  const d=await j('/api/intercom/mifare/collect',{method:'POST'});
+  const items=(d&&d.items)||[];
+  window.MF_COLLECTED=items;
+  document.getElementById('mfInfo').textContent=
+    `прочитано с ${items.length} панелей, меток ${d.cards||0}`;
+}
+
+/* ---- домофония: события (сводная лента со всех панелей) ---- */
+const IC_EV_CAT={door:['b-ok','открытие'],call:['b-rev','вызов'],
+  error:['b-err','ошибка'],sip:['b-mut','SIP'],other:['b-mut','прочее']};
+function icEvParams(){
+  const p=new URLSearchParams();
+  const g=id=>document.getElementById(id);
+  if(g('icEvSite').value)p.set('site',g('icEvSite').value);
+  if(g('icEvCat').value)p.set('category',g('icEvCat').value);
+  if(g('icEvQuery').value)p.set('query',g('icEvQuery').value);
+  if(g('icEvFrom').value)p.set('date_from',g('icEvFrom').value+' 00:00:00');
+  if(g('icEvTo').value)p.set('date_to',g('icEvTo').value+' 23:59:59');
+  if(g('icEvUnack').checked)p.set('ack','no');
+  return p;
+}
+async function icEvFillSites(){
+  const sel=document.getElementById('icEvSite');
+  if(sel.dataset.filled)return;
+  try{
+    const d=await j('/api/intercom/devices'); const items=(d&&d.devices)||[];
+    const sites=[...new Set(items.map(x=>x.site).filter(Boolean))].sort();
+    sites.forEach(s=>{const o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o)});
+    sel.dataset.filled='1';
+  }catch(e){}
+}
+async function icEvLoad(){
+  await icEvFillSites();
+  const p=icEvParams(); p.set('limit','500');
+  const d=await j('/api/v1/intercom/events?'+p.toString());
+  const items=(d&&d.items)||[]; const c=(d&&d.counts)||{};
+  document.getElementById('icEvKpi').innerHTML=`
+    <div class="box"><div class="v">${c.total||0}</div><div class="l">всего</div></div>
+    <div class="box"><div class="v">${c.door||0}</div><div class="l">открытий</div></div>
+    <div class="box"><div class="v">${c.call||0}</div><div class="l">вызовов</div></div>
+    <div class="box"><div class="v">${c.error||0}</div><div class="l">ошибок</div></div>
+    <div class="box"><div class="v">${c.sip||0}</div><div class="l">SIP</div></div>`;
+  const map=IC_EV_CAT;
+  document.getElementById('icEvRows').innerHTML=items.map(e=>`<tr>
+    <td class="num">${esc(e.ts)}</td>
+    <td>${esc(e.site)||'—'}</td>
+    <td class="mut">${esc(e.entrance)||'—'}</td>
+    <td>${badge(e.category||'other',map)}</td>
+    <td class="mut">${esc(e.text)}</td>
+    <td>${e.ack?'<span class="badge b-mut">подтв.</span>':'<span class="badge b-rev">новое</span>'}</td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">событий нет — нажмите «Собрать логи с панелей»</td></tr>';
+  document.getElementById('icEvInfo').textContent=`показано: ${items.length}`;
+  try{ const st=await j('/api/intercom/monitor'); const cb=document.getElementById('icEvAuto');
+    if(cb)cb.checked=!!((st&&st.events&&st.events.on)!==false&&(st&&st.running)); }catch(e){}
+}
+async function icEvCollect(){
+  document.getElementById('icEvInfo').textContent='читаю логи со всех панелей…';
+  const d=await j('/api/v1/intercom/events/collect',{method:'POST'});
+  document.getElementById('icEvInfo').textContent=d&&d.ok?
+    (`панелей ${d.panels_ok}/${d.panels}, событий ${d.events}, новых ${d.added}`):
+    ('ошибка: '+((d&&d.error)||''));
+  await icEvLoad();
+}
+function icEvCsv(){
+  const p=icEvParams();
+  window.open('/api/v1/intercom/events/export?'+p.toString(),'_blank');
+}
+async function icEvAutoToggle(){
+  const on=document.getElementById('icEvAuto').checked;
+  await j('/api/v1/intercom/events/poll-set?on='+(on?'1':'0'),{method:'POST'});
+  document.getElementById('icEvInfo').textContent='автосбор событий: '+(on?'включён':'выключен');
+}
+document.addEventListener('change',e=>{
+  if(e.target&&e.target.id==='icEvAuto')icEvAutoToggle();
+});
+
+/* ---- домофония: время панелей ---- */
+function ncFmtDiff(sec){
+  if(sec==null)return '<span class="badge b-mut">нет данных</span>';
+  const a=Math.abs(sec);
+  const label=a<60?(''+sec+' с'):( (sec<0?'-':'+')+Math.round(a/60)+' мин');
+  return a<=60?('<span class="badge b-ok">'+label+'</span>'):('<span class="badge b-err">'+label+'</span>');
+}
+async function ncLoadTime(){
+  document.getElementById('ncTimeInfo').textContent='проверяю время панелей…';
+  const d=await j('/api/v1/intercom/panels-time');
+  const items=(d&&d.items)||[];
+  document.getElementById('ncTimeRows').innerHTML=items.map(x=>`<tr>
+    <td>${esc(x.site)||'—'}</td><td class="mut">${esc(x.entrance)||'—'}</td>
+    <td class="num">${esc(x.host)||'—'}</td>
+    <td class="num">${esc(x.panel_time)||'—'}</td>
+    <td>${x.ok?ncFmtDiff(x.diff_seconds):'<span class="badge b-mut">нет ответа</span>'}</td>
+    <td class="mut">${esc(x.ntp)||'—'}</td>
+    <td class="mut">${x.tz==='21'?'<span class="badge b-err">21</span>':(esc(x.tz)||'—')}</td>
+    <td>${x.ok?`<button class="sm" onclick="ncSyncOne('${esc(x.id)}')">синхр.</button>`:''}</td>
+  </tr>`).join('')||'<tr><td colspan="8" class="empty">панелей нет</td></tr>';
+  document.getElementById('ncTimeInfo').textContent=
+    `наше время: ${esc((d&&d.our_time)||'')} · сбито (>1 мин): ${(d&&d.bad)||0} из ${(d&&d.total)||0}`;
+}
+async function ncSyncOne(id){
+  if(!confirm('Синхронизировать время этой панели и включить NTP (TZ=Екб)?'))return;
+  document.getElementById('ncTimeInfo').textContent='синхронизирую панель '+id+'…';
+  const d=await j('/api/v1/intercom/panels-time/sync?id='+encodeURIComponent(id),{method:'POST'});
+  document.getElementById('ncTimeInfo').textContent=d&&d.ok?
+    ('панель '+id+': успешно '+d.done+', ошибок '+d.fail):('ошибка: '+((d&&d.error)||''));
+  await ncLoadTime();
+}
+async function ncSyncTime(){
+  if(!confirm('Записать текущее время во ВСЕ панели и включить NTP (TZ=Екб)?\nЭто реально изменит время на домофонах.'))return;
+  document.getElementById('ncTimeInfo').textContent='синхронизирую время…';
+  const d=await j('/api/v1/intercom/panels-time/sync',{method:'POST'});
+  document.getElementById('ncTimeInfo').textContent=d&&d.ok?
+    ('синхронизировано: успешно '+d.done+', ошибок '+d.fail):('ошибка: '+((d&&d.error)||''));
+  await ncLoadTime();
 }
 async function mfCollect(){
   document.getElementById('mfInfo').textContent='читаю метки со всех панелей…';
