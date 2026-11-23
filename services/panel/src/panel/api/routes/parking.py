@@ -132,6 +132,51 @@ def parking_autosync_state(
     return parking.get_autosync()
 
 
+# ---------- обратная сверка (камера ↔ заявки) ----------
+@router.get("/api/v1/parking/reconcile")
+def parking_reconcile_state(
+    _: Annotated[UserSession, Depends(require_operator)],
+    parking: Annotated[ParkingAdapter, Depends(parking_dep)],
+) -> dict[str, Any]:
+    return parking.get_reconcile()
+
+
+@router.post("/api/v1/parking/reconcile")
+def parking_reconcile_run(
+    req: Request,
+    session: Annotated[UserSession, Depends(require_admin)],
+    store: Annotated[Store, Depends(store_dep)],
+    parking: Annotated[ParkingAdapter, Depends(parking_dep)],
+    days: int | None = None,
+    camera_id: str | None = None,
+) -> dict[str, Any]:
+    """Обратная сверка: только читает камеры и заявки, ничего не меняет (теневой режим)."""
+    client_ip = get_client_ip(req)
+    req_id = get_current_request_id()
+    store.add_audit(
+        session.user_login, session.role, client_ip, "reconcile_run",
+        resource_id=camera_id or "", details=f"days={days}", request_id=req_id,
+    )
+    return parking.run_reconcile(days=days, camera_id=camera_id)
+
+
+@router.post("/api/v1/parking/reconcile-set")
+def parking_reconcile_set_days(
+    req: Request,
+    session: Annotated[UserSession, Depends(require_admin)],
+    store: Annotated[Store, Depends(store_dep)],
+    parking: Annotated[ParkingAdapter, Depends(parking_dep)],
+    days: int = 30,
+) -> dict[str, Any]:
+    client_ip = get_client_ip(req)
+    req_id = get_current_request_id()
+    store.add_audit(
+        session.user_login, session.role, client_ip, "reconcile_set_days",
+        details=f"days={days}", request_id=req_id,
+    )
+    return parking.set_reconcile_days(days)
+
+
 @router.post("/api/v1/parking/sync/trigger")
 def parking_sync_trigger(
     req: Request,

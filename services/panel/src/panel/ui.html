@@ -431,6 +431,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 <nav>
   <button type="button" class="navb active" data-v="overview" onclick="go('overview')">Обзор</button>
   <button type="button" class="navb" data-v="deals" onclick="go('deals')">Заявки</button>
+  <button type="button" class="navb" data-v="reconcile" onclick="go('reconcile')">Сверка</button>
   <button type="button" class="navb" data-v="plates" onclick="go('plates')">Номера</button>
   <button type="button" class="navb" data-v="journal" onclick="go('journal')">Журнал</button>
   <button type="button" class="navb" data-v="backups" onclick="go('backups')">Бекапы</button>
@@ -513,6 +514,38 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       В теневом режиме заявка остаётся в очереди (ничего не меняется). Номера берутся из полей
       «Добавить / удалить» — поддерживается и «Добавить ещё», и перечисление через запятую.
       Текст вместо номера попадает в «Примечание» и даёт итог «на проверку».</div>
+    </div>
+  </section>
+
+  <!-- СВЕРКА -->
+  <section id="v-reconcile" class="view">
+    <div class="panel">
+      <h2 class="sec">Обратная сверка: камеры ↔ заявки</h2>
+      <div class="toolbar">
+        <span class="mut">Окно сверки, дней</span>
+        <input id="recDays" type="number" min="1" max="365" value="30" style="width:80px">
+        <span class="mut">Камера</span>
+        <select id="recCam"><option value="">все камеры</option></select>
+        <button class="sec sm admin-only" onclick="btnLoad(this,()=>reconcileRun())"><svg class="i"><use href="#i-pulse"/></svg>Проверить сейчас</button>
+        <button class="sec sm admin-only" onclick="btnLoad(this,()=>reconcileSaveDays())">Сохранить окно</button>
+        <span class="sp"></span>
+        <span class="mut" id="recInfo"></span>
+      </div>
+      <div class="hint">Сверка сравнивает номера в камерах с заявками
+      Битрикс24 за последние <b>N дней</b> (по дате подачи заявки). Эталон — заявки, доведённые до
+      <code>C1:WON</code>: добавление номера учитывается, удаление исключает. Найденные расхождения:
+      <b>потеряно</b> (в заявке есть, в камере нет — жильца не пустят), <b>лишнее</b> (в камере есть,
+      в свежих заявках нет), <b>данные</b> (ФИО/телефон не совпадают с заявкой), <b>цвет</b>
+      (не «Прочее»). Сверка только <b>показывает</b> — в камерах ничего не меняется (теневой режим).</div>
+    </div>
+
+    <div class="kpi" id="recKpi" style="margin:8px 0 16px"></div>
+
+    <div class="panel">
+      <h2 class="sec">Расхождения последней сверки</h2>
+      <div class="tablebox"><table><thead><tr>
+        <th>Тип</th><th>Камера</th><th>Номер</th><th>Заявка</th><th>Место</th><th>Что не так</th>
+      </tr></thead><tbody id="recRows"></tbody></table></div>
     </div>
   </section>
 
@@ -2617,6 +2650,7 @@ function switchView(prefix, navAttr, v){
 function go(v){
   switchView('parking','v',v);
   if(v==='deals')loadDeals();
+  if(v==='reconcile')loadReconcile();
   if(v==='plates')loadDetails();
   if(v==='journal'){loadReq();loadLog()}
   if(v==='backups'){loadBackup();loadBackups();loadImports()}
@@ -8381,6 +8415,8 @@ async function loadStatus(){
   const opts=d.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   ['camSel','mCam'].forEach(id=>{const s=document.getElementById(id);
     if(s.options.length!==d.length) s.innerHTML=opts});
+  const rc=document.getElementById('recCam');
+  if(rc&&rc.options.length!==d.length+1){rc.innerHTML='<option value="">все камеры</option>'+opts}
   const sum=document.getElementById('kpi');
   sum.innerHTML=`
     <div class="box"><div class="v">${d.length}</div><div class="l">камер</div></div>
@@ -8413,6 +8449,54 @@ async function loadDeals(){
     <td>${esc(x.park)||'—'}</td>
     <td class="mut">${esc(x.note)||'—'}</td><td>${badge(x.status||'new',map)}</td>
   </tr>`).join('')||'<tr><td colspan="11" class="empty">нет заявок</td></tr>';
+}
+
+/* ---- обратная сверка ---- */
+const REC_MAP={missing:['b-err','потеряно'],extra:['b-rev','лишнее'],
+  stale_owner:['b-rev','данные'],color:['b-rev','цвет']};
+async function loadReconcile(){
+  const st=await j('/api/reconcile');
+  document.getElementById('recDays').value=st.days||30;
+  const last=st.last;
+  if(!last){
+    document.getElementById('recInfo').textContent='сверок ещё не было';
+    document.getElementById('recKpi').innerHTML='';
+    document.getElementById('recRows').innerHTML='<tr><td colspan="6" class="empty">нет данных — нажмите «Проверить сейчас»</td></tr>';
+    return;
+  }
+  const when=fmt(last.ts);
+  document.getElementById('recInfo').textContent=
+    `последняя: ${when} · окно ${last.days} дн. · камер ${last.cameras_ok}`+
+    (last.cameras_err?` (ошибок ${last.cameras_err})`:'');
+  document.getElementById('recKpi').innerHTML=`
+    <div class="box"><div class="v">${last.missing||0}</div><div class="l">потеряно (нет в камере)</div></div>
+    <div class="box"><div class="v">${last.extra||0}</div><div class="l">лишнее (нет в заявках)</div></div>
+    <div class="box"><div class="v">${last.stale_owner||0}</div><div class="l">данные (ФИО/телефон)</div></div>
+    <div class="box"><div class="v">${last.color||0}</div><div class="l">цвет не «Прочее»</div></div>`;
+  const items=last.items||[];
+  document.getElementById('recRows').innerHTML=items.map(x=>`<tr>
+    <td>${badge(x.kind,REC_MAP)}</td>
+    <td>${esc(x.camera_id)||'—'}</td>
+    <td class="num">${esc(x.plate)||'—'}</td>
+    <td class="num">${x.deal_id!=null?esc(x.deal_id):'—'}</td>
+    <td>${esc(x.place)||'—'}</td>
+    <td class="mut">${esc(x.detail)||'—'}</td>
+  </tr>`).join('')||'<tr><td colspan="6" class="empty">расхождений нет</td></tr>';
+}
+async function reconcileRun(){
+  const days=parseInt(document.getElementById('recDays').value)||30;
+  const cam=document.getElementById('recCam').value;
+  const q='?days='+encodeURIComponent(days)+(cam?('&camera_id='+encodeURIComponent(cam)):'');
+  const r=await j('/api/reconcile'+q,{method:'POST'});
+  if(r.error) alert('Сверка не выполнена: '+r.error);
+  else alert(`Сверка выполнена.\n\nПотеряно: ${r.missing||0}\nЛишнее: ${r.extra||0}\n`+
+    `Данные: ${r.stale_owner||0}\nЦвет: ${r.color||0}\n\nВсего расхождений: ${r.total||0}`);
+  await loadReconcile();
+}
+async function reconcileSaveDays(){
+  const days=parseInt(document.getElementById('recDays').value)||30;
+  await j('/api/reconcile-set?days='+encodeURIComponent(days),{method:'POST'});
+  await loadReconcile();
 }
 
 /* ---- номера камеры ---- */

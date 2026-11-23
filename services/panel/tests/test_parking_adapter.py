@@ -77,3 +77,34 @@ def test_upstream_unavailable() -> None:
 
     assert exc_info.value.status == 502
     assert exc_info.value.code == "upstream_unavailable"
+
+
+def test_get_reconcile() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/reconcile"
+        return httpx.Response(200, json={"days": 30, "last": None})
+
+    client = make_mock_transport(handler)
+    adapter = ParkingAdapter(base_url="http://test-parking:8081", token="example-token", client=client)
+    assert adapter.get_reconcile() == {"days": 30, "last": None}
+
+
+def test_run_reconcile_sends_options_and_key() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/reconcile"
+        assert request.headers.get("Idempotency-Key", "").startswith("panel:reconcile:run:")
+        return httpx.Response(200, json={"days": 14, "total": 1, "items": []})
+
+    client = make_mock_transport(handler)
+    adapter = ParkingAdapter(base_url="http://test-parking:8081", token="example-token", client=client)
+    assert adapter.run_reconcile(days=14, camera_id="cam1")["days"] == 14
+
+
+def test_set_reconcile_days() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/reconcile-set"
+        return httpx.Response(200, json={"days": 7, "last": None})
+
+    client = make_mock_transport(handler)
+    adapter = ParkingAdapter(base_url="http://test-parking:8081", token="example-token", client=client)
+    assert adapter.set_reconcile_days(7)["days"] == 7

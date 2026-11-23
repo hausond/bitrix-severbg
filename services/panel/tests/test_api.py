@@ -43,6 +43,12 @@ def app_client(tmp_path: Path) -> tuple[TestClient, Store, AuthManager]:
             return httpx.Response(200, json={"items": [{"id": "cam1", "name": "Шлагбаум 1"}]})
         if path == "/v1/deals":
             return httpx.Response(200, json={"items": [{"deal_id": 101, "title": "Заявка 101"}]})
+        if path == "/v1/reconcile":
+            if request.method == "GET":
+                return httpx.Response(200, json={"days": 30, "last": None})
+            return httpx.Response(200, json={"days": 30, "total": 2, "items": [{"kind": "missing"}]})
+        if path == "/v1/reconcile-set":
+            return httpx.Response(200, json={"days": 14, "last": None})
         return httpx.Response(404, json={"detail": "not found"})
 
     parking_transport = httpx.MockTransport(parking_handler)
@@ -175,6 +181,25 @@ def test_parking_proxy_endpoints(app_client: tuple[TestClient, Store, AuthManage
     deals = resp_deals.json()
     assert len(deals) == 1
     assert deals[0]["deal_id"] == 101
+
+
+def test_parking_reconcile_proxy(app_client: tuple[TestClient, Store, AuthManager]) -> None:
+    client, _, _ = app_client
+    client.post("/api/v1/auth/login", json={"login": "testadmin", "password": "example-password"})
+
+    # Состояние сверки (чтение).
+    resp = client.get("/api/v1/parking/reconcile")
+    assert resp.status_code == 200
+    assert resp.json()["days"] == 30
+
+    # Запуск сверки (админ): параметры уходят в parking, ответ возвращается панелью.
+    run = client.post("/api/v1/parking/reconcile?days=30")
+    assert run.status_code == 200
+    assert run.json()["total"] == 2
+    # Смена окна.
+    setd = client.post("/api/v1/parking/reconcile-set?days=14")
+    assert setd.status_code == 200
+    assert setd.json()["days"] == 14
 
 
 def test_video_endpoints(app_client: tuple[TestClient, Store, AuthManager]) -> None:
