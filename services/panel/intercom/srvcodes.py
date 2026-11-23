@@ -145,8 +145,10 @@ def write_service_codes(host: str, user: str, pwd: str,
     qs = urllib.parse.urlencode(params)
     st, raw = _get(host, f"{SRVCODES_CGI}?action=set&{qs}", user, pwd)
     text = raw.decode("utf-8", "replace").strip()
-    ok = st == 200 and ("ok" in text.lower() or "success" in text.lower())
-    return {"ok": ok, "status": st, "resp": text[:200]}
+    # Панель на успех отвечает 200 со «страницей» без сообщения (проверено на живой
+    # панели: action=set → 200 OK). Требовать в теле «ok»/«success» нельзя — тело пустое
+    # или это HTML, и успешная запись помечалась бы ошибкой (как в mifare.import_csv).
+    return {"ok": st == 200, "status": st, "resp": text[:200]}
 
 
 def read_for_devices(devs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:

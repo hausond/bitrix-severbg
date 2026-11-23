@@ -129,3 +129,16 @@ def test_generate_codes_keeps_active_and_is_random() -> None:
     # два прогона дают разные наборы
     gen2 = srvcodes.generate_codes(cur)
     assert gen != gen2
+
+
+def test_write_service_codes_success_on_empty_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Панель на успех отвечает 200 с пустым телом — это успех, а не ошибка."""
+    monkeypatch.setattr(srvcodes, "_get", lambda *a, **k: (200, b""))
+    res = srvcodes.write_service_codes("h", "u", "p", {"RfidScan": {"active": "open", "code": "111111", "password": "222222"}})
+    assert res["ok"] is True and res["status"] == 200
+
+
+def test_write_service_codes_error_on_non_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(srvcodes, "_get", lambda *a, **k: (500, b"error"))
+    res = srvcodes.write_service_codes("h", "u", "p", {"RfidScan": {"active": "open", "code": "111111", "password": "222222"}})
+    assert res["ok"] is False and res["status"] == 500
