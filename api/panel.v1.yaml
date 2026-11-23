@@ -666,6 +666,10 @@ paths:
                     deal_id:
                       type: integer
                       example: 8671
+                    created_at:
+                      type: integer
+                      description: Дата подачи заявки — время создания сделки в Битрикс24 (unix, с; 0 — неизвестна).
+                      example: 1750000000
                     stage:
                       type: string
                       example: "C1:NEW"

@@ -500,12 +500,14 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <span class="mut" id="dealsInfo"></span>
       </div>
       <div class="tablebox"><table><thead><tr>
-        <th>№ сделки</th>
+        <th>№ сделки</th><th>Дата заявки</th>
         <th>Очередь</th><th>Что сделать</th><th>Номера</th>
         <th>Машино-место</th><th>ФИО</th><th>Телефон</th>
         <th>Паркинг</th><th>Примечание</th><th>Итог обработки</th>
       </tr></thead><tbody id="dealRows"></tbody></table></div>
       <div class="hint"><b>№ сделки</b> — идентификатор заявки в Битрикс24.
+      <b>Дата заявки</b> — когда жилец создал заявку в Битрикс24 (может отличаться от
+      времени чтения сервисом; у старых записей — «—»).
       <b>Очередь</b> — стоит ли заявка СЕЙЧАС в очереди <code>C1:NEW</code> (её прогонит
       автозакрытие). <b>Итог обработки</b> — что произошло при последнем реальном прогоне.
       В теневом режиме заявка остаётся в очереди (ничего не меняется). Номера берутся из полей
@@ -8402,6 +8404,7 @@ async function loadDeals(){
     done:['b-ok','выполнено'],error:['b-err','ошибка'],review:['b-rev','на проверку']};
   document.getElementById('dealRows').innerHTML=d.map(x=>`<tr>
     <td class="num">${esc(x.deal_id)}</td>
+    <td>${x.created_at?fmt(x.created_at):'<span class="mut">—</span>'}</td>
     <td>${x.queued?'<span class="badge b-rev">в очереди</span>':'<span class="mut">—</span>'}</td>
     <td>${opName(x.op)}${(x.plates_n||0)>1?' <span class="mut">('+x.plates_n+' шт.)</span>':''}</td>
     <td class="num">${esc(x.plate)||'—'}${x.new_plate?' → '+esc(x.new_plate):''}</td>
@@ -8409,7 +8412,7 @@ async function loadDeals(){
     <td>${esc(x.fio)||'—'}</td><td class="num">${esc(x.phone)||'—'}</td>
     <td>${esc(x.park)||'—'}</td>
     <td class="mut">${esc(x.note)||'—'}</td><td>${badge(x.status||'new',map)}</td>
-  </tr>`).join('')||'<tr><td colspan="10" class="empty">нет заявок</td></tr>';
+  </tr>`).join('')||'<tr><td colspan="11" class="empty">нет заявок</td></tr>';
 }
 
 /* ---- номера камеры ---- */
