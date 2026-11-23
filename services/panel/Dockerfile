@@ -19,6 +19,7 @@ WORKDIR /workspace
 # Клиенты и сервис сохраняют структуру монорепозитория для путей ../../clients/python/...
 COPY clients/python/parking /workspace/clients/python/parking
 COPY clients/python/video_access /workspace/clients/python/video_access
+COPY clients/python/bitrix_gateway /workspace/clients/python/bitrix_gateway
 COPY services/panel/pyproject.toml services/panel/uv.lock services/panel/README.md services/panel/CHANGELOG.md /workspace/services/panel/
 
 WORKDIR /workspace/services/panel

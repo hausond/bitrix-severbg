@@ -3,9 +3,9 @@
 """
 b24_client.py — клиент REST API Битрикс24 (облако) для домофонии, только stdlib.
 
-Копия прямого клиента прежних парковок (scripts/b24_client.py) без выбора транспорта:
-домофония пока ходит в портал по своему вебхуку (B24_WEBHOOK_URL в services/panel/.env);
-перевод на bitrix-gateway — отдельный шаг (README панели).
+Прямой клиент домофонии (в стиле прежних парковок). Транспорт выбирает make_client():
+B24_TRANSPORT=direct (по умолчанию) — этот клиент по своему вебхуку; B24_TRANSPORT=gateway —
+B24GatewayClient поверх clients/python/bitrix_gateway (bitrix-gateway).
 
 Вебхук берётся из переменной окружения B24_WEBHOOK_URL или из файла .env
 (строка B24_WEBHOOK_URL=...). Вебхук — секрет: не логируется и не печатается
@@ -384,6 +384,51 @@ class B24Client:
                                   "EMAIL": {**((fields.get("SETTINGS") or {}).get("EMAIL") or {}),
                                             "FROM": from_}}
         return self.call("crm.activity.add", {"fields": fields})
+
+
+# ---------- выбор транспорта: напрямую или через bitrix-gateway ----------
+ENV_TRANSPORT = "B24_TRANSPORT"
+TRANSPORTS = ("direct", "gateway")
+
+
+def transport() -> str:
+    """B24_TRANSPORT: direct (по умолчанию) или gateway."""
+    value = os.environ.get(ENV_TRANSPORT, "").strip().lower() or "direct"
+    if value not in TRANSPORTS:
+        raise ValueError(f"{ENV_TRANSPORT}: ожидается direct или gateway")
+    return value
+
+
+def make_client(env_path: str | None = None) -> Any:
+    """Клиент домофонии для текущего транспорта.
+
+    direct — B24Client с вебхуком (B24_WEBHOOK_URL); gateway — B24GatewayClient
+    (clients/python/bitrix_gateway). Интерфейс у обоих один: list_deal_items,
+    get_deal, contact_info, update_deal_stage, add_email_activity, deal_product_rows.
+    """
+    if transport() == "gateway":
+        from b24_gateway import shared_client  # noqa: E402
+        return shared_client()
+    return B24Client(load_webhook(env_path))
+
+
+def check_transport(probe: bool = True) -> tuple[list[str], list[str]]:
+    """(ошибки, предупреждения) настройки транспорта — для проверки при старте.
+
+    В режиме gateway проверяются адрес, токен и зависимости клиента, а при probe=True —
+    что шлюз принимает токен панели (одно чтение справочника воронок); недоступный
+    шлюз — предупреждение. В прямом режиме настройка не проверяется: без вебхука
+    домофония всё равно заперта теневым стеком (INTERCOM_ENABLED=false).
+    """
+    try:
+        mode = transport()
+    except ValueError as exc:
+        return [str(exc)], []
+    if mode == "direct":
+        return [], []
+    from b24_gateway import check_config  # noqa: E402
+
+    return check_config(probe=probe)
 
 
 def main() -> None:

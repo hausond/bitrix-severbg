@@ -1,7 +1,9 @@
 """intercom_service.py — обёртка подсистемы домофонии (Beward DKS20211) для One Dashboard.
 
-Все модули домофонии лежат в services/panel/intercom/. В 10.7b домофония перенесена как есть,
-со своим доступом к Битрикс24 (B24_WEBHOOK_URL в .env панели). Перевод на bitrix-gateway — отдельный шаг.
+Все модули домофонии лежат в services/panel/intercom/. В 10.7b домофония перенесена как есть
+со своим доступом к Битрикс24. Транспорт выбирается переменной B24_TRANSPORT: direct (по
+умолчанию) — прямой вебхук портала (B24_WEBHOOK_URL); gateway — через bitrix-gateway
+(клиент clients/python/bitrix_gateway, токен BITRIX_GW_TOKEN_PANEL).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ if INTERCOM_DIR.is_dir() and str(INTERCOM_DIR) not in sys.path:
 
 try:
     import autoadd as ic_autoadd  # type: ignore[import-not-found]
+    import b24_client as ic_b24_client  # type: ignore[import-not-found]
     import client as ic_client  # type: ignore[import-not-found]
     import codeadd as ic_codeadd  # type: ignore[import-not-found]
     import devices as ic_devices  # type: ignore[import-not-found]
@@ -33,8 +36,23 @@ try:
     import srvcodes as ic_srvcodes  # type: ignore[import-not-found]
     INTERCOM_OK = True
 except Exception:
-    ic_autoadd = ic_client = ic_codeadd = ic_devices = ic_faces = ic_logs = ic_srvcodes = ic_mifare = ic_ktotam = None  # type: ignore[assignment]
+    ic_autoadd = ic_b24_client = ic_client = ic_codeadd = ic_devices = ic_faces = ic_logs = ic_srvcodes = ic_mifare = ic_ktotam = None  # type: ignore[assignment]
     INTERCOM_OK = False
+
+
+def check_transport(probe: bool = False) -> tuple[list[str], list[str]]:
+    """(ошибки, предупреждения) настройки транспорта Битрикс24 домофонии при старте.
+
+    Для режима gateway проверяются адрес, токен и зависимости клиента, а при
+    probe=True — что шлюз принимает токен панели. Домофонию трогаем, только когда она
+    включена (INTERCOM_ENABLED=true): в теневом стеке панель в Битрикс24 не ходит.
+    """
+    if not INTERCOM_OK or ic_b24_client is None:
+        return [], []
+    try:
+        return ic_b24_client.check_transport(probe=probe)
+    except Exception as exc:  # noqa: BLE001
+        return [f"домофония: проверка транспорта Битрикс24 не удалась: {exc}"], []
 
 
 class IntercomService:
