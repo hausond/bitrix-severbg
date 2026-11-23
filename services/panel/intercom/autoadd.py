@@ -461,15 +461,15 @@ def main() -> None:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description="Автодобавление лиц (домофония).")
-    ap.add_argument("--db", default=os.path.join(HERE, "..", "dashboard", "data",
-                                                 "dashboard.db"))
+    ap.add_argument("--db", default=os.environ.get("PANEL_DB_PATH", "").strip()
+                    or os.path.join(os.getcwd(), "data", "panel.db"))
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--limit", type=int, default=10)
     args = ap.parse_args()
 
-    from store import Store  # noqa: E402
+    from panel.store import Store  # noqa: E402
     store = Store(os.path.abspath(args.db))
     eng = IntercomAutoAdd(store, dry_run=not args.live)
     if args.once:

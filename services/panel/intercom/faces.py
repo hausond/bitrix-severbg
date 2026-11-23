@@ -226,10 +226,13 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "list":
         host = sys.argv[2] if len(sys.argv) > 2 else "11.100.10.127"
         d = next((x for x in all_devices() if x["host"] == host), None)
-        user, pwd = creds(d)
-        rows = list_faces(host, user, pwd)
-        print(f"Лиц на {host}: {len(rows)}")
-        for r in rows[:40]:
-            print(f"  {r['id']:>4} {r['name'][:40]:42} {r['address']}")
+        if not d:
+            print(f"Панель {host} не найдена в справочнике.")
+        else:
+            user, pwd = creds(d)
+            rows = list_faces(host, user, pwd)
+            print(f"Лиц на {host}: {len(rows)}")
+            for r in rows[:40]:
+                print(f"  {r['id']:>4} {r['name'][:40]:42} {r['address']}")
     else:
         print("Использование: faces.py list [host]")

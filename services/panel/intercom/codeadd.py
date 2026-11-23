@@ -214,8 +214,6 @@ class IntercomCodeAdd:
                                     d.get("house", ""), d.get("entrance", ""))
         if not cands:
             return "", "дом/подъезд не найден в КТО-ТАМ", {}
-        if self.store is not None:
-            pass
         dev = cands[0]
         did = dev.get("device_idi")
         try:
