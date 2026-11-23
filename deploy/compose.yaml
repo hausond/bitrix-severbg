@@ -293,10 +293,16 @@ services:
       B24_TRANSPORT: gateway
       REDLINE_TRANSPORT: gateway
       INTERCOM_ENABLED: "false"
+      # Бэкапы и файлы для прямой загрузки в панели домофонов — на томе, иначе теряются
+      # при пересоздании контейнера (пути читает intercom/backup.py).
+      INTERCOM_BACKUP_DIR: /intercom-backups
+      INTERCOM_IMPORT_DIR: /intercom-import
       DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
     volumes:
       - panel-data:/data
       - panel-intercom-logs:/intercom-logs
+      - panel-intercom-backups:/intercom-backups
+      - panel-intercom-import:/intercom-import
     depends_on:
       parking:
         condition: service_healthy
@@ -387,4 +393,6 @@ volumes:
   parking-import:
   panel-data:
   panel-intercom-logs:
+  panel-intercom-backups:
+  panel-intercom-import:
   pc-admin-data:

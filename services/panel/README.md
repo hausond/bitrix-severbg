@@ -114,6 +114,10 @@
 | `PANEL_PC_ADMIN_PASSWORD` | — | Пароль администратора ПК (**секрет**); пусто — такой учётной записи нет |
 | `ALLOWED_IPS` | `*` | Белый список разрешённых IP через запятую (локальные разрешены всегда) |
 | `B24_WEBHOOK_URL` | — | Вебхук Битрикс24 для модуля домофонии (**секрет**) |
+| `INTERCOM_ENABLED` | `false` | Теневой стек домофонии: `false` — записи в панели Beward запрещены |
+| `PANEL_INTERCOM_LOGS_DIR` | `intercom-logs` | Каталог автосбора журналов (в Docker — том `/intercom-logs`) |
+| `INTERCOM_BACKUP_DIR` | `intercom-backups` | Каталог бэкапов панелей (в Docker — том `/intercom-backups`) |
+| `INTERCOM_IMPORT_DIR` | `intercom-import` | Каталог файлов для прямой загрузки меток (в Docker — том `/intercom-import`) |
 
 ---
 
