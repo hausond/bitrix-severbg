@@ -219,6 +219,7 @@
 - **Бэкапы:** `GET /v1/backups` — список резервных копий белых списков, `GET /v1/backups/{filename}` — скачивание, `POST /v1/backups` — создание бэкапа, `POST /v1/backups/{filename}/restore` — восстановление.
 - **Управление автодобавлением:** `GET /v1/sync/status`, `POST /v1/sync/trigger` — запуск/остановка фонового цикла.
 - **Ручные операции:** `POST /v1/actions/add`, `POST /v1/actions/remove`, `POST /v1/actions/change`.
+- **Обратная сверка:** `GET /v1/reconcile` — окно и последний отчёт, `POST /v1/reconcile` — прогон сейчас, `POST /v1/reconcile-set` — смена окна в днях. Сравнивает номера камер с заявками `C1:WON` за окно (по дате подачи) и только показывает расхождения (теневой режим).
 - **Отчеты:** `GET /v1/reports/sales` (через bitrix-gateway), `GET /v1/diagnostics` (через bitrix-gateway).
 - **Служебные:** `/healthz`, `/readyz`, `/metrics`.
 - **Авторизация:** Bearer `PARKING_TOKEN_PANEL`.
