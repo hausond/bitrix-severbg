@@ -536,7 +536,12 @@ func TestMigration0013KeepsMachines(t *testing.T) {
 	rawBefore, _ := rawPassword(t, s, "m1")
 	// Возвращаем базу в состояние до миграции 0013: таблицы роутеров нет, записи о миграции нет.
 	// Миграция 0016 меняет таблицу роутеров и зависит от неё — откатываем и её, чтобы она применилась заново.
-	for _, q := range []string{"DROP TABLE router_access", "DROP TABLE routers", "DELETE FROM schema_migrations WHERE version IN ('0013_routers', '0016_router_write')"} {
+	// Миграция 0017 добавляет столбец в routers и свои таблицы — откатываем и её.
+	for _, q := range []string{"DROP TABLE router_events", "DROP TABLE router_poll_state", "DROP TABLE router_poller_state",
+		"DROP INDEX router_clients_present", "ALTER TABLE router_clients DROP COLUMN present", "ALTER TABLE router_clients DROP COLUMN gone_at",
+		"ALTER TABLE router_clients DROP COLUMN dhcp_hostname", "ALTER TABLE router_clients DROP COLUMN lease_comment",
+		"DROP TABLE router_access", "DROP TABLE routers",
+		"DELETE FROM schema_migrations WHERE version IN ('0013_routers', '0016_router_write', '0017_router_poll')"} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

@@ -121,6 +121,12 @@ type Router struct {
 	LastCollectedAt    *time.Time
 	CollectResult      string
 
+	// Опрос по расписанию (шаг 10.18c). PollEnabled по умолчанию false; остальное заполняет планировщик.
+	PollEnabled   bool
+	LastPolledAt  *time.Time
+	NextDueAt     *time.Time
+	PollErrorCode string
+
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -132,11 +138,18 @@ type RouterPatch struct {
 	Port      *int
 	LegacySSH *bool
 	ReadOnly  *bool
+	// PollEnabled — включить или выключить опрос по расписанию; в таблицу routers не пишется (расписание хранится отдельно).
+	PollEnabled *bool
 }
 
 // IsEmpty — в запросе нет ни одного поля.
 func (p RouterPatch) IsEmpty() bool {
-	return p.Name == nil && p.Host == nil && p.Port == nil && p.LegacySSH == nil && p.ReadOnly == nil
+	return p.Name == nil && p.Host == nil && p.Port == nil && p.LegacySSH == nil && p.ReadOnly == nil && p.PollEnabled == nil
+}
+
+// OnlyPollEnabled — в правке задан только переключатель опроса.
+func (p RouterPatch) OnlyPollEnabled() bool {
+	return p.PollEnabled != nil && p.Name == nil && p.Host == nil && p.Port == nil && p.LegacySSH == nil && p.ReadOnly == nil
 }
 
 // RouterSpec — поля нового роутера после проверки.
@@ -265,7 +278,7 @@ func NormalizeRouterPatch(p RouterPatch) (RouterPatch, error) {
 	if p.IsEmpty() {
 		return RouterPatch{}, &FieldError{Field: "body", Reason: "нет ни одного поля для изменения"}
 	}
-	out := RouterPatch{LegacySSH: p.LegacySSH, ReadOnly: p.ReadOnly}
+	out := RouterPatch{LegacySSH: p.LegacySSH, ReadOnly: p.ReadOnly, PollEnabled: p.PollEnabled}
 	if p.Name != nil {
 		if err := CheckRouterName("name", *p.Name); err != nil {
 			return RouterPatch{}, err

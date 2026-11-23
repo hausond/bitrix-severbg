@@ -362,29 +362,35 @@ func (c *Client) Export(ctx context.Context, t Target) (ExportResult, error) {
 	var text string
 	res, err := c.session(ctx, t, c.cfg.ExportTimeout+c.cfg.DialTimeout+30*time.Second,
 		func(ctx context.Context, client *ssh.Client, res *Result) error {
-			var last error = &Error{Code: CodeCommandFailed}
-			for _, cmd := range ExportCommands(res.Info.Version) {
-				o, _, err := c.execWith(ctx, client, cmd, c.cfg.ExportMaxBytes, c.cfg.ExportTimeout)
-				var re *Error
-				switch {
-				case err == nil:
-					out := CleanOutput(o)
-					if routerFailure(out) != failNone || strings.TrimSpace(out) == "" {
-						last = &Error{Code: CodeCommandFailed}
-						continue
-					}
-					text = out
-					return nil
-				case errors.As(err, &re) && re.Code == CodeCommandFailed:
-					last = re
-					continue
-				default:
-					return err
-				}
-			}
-			return last
+			var err error
+			text, err = c.exportText(ctx, client, res.Info.Version)
+			return err
 		})
 	return ExportResult{Result: res, Text: text}, err
+}
+
+// exportText — снятие конфигурации в уже открытом сеансе: перебор вариантов команды экспорта для версии RouterOS.
+func (c *Client) exportText(ctx context.Context, client *ssh.Client, version string) (string, error) {
+	var last error = &Error{Code: CodeCommandFailed}
+	for _, cmd := range ExportCommands(version) {
+		o, _, err := c.execWith(ctx, client, cmd, c.cfg.ExportMaxBytes, c.cfg.ExportTimeout)
+		var re *Error
+		switch {
+		case err == nil:
+			out := CleanOutput(o)
+			if routerFailure(out) != failNone || strings.TrimSpace(out) == "" {
+				last = &Error{Code: CodeCommandFailed}
+				continue
+			}
+			return out, nil
+		case errors.As(err, &re) && re.Code == CodeCommandFailed:
+			last = re
+			continue
+		default:
+			return "", err
+		}
+	}
+	return "", last
 }
 
 // Log читает журнал: `/log print without-paging` (с фильтром по теме из белого списка); вывод не сохраняется.

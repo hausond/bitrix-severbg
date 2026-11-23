@@ -259,15 +259,32 @@ func (s *Server) UpdateRouter(ctx context.Context, req gen.UpdateRouterRequestOb
 		return nil, &domain.FieldError{Field: "body", Reason: "нет тела запроса"}
 	}
 	patch, err := domain.NormalizeRouterPatch(domain.RouterPatch{Name: req.Body.Name, Host: req.Body.Host,
-		Port: req.Body.Port, LegacySSH: req.Body.LegacySsh, ReadOnly: req.Body.ReadOnly})
+		Port: req.Body.Port, LegacySSH: req.Body.LegacySsh, ReadOnly: req.Body.ReadOnly, PollEnabled: req.Body.PollEnabled})
 	if err != nil {
 		return nil, err
 	}
 	id := routerID(req.RouterId)
+	action := domain.ActionRouterUpdate
+	if patch.OnlyPollEnabled() {
+		// Правка одного переключателя опроса — отдельное действие аудита.
+		action = domain.ActionRouterPollDisable
+		if *patch.PollEnabled {
+			action = domain.ActionRouterPollEnable
+		}
+	}
 	m := mutation{op: domain.OpUpdateRouter, key: req.Params.IdempotencyKey, target: id, body: patch,
-		audit: domain.AuditRecord{Actor: req.Params.XActor, Action: domain.ActionRouterUpdate, MachineID: id,
+		audit: domain.AuditRecord{Actor: req.Params.XActor, Action: action, MachineID: id,
 			Result: domain.ResultOK, Detail: routerPatchedFields(patch)}}
 	return s.idempotent(ctx, m, func(ctx context.Context, a domain.AuditRecord) (jsonResponse, error) {
+		if patch.PollEnabled != nil && *patch.PollEnabled {
+			cur, err := s.o.Store.GetRouter(ctx, id)
+			if err != nil {
+				return jsonResponse{}, err
+			}
+			if !cur.PasswordSet && cur.Access == nil {
+				return jsonResponse{}, routers.ErrNoPassword
+			}
+		}
 		updated, err := s.o.Store.UpdateRouter(ctx, id, patch, s.o.Now(), a)
 		if err != nil {
 			return jsonResponse{}, err
@@ -290,6 +307,9 @@ func routerPatchedFields(p domain.RouterPatch) string {
 	if p.ReadOnly != nil {
 		// Значение — не секрет, а смена защиты записи: нужна в журнале.
 		out += " read_only=" + strconv.FormatBool(*p.ReadOnly)
+	}
+	if p.PollEnabled != nil {
+		out += " poll_enabled=" + strconv.FormatBool(*p.PollEnabled)
 	}
 	return out
 }
@@ -532,6 +552,8 @@ func toRouter(r domain.Router) gen.Router {
 		CreatedAt:  r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 		ClientsCount: r.ClientsCount, ActiveClientsCount: r.ActiveClientsCount, NeighborsCount: r.NeighborsCount,
 		LastCollectedAt: formatOptTime(r.LastCollectedAt), CollectResult: optString(r.CollectResult),
+		PollEnabled: r.PollEnabled, LastPolledAt: formatOptTime(r.LastPolledAt), NextDueAt: formatOptTime(r.NextDueAt),
+		PollErrorCode: optString(r.PollErrorCode),
 	}
 	if r.PasswordSet {
 		out.PasswordState = pwStateSet

@@ -204,6 +204,14 @@ func (s *Server) ListRouterClients(ctx context.Context, req gen.ListRouterClient
 	}
 	f.RouterID = routerID(req.RouterId)
 	f.After.RouterID = f.RouterID
+	var present *string
+	if p.Present != nil {
+		v := string(*p.Present)
+		present = &v
+	}
+	if f.Present, err = presentFilter(present); err != nil {
+		return nil, err
+	}
 	if p.Interface != nil {
 		f.Interface = *p.Interface
 	}
@@ -242,6 +250,14 @@ func (s *Server) SearchRouterClients(ctx context.Context, req gen.SearchRouterCl
 	}
 	if p.RouterId != nil {
 		f.RouterID = routerID(*p.RouterId)
+	}
+	var present *string
+	if p.Present != nil {
+		v := string(*p.Present)
+		present = &v
+	}
+	if f.Present, err = presentFilter(present); err != nil {
+		return nil, err
 	}
 	hits, err := s.o.Store.ListRouterClients(ctx, f)
 	if err != nil {
@@ -285,7 +301,7 @@ func toClient(c domain.RouterClient) gen.RouterClient {
 		IpMismatch: c.IPMismatch, Hostname: optString(c.Hostname), DhcpStatus: optString(c.DHCPStatus), DhcpDynamic: c.DHCPDynamic,
 		ArpStatus: optString(c.ARPStatus), Interface: optString(c.Interface), Vid: c.VID, Sources: sources, Active: c.Active,
 		LastSeenRouter: optString(c.LastSeenRouter), IsRouterInterface: c.IsRouterIface,
-		FirstSeenAt: c.FirstSeenAt.UTC(), LastCollectedAt: c.LastCollectedAt.UTC()}
+		FirstSeenAt: c.FirstSeenAt.UTC(), LastCollectedAt: c.LastCollectedAt.UTC(), Present: c.Present, GoneAt: formatOptTime(c.GoneAt)}
 }
 
 func toClientHit(id openapi_types.UUID, h store.ClientHit) gen.RouterClientHit {
@@ -293,5 +309,6 @@ func toClientHit(id openapi_types.UUID, h store.ClientHit) gen.RouterClientHit {
 	return gen.RouterClientHit{Mac: c.Mac, LeaseAddress: c.LeaseAddress, ArpAddress: c.ArpAddress, IpMismatch: c.IpMismatch,
 		Hostname: c.Hostname, DhcpStatus: c.DhcpStatus, DhcpDynamic: c.DhcpDynamic, ArpStatus: c.ArpStatus, Interface: c.Interface,
 		Vid: c.Vid, Sources: c.Sources, Active: c.Active, LastSeenRouter: c.LastSeenRouter, IsRouterInterface: c.IsRouterInterface,
-		FirstSeenAt: c.FirstSeenAt, LastCollectedAt: c.LastCollectedAt, RouterId: id, RouterName: h.RouterName}
+		FirstSeenAt: c.FirstSeenAt, LastCollectedAt: c.LastCollectedAt, Present: c.Present, GoneAt: c.GoneAt,
+		RouterId: id, RouterName: h.RouterName}
 }

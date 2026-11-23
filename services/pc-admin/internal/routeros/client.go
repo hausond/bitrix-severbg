@@ -113,6 +113,9 @@ type Config struct {
 	// LeaseComments — запрашивать comment у аренд DHCP (PC_ADMIN_ROUTER_COLLECT_LEASE_COMMENTS): название устройства из
 	// Winbox. Комментарии ARP, Wi-Fi и пользователей не запрашиваются никогда.
 	LeaseComments bool
+	// ScpHeaderTimeout — сколько ждать заголовок файла от серверной части scp роутера (по умолчанию 15 с): нет заголовка —
+	// роутер не отдаёт файл по SCP.
+	ScpHeaderTimeout time.Duration
 	// Dial — подмена установки соединения (тесты); nil — net.Dialer.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -156,6 +159,9 @@ func New(cfg Config) *Client {
 	}
 	if cfg.ExportTimeout <= 0 {
 		cfg.ExportTimeout = DefaultExportTimeout
+	}
+	if cfg.ScpHeaderTimeout <= 0 {
+		cfg.ScpHeaderTimeout = 15 * time.Second
 	}
 	if cfg.ExportMaxBytes <= 0 {
 		cfg.ExportMaxBytes = domain.DefaultConfigMaxBytes

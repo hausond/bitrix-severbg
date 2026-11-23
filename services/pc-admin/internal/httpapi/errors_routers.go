@@ -32,9 +32,15 @@ const (
 	CodeAccessLoginFailed       problem.Code = "access_login_failed"
 	CodeRestrictLoginFailed     problem.Code = "restrict_login_failed"
 	CodeRouterKeysNotConfigured problem.Code = "router_keys_not_configured"
-	codeWriteRefusedPrefix                   = "write_refused_"
-	entityRouter                             = "router"
-	detailRouterKeyBroken                    = "пароль роутера не расшифровать (нет ключа шифрования, ключ другой или значение повреждено); задайте пароль заново"
+	// Обслуживание роутеров (шаг 10.22).
+	CodeFirmwareUnconfirmed problem.Code = "firmware_unconfirmed"
+	// Опрос по расписанию и выгрузки (шаг 10.18c).
+	CodePollerHalted       problem.Code = "poller_halted"
+	CodePollerNotHalted    problem.Code = "poller_not_halted"
+	CodeExportTooLarge     problem.Code = "export_too_large"
+	codeWriteRefusedPrefix              = "write_refused_"
+	entityRouter                        = "router"
+	detailRouterKeyBroken               = "пароль роутера не расшифровать (нет ключа шифрования, ключ другой или значение повреждено); задайте пароль заново"
 )
 
 // errImportTooLarge — файл импорта больше предела (413).
@@ -44,18 +50,22 @@ var errImportTooLarge = errors.New("файл импорта больше пре�
 // логинов и паролей.
 func classifyRouter(err error) (spec, bool) {
 	var (
-		soon    *routers.TooSoonError
-		timeout *routers.TimeoutError
-		secrets *routers.SecretsError
-		notConf secretsNotConfiguredError
-		query   *domain.ClientQueryError
-		refusal *domain.WriteRefusal
-		snap    *routeros.SnapshotError
-		verify  *routeros.VerifyError
-		unknown *routeros.UnknownOutcomeError
-		accessV *routers.AccessVerifyError
-		restrV  *routers.RestrictVerifyError
-		rosErr  *routeros.Error
+		soon     *routers.TooSoonError
+		timeout  *routers.TimeoutError
+		secrets  *routers.SecretsError
+		notConf  secretsNotConfiguredError
+		query    *domain.ClientQueryError
+		refusal  *domain.WriteRefusal
+		snap     *routeros.SnapshotError
+		verify   *routeros.VerifyError
+		unknown  *routeros.UnknownOutcomeError
+		accessV  *routers.AccessVerifyError
+		restrV   *routers.RestrictVerifyError
+		rosErr   *routeros.Error
+		tooLarge *errExportTooLarge
+		maint    *domain.MaintRefusal
+		fetch    *routeros.FetchError
+		fwUnconf *routeros.FirmwareUnconfirmedError
 	)
 	conflict := func(code problem.Code, detail string) (spec, bool) {
 		return spec{status: http.StatusConflict, code: code, title: "Конфликт состояния", detail: detail}, true
@@ -112,6 +122,20 @@ func classifyRouter(err error) (spec, bool) {
 			detail: notConf.Error()}, true
 	case errors.As(err, &refusal):
 		return conflict(problem.Code(codeWriteRefusedPrefix+refusal.Code), refusal.Detail)
+	case errors.As(err, &maint):
+		return conflict(problem.Code(maint.Code), maint.Detail)
+	case errors.As(err, &fetch):
+		return conflict(problem.Code(domain.RefuseBackupUnavailable), backupFetchDetail(fetch))
+	case errors.As(err, &fwUnconf):
+		return spec{status: http.StatusBadGateway, code: CodeFirmwareUnconfirmed, title: "Конец записи прошивки не подтверждён",
+			detail: "перезагрузка не выполнялась; роутер ожидает осмотра"}, true
+	case errors.Is(err, store.ErrBackupNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("router_backup"), title: "Бэкап не найден",
+			detail: "бэкапа с таким номером у роутера нет"}, true
+	case errors.Is(err, store.ErrMaintRunning):
+		return conflict(problem.Code(domain.RefuseMaintBusy), "у роутера уже идёт операция обслуживания")
+	case errors.Is(err, routers.ErrMaintDisabled):
+		return spec{status: http.StatusNotImplemented, code: CodeNotImplemented, title: "Не реализовано", detail: "обслуживание роутеров не подключено"}, true
 	case errors.As(err, &unknown):
 		return spec{status: http.StatusGatewayTimeout, code: problem.CodeOutcomeUnknown, title: "Исход неизвестен",
 			detail: "команда отправлена, ответа нет: обновите данные роутера и проверьте состояние, прежде чем повторять запись"}, true
@@ -139,6 +163,16 @@ func classifyRouter(err error) (spec, bool) {
 			detail: "не задан каталог ключей роутеров (PC_ADMIN_ROUTER_KEY_DIR) или ключ шифрования"}, true
 	case errors.As(err, &rosErr):
 		return routerRosSpec(rosErr.Code), true
+	case errors.Is(err, errPollerHalted):
+		return conflict(CodePollerHalted, "планировщик остановлен предохранителем: сначала снимите остановку (resume)")
+	case errors.Is(err, errPollerNotHalted):
+		return conflict(CodePollerNotHalted, "планировщик не остановлен предохранителем: возобновлять нечего")
+	case errors.Is(err, store.ErrEventNotFound):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("router_event"), title: "Событие не найдено",
+			detail: "события с таким номером нет"}, true
+	case errors.As(err, &tooLarge):
+		return spec{status: http.StatusUnprocessableEntity, code: CodeExportTooLarge, title: "Строк в выгрузке слишком много",
+			detail: "строк больше предела выгрузки: сузьте выборку"}, true
 	case errors.Is(err, errImportTooLarge):
 		return spec{status: http.StatusRequestEntityTooLarge, code: problem.CodePayloadTooLarge, title: "Файл слишком большой",
 			detail: "файл импорта роутеров больше 256 КиБ"}, true
@@ -162,4 +196,15 @@ func routerRosSpec(c routeros.Code) spec {
 	}
 	return spec{status: http.StatusBadGateway, code: CodeRouterCommandFailed, title: "Команда отклонена роутером",
 		detail: "роутер отклонил команду или ответил не так, как ожидалось; запись не выполнена"}
+}
+
+// backupFetchDetail — безопасное объяснение отказа скачивания бэкапа.
+func backupFetchDetail(e *routeros.FetchError) string {
+	switch {
+	case e.TooLarge:
+		return "файл бэкапа больше предела PC_ADMIN_ROUTER_BACKUP_MAX_BYTES; файл на роутере удалён"
+	case e.Unsupported:
+		return "роутер не отдаёт файл по SCP (нет серверной части или не хватает прав ftp); файл на роутере удалён"
+	}
+	return "файл бэкапа не получен или не прошёл проверку; файл на роутере удалён"
 }

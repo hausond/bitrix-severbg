@@ -15,15 +15,34 @@ import (
 // SaveRouterCollect записывает итог сбора устройств одной транзакцией: состояние роутера (как при проверке связи),
 // аудит, снимок (если он есть — заменяется целиком) и строку последнего прогона. Снимок nil — прежний остаётся
 // нетронутым, размеры и время снимка в строке прогона берутся из прежней. Роутер удалён во время сбора —
-// ErrRouterNotFound (ничего не записано).
+// ErrRouterNotFound (ничего не записано). Если сбор выполнил планировщик (c.Poll != nil), в той же транзакции
+// записываются расписание, снимок конфигурации и события; для роутера с включённым опросом события создаются и при
+// сборе по запросу человека. Снимок конфигурации без ключа шифрования — ErrSecretsDisabled до любых изменений.
 func (s *Store) SaveRouterCollect(ctx context.Context, id string, c domain.RouterCollectSave, now time.Time, a domain.AuditRecord) (domain.Router, domain.CollectRun, error) {
 	var (
 		out domain.Router
 		run = c.Run
+		enc string
 	)
 	run.RouterID = id
+	if c.Poll != nil && c.Poll.Config != nil {
+		if s.box == nil {
+			return domain.Router{}, domain.CollectRun{}, ErrSecretsDisabled
+		}
+		var err error
+		if enc, err = s.box.Seal(c.Poll.Config.Content); err != nil {
+			return domain.Router{}, domain.CollectRun{}, err
+		}
+	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		pc, err := s.newPollCtx(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
 		if err := saveRouterOutcome(ctx, tx, id, c.Outcome, now, a); err != nil {
+			return err
+		}
+		if err := outcomeEvents(ctx, tx, pc, c.Outcome); err != nil {
 			return err
 		}
 		prev, err := getCollectRun(ctx, tx, id)
@@ -32,10 +51,16 @@ func (s *Store) SaveRouterCollect(ctx context.Context, id string, c domain.Route
 		}
 		run.SnapshotAt, run.Clients, run.ActiveClients, run.Neighbors = prev.SnapshotAt, prev.Clients, prev.ActiveClients, prev.Neighbors
 		run.Truncated = prev.Truncated
+		replaced := false
 		if c.Snapshot != nil {
-			if err := replaceSnapshot(ctx, tx, id, *c.Snapshot); err != nil {
+			diff, err := replaceSnapshot(ctx, tx, id, *c.Snapshot, now, pc.mon, pc.watching && pc.ps.DevicesArmed)
+			if err != nil {
 				return err
 			}
+			if err := deviceEvents(ctx, tx, pc, diff); err != nil {
+				return err
+			}
+			replaced = true
 			at := now
 			run.SnapshotAt = &at
 			run.Clients, run.ActiveClients = c.Snapshot.CountClients()
@@ -47,53 +72,68 @@ func (s *Store) SaveRouterCollect(ctx context.Context, id string, c domain.Route
 		if err := replaceSections(ctx, tx, id, c.Sections, now); err != nil {
 			return err
 		}
+		if err := servicesEvents(ctx, tx, pc, c.Sections); err != nil {
+			return err
+		}
+		if c.Poll != nil {
+			configSaved := false
+			if c.Poll.Config != nil && c.Outcome.OK {
+				_, info, err := putConfig(ctx, tx, id, *c.Poll.Config, enc, now)
+				if err != nil {
+					return err
+				}
+				if err := configEvent(ctx, tx, pc, c.Poll.Config.Reason, info.created, info.hadPrev); err != nil {
+					return err
+				}
+				configSaved = true
+			}
+			if err := savePoll(ctx, tx, pc, *c.Poll, c.Outcome, replaced, len(c.Sections) > 0, configSaved); err != nil {
+				return err
+			}
+		}
 		out, err = getRouter(ctx, tx, id)
 		return err
 	})
 	return out, run, err
 }
 
-// replaceSnapshot заменяет устройства и соседей роутера: удаляет прежние строки и вставляет новые; first_seen_at
-// устройства, уже бывшего на роутере, сохраняется.
-func replaceSnapshot(ctx context.Context, tx *sql.Tx, id string, snap domain.RouterSnapshot) error {
-	first := map[string]string{}
-	rows, err := tx.QueryContext(ctx, "SELECT mac, first_seen_at FROM router_clients WHERE router_id = ?", id)
-	if err != nil {
-		return fmt.Errorf("снимок роутера: %w", err)
-	}
-	for rows.Next() {
-		var mac, at string
-		if err := rows.Scan(&mac, &at); err != nil {
-			rows.Close()
-			return fmt.Errorf("снимок роутера: %w", err)
+// replaceSnapshot записывает устройства и соседей роутера. Устройство, которого нет в новом снимке, не удаляется:
+// present = 0 и gone_at — когда оно впервые не нашлось (last_collected_at остаётся временем последнего присутствия);
+// запись старше mon.ClientKeep удаляется. Вернувшееся устройство снова present = 1. first_seen_at сохраняется.
+// compare — сравнить с прежним снимком и вернуть события (первый снимок после включения опроса ничего не сравнивает).
+func replaceSnapshot(ctx context.Context, tx *sql.Tx, id string, snap domain.RouterSnapshot, now time.Time, mon MonitorConfig, compare bool) (domain.DeviceDiff, error) {
+	var diff domain.DeviceDiff
+	if compare {
+		views, err := previousViews(ctx, tx, id)
+		if err != nil {
+			return domain.DeviceDiff{}, err
 		}
-		first[mac] = at
+		diff = domain.DiffDevices(views, snap.Clients, now, mon.GoneAfter)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("снимок роутера: %w", err)
-	}
-	rows.Close()
-
-	if _, err := tx.ExecContext(ctx, "DELETE FROM router_clients WHERE router_id = ?", id); err != nil {
-		return fmt.Errorf("снимок роутера: %w", err)
+	if _, err := tx.ExecContext(ctx, "UPDATE router_clients SET present = 0, gone_at = ? WHERE router_id = ? AND present = 1",
+		formatTime(now), id); err != nil {
+		return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM router_neighbors WHERE router_id = ?", id); err != nil {
-		return fmt.Errorf("снимок роутера: %w", err)
+		return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 	}
 	ins, err := tx.PrepareContext(ctx, `INSERT INTO router_clients
 		(router_id, mac, mac_key, lease_address, arp_address, ip_mismatch, hostname, hostname_lc, dhcp_status, dhcp_dynamic,
-		 arp_status, interface, vid, sources, active, last_seen_router, is_router_interface, first_seen_at, last_collected_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 arp_status, interface, vid, sources, active, last_seen_router, is_router_interface, first_seen_at, last_collected_at,
+		 dhcp_hostname, lease_comment, present, gone_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+		ON CONFLICT (router_id, mac) DO UPDATE SET mac_key = excluded.mac_key, lease_address = excluded.lease_address,
+		 arp_address = excluded.arp_address, ip_mismatch = excluded.ip_mismatch, hostname = excluded.hostname,
+		 hostname_lc = excluded.hostname_lc, dhcp_status = excluded.dhcp_status, dhcp_dynamic = excluded.dhcp_dynamic,
+		 arp_status = excluded.arp_status, interface = excluded.interface, vid = excluded.vid, sources = excluded.sources,
+		 active = excluded.active, last_seen_router = excluded.last_seen_router,
+		 is_router_interface = excluded.is_router_interface, last_collected_at = excluded.last_collected_at,
+		 dhcp_hostname = excluded.dhcp_hostname, lease_comment = excluded.lease_comment, present = 1, gone_at = NULL`)
 	if err != nil {
-		return fmt.Errorf("снимок роутера: %w", err)
+		return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 	}
 	defer ins.Close()
 	for _, c := range snap.Clients {
-		firstAt := formatTime(c.FirstSeenAt)
-		if prev, ok := first[c.MAC]; ok {
-			firstAt = prev
-		}
 		var vid any
 		if c.VID != nil {
 			vid = *c.VID
@@ -106,23 +146,71 @@ func replaceSnapshot(ctx context.Context, tx *sql.Tx, id string, snap domain.Rou
 		if _, err := ins.ExecContext(ctx, id, c.MAC, domain.MACKey(c.MAC), nullString(c.LeaseAddress), nullString(c.ARPAddress),
 			b2i(c.IPMismatch), host, hostLC, nullString(c.DHCPStatus), b2i(c.DHCPDynamic), nullString(c.ARPStatus),
 			nullString(c.Interface), vid, strings.Join(c.Sources, ","), b2i(c.Active), nullString(c.LastSeenRouter),
-			b2i(c.IsRouterIface), firstAt, formatTime(c.LastCollectedAt)); err != nil {
-			return fmt.Errorf("снимок роутера: %w", err)
+			b2i(c.IsRouterIface), formatTime(c.FirstSeenAt), formatTime(c.LastCollectedAt),
+			nullString(c.DHCPHostname), nullString(c.LeaseComment)); err != nil {
+			return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM router_clients WHERE router_id = ? AND present = 0 AND last_collected_at < ?",
+		id, formatTime(now.Add(-mon.ClientKeep))); err != nil {
+		return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
+	}
+	// Вернувшиеся устройства и устройства, которых уже нет в базе, больше не «пропали».
+	if _, err := tx.ExecContext(ctx, `UPDATE router_events SET open = 0, closed_at = ?
+		WHERE router_id = ? AND kind = ? AND open = 1 AND (subject IN
+		 (SELECT mac FROM router_clients WHERE router_id = ? AND present = 1)
+		 OR subject NOT IN (SELECT mac FROM router_clients WHERE router_id = ?))`,
+		formatTime(now), id, domain.EventDeviceGone, id, id); err != nil {
+		return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 	}
 	nb, err := tx.PrepareContext(ctx, `INSERT INTO router_neighbors
 		(router_id, mac, interface, address, identity, platform, board, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		return fmt.Errorf("снимок роутера: %w", err)
+		return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 	}
 	defer nb.Close()
 	for _, n := range snap.Neighbors {
 		if _, err := nb.ExecContext(ctx, id, n.MAC, n.Interface, nullString(n.Address), nullString(n.Identity),
 			nullString(n.Platform), nullString(n.Board), nullString(n.Version)); err != nil {
-			return fmt.Errorf("снимок роутера: %w", err)
+			return domain.DeviceDiff{}, fmt.Errorf("снимок роутера: %w", err)
 		}
 	}
-	return nil
+	return diff, nil
+}
+
+// previousViews читает прежние устройства роутера для сравнения со снимком.
+func previousViews(ctx context.Context, tx *sql.Tx, id string) ([]domain.ClientView, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT mac, lease_address, arp_address, interface, present, last_collected_at, is_router_interface
+		FROM router_clients WHERE router_id = ?`, id)
+	if err != nil {
+		return nil, fmt.Errorf("снимок роутера: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.ClientView
+	for rows.Next() {
+		var (
+			v                 domain.ClientView
+			lease, arp, iface sql.NullString
+			present, local    int
+			last              string
+		)
+		if err := rows.Scan(&v.MAC, &lease, &arp, &iface, &present, &last, &local); err != nil {
+			return nil, fmt.Errorf("снимок роутера: %w", err)
+		}
+		v.IP = arp.String
+		if v.IP == "" {
+			v.IP = lease.String
+		}
+		v.Interface, v.Present, v.Local = iface.String, present == 1, local == 1
+		if v.LastPresent, err = time.Parse(time.RFC3339Nano, last); err != nil {
+			return nil, fmt.Errorf("снимок роутера: время: %w", err)
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("снимок роутера: %w", err)
+	}
+	return out, nil
 }
 
 func b2i(b bool) int {
@@ -231,10 +319,20 @@ type ClientFilter struct {
 	Interface string
 	// IncludeLocal — показывать собственные интерфейсы роутера (по умолчанию скрыты).
 	IncludeLocal bool
-	Search       domain.ClientSearch
-	After        domain.ClientCursor
-	Limit        int
+	// Present — PresentYes (по умолчанию, пусто) только устройства из последнего снимка, PresentNo — только пропавшие,
+	// PresentAny — все.
+	Present string
+	Search  domain.ClientSearch
+	After   domain.ClientCursor
+	Limit   int
 }
+
+// Значения ClientFilter.Present.
+const (
+	PresentYes = "true"
+	PresentNo  = "false"
+	PresentAny = "any"
+)
 
 // ClientHit — устройство и роутер, на котором оно найдено.
 type ClientHit struct {
@@ -243,24 +341,14 @@ type ClientHit struct {
 	domain.RouterClient
 }
 
-// ListRouterClients возвращает устройства по возрастанию (router_id, mac), не больше Limit. Роутера нет —
-// ErrRouterNotFound (когда задан RouterID).
-func (s *Store) ListRouterClients(ctx context.Context, f ClientFilter) ([]ClientHit, error) {
-	if f.RouterID != "" {
-		if _, err := getRouter(ctx, s.db, f.RouterID); err != nil {
-			return nil, err
-		}
-	}
+// where собирает условия фильтра (без курсора).
+func (f ClientFilter) where() ([]string, []any) {
 	var (
 		where = []string{"1 = 1"}
 		args  []any
 	)
 	if f.RouterID != "" {
 		where, args = append(where, "c.router_id = ?"), append(args, f.RouterID)
-	}
-	if f.After.MAC != "" {
-		where = append(where, "(c.router_id > ? OR (c.router_id = ? AND c.mac > ?))")
-		args = append(args, f.After.RouterID, f.After.RouterID, f.After.MAC)
 	}
 	if f.Source != "" {
 		where, args = append(where, "instr(',' || c.sources || ',', ?) > 0"), append(args, ","+f.Source+",")
@@ -273,6 +361,13 @@ func (s *Store) ListRouterClients(ctx context.Context, f ClientFilter) ([]Client
 	}
 	if !f.IncludeLocal {
 		where = append(where, "c.is_router_interface = 0")
+	}
+	switch f.Present {
+	case PresentAny:
+	case PresentNo:
+		where = append(where, "c.present = 0")
+	default:
+		where = append(where, "c.present = 1")
 	}
 	if !f.Search.IsZero() {
 		var ors []string
@@ -289,13 +384,45 @@ func (s *Store) ListRouterClients(ctx context.Context, f ClientFilter) ([]Client
 		}
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
+	return where, args
+}
+
+// CountRouterClients — сколько устройств подходит под условия (курсор и Limit не учитываются). Роутера нет —
+// ErrRouterNotFound (когда задан RouterID).
+func (s *Store) CountRouterClients(ctx context.Context, f ClientFilter) (int, error) {
+	if f.RouterID != "" {
+		if _, err := getRouter(ctx, s.db, f.RouterID); err != nil {
+			return 0, err
+		}
+	}
+	where, args := f.where()
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM router_clients c WHERE "+strings.Join(where, " AND "), args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("число устройств: %w", err)
+	}
+	return n, nil
+}
+
+// ListRouterClients возвращает устройства по возрастанию (router_id, mac), не больше Limit. Роутера нет —
+// ErrRouterNotFound (когда задан RouterID).
+func (s *Store) ListRouterClients(ctx context.Context, f ClientFilter) ([]ClientHit, error) {
+	if f.RouterID != "" {
+		if _, err := getRouter(ctx, s.db, f.RouterID); err != nil {
+			return nil, err
+		}
+	}
+	where, args := f.where()
+	if f.After.MAC != "" {
+		where = append(where, "(c.router_id > ? OR (c.router_id = ? AND c.mac > ?))")
+		args = append(args, f.After.RouterID, f.After.RouterID, f.After.MAC)
+	}
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 100
 	}
 	q := `SELECT c.router_id, r.name, c.mac, c.lease_address, c.arp_address, c.ip_mismatch, c.hostname, c.dhcp_status,
 		c.dhcp_dynamic, c.arp_status, c.interface, c.vid, c.sources, c.active, c.last_seen_router, c.is_router_interface,
-		c.first_seen_at, c.last_collected_at
+		c.first_seen_at, c.last_collected_at, c.present, c.gone_at, c.dhcp_hostname, c.lease_comment
 		FROM router_clients c JOIN routers r ON r.id = c.router_id WHERE ` + strings.Join(where, " AND ") +
 		" ORDER BY c.router_id, c.mac LIMIT ?"
 	rows, err := s.db.QueryContext(ctx, q, append(args, limit)...)
@@ -308,17 +435,19 @@ func (s *Store) ListRouterClients(ctx context.Context, f ClientFilter) ([]Client
 		var (
 			h                                       ClientHit
 			lease, arp, host, dst, ast, iface, seen sql.NullString
+			dhost, lcomment, goneAt                 sql.NullString
 			vid                                     sql.NullInt64
 			sources, first, last                    string
-			mism, dyn, act, local                   int
+			mism, dyn, act, local, present          int
 		)
 		if err := rows.Scan(&h.RouterID, &h.RouterName, &h.MAC, &lease, &arp, &mism, &host, &dst, &dyn, &ast, &iface, &vid,
-			&sources, &act, &seen, &local, &first, &last); err != nil {
+			&sources, &act, &seen, &local, &first, &last, &present, &goneAt, &dhost, &lcomment); err != nil {
 			return nil, fmt.Errorf("список устройств: %w", err)
 		}
 		h.LeaseAddress, h.ARPAddress, h.Hostname = lease.String, arp.String, host.String
 		h.DHCPStatus, h.ARPStatus, h.Interface, h.LastSeenRouter = dst.String, ast.String, iface.String, seen.String
 		h.IPMismatch, h.DHCPDynamic, h.Active, h.IsRouterIface = mism == 1, dyn == 1, act == 1, local == 1
+		h.Present, h.DHCPHostname, h.LeaseComment = present == 1, dhost.String, lcomment.String
 		if vid.Valid {
 			v := int(vid.Int64)
 			h.VID = &v
@@ -331,6 +460,13 @@ func (s *Store) ListRouterClients(ctx context.Context, f ClientFilter) ([]Client
 		}
 		if h.LastCollectedAt, err = time.Parse(time.RFC3339Nano, last); err != nil {
 			return nil, fmt.Errorf("список устройств: время: %w", err)
+		}
+		if goneAt.Valid {
+			t, err := time.Parse(time.RFC3339Nano, goneAt.String)
+			if err != nil {
+				return nil, fmt.Errorf("список устройств: время: %w", err)
+			}
+			h.GoneAt = &t
 		}
 		out = append(out, h)
 	}

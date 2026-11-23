@@ -38,6 +38,13 @@ type WriteHooks struct {
 	// Snapshot вызывается после проверки и до записи с текстом конфигурации `/export hide-sensitive`. Ошибка отменяет
 	// запись: без снимка «до» на роутере ничего не меняется.
 	Snapshot func(ctx context.Context, text string, info Info) error
+	// PostChange вызывается в конце сеанса, если на роутер отправлялась хотя бы одна команда записи (в том числе с
+	// неизвестным исходом), с текстом конфигурации после изменения (шаг 10.18c): ожидаемое изменение не должно
+	// считаться внешним при следующем плановом снимке. Выполняется по возможности: ошибка снимка или сохранения на
+	// итог операции не влияет. nil — снимок после записи не снимается.
+	PostChange func(ctx context.Context, text string, info Info) error
+	// Backup сохраняет скачанный бинарный бэкап (шаг 10.22). Ошибка отменяет бэкап: файл на роутере удаляется.
+	Backup func(ctx context.Context, b BackupData) error
 }
 
 // SnapshotError — снимок конфигурации «до» не получен или не сохранён; запись не выполнялась.
@@ -114,6 +121,8 @@ type wsession struct {
 	info   Info
 	hooks  WriteHooks
 	budget int
+	// wrote — на роутер отправлена команда записи (даже если исход неизвестен).
+	wrote bool
 }
 
 func (s *wsession) Info() Info { return s.info }
@@ -135,6 +144,9 @@ var objIDOutRe = regexp.MustCompile(`^\*[0-9A-Fa-f]{1,8}$`)
 
 func (s *wsession) Write(cmd string, expectID bool) (string, error) {
 	o, e, sent, err := s.c.execWrite(s.ctx, s.client, cmd)
+	if sent {
+		s.wrote = true
+	}
 	out := strings.TrimSpace(CleanOutput(o))
 	switch {
 	case err != nil && sent:
@@ -225,10 +237,24 @@ func (s *wsession) Snapshot() error {
 
 // writeSession — вход, сведения о роутере и fn с сеансом записи. Срок — снимок плюс обычный сеанс.
 func (c *Client) writeSession(ctx context.Context, t Target, h WriteHooks, fn func(x *wsession) error) (Result, error) {
-	timeout := c.cfg.ExportTimeout + c.cfg.SessionTimeout + c.cfg.DialTimeout
+	timeout := 2*c.cfg.ExportTimeout + c.cfg.SessionTimeout + c.cfg.DialTimeout
 	return c.session(ctx, t, timeout, func(sctx context.Context, client *ssh.Client, res *Result) error {
-		return fn(&wsession{c: c, ctx: sctx, client: client, info: res.Info, hooks: h, budget: c.cfg.MaxOutput * 4})
+		x := &wsession{c: c, ctx: sctx, client: client, info: res.Info, hooks: h, budget: c.cfg.MaxOutput * 4}
+		err := fn(x)
+		if x.wrote && h.PostChange != nil && sctx.Err() == nil {
+			x.snapshotAfter()
+		}
+		return err
 	})
+}
+
+// snapshotAfter — снимок конфигурации после записи (по возможности, ошибки не возвращаются).
+func (s *wsession) snapshotAfter() {
+	text, err := s.c.exportText(s.ctx, s.client, s.info.Version)
+	if err != nil {
+		return
+	}
+	_ = s.hooks.PostChange(s.ctx, text, s.info)
 }
 
 // recs — записи terse из вывода (пустые отбрасываются).

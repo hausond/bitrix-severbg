@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator, model_validator
 
 from panel.adapters.pc_admin import PcAdminAdapter, PcAdminError
@@ -955,6 +956,7 @@ class RouterPatchBody(BaseModel):
     port: int | None = None
     legacy_ssh: StrictBool | None = None
     read_only: StrictBool | None = None
+    poll_enabled: StrictBool | None = None
 
 
 class RouterCredentialsBody(BaseModel):
@@ -1157,10 +1159,12 @@ def search_router_clients(
     router_id: str | None = None,
     source: str | None = None,
     active: bool | None = None,
+    present: str | None = None,
     limit: int = 100,
     cursor: str | None = None,
 ) -> Any:
     params = _client_params(q, source, active, limit, cursor)
+    _add_present(params, present)
     params["q"] = q[:MAX_CLIENT_QUERY]
     if router_id:
         params["router_id"] = _router_id(router_id)
@@ -1193,6 +1197,402 @@ def refresh_routers_batch(body: RouterBatchBody, req: Request, session: Session,
     return answer
 
 
+# --- опрос роутеров по расписанию, события, выгрузки (шаг 10.18c) -----------------------------------------------------
+# Планировщик только читает с роутеров (те же команды, что у ручного сбора). Управлять планировщиком (resume, enable,
+# disable) может только роль admin; события, сводку, подтверждение событий, выгрузки и включение опроса у роутеров —
+# pc_admin и admin. В аудит панели попадают
+# действие, число роутеров или событий и итог — адресов, MAC, IP и названий роутеров там нет.
+MAX_EVENT_ACK_BATCH = 200
+EVENT_KINDS = {
+    "device_appeared",
+    "device_gone",
+    "device_ip_changed",
+    "device_port_changed",
+    "router_unreachable",
+    "router_recovered",
+    "router_paused",
+    "router_rebooted",
+    "router_version_changed",
+    "router_config_changed",
+    "router_service_exposed",
+    "scheduler_halted",
+    "scheduler_resumed",
+    "network_issue",
+}
+EVENT_SEVERITIES = {"info", "warn", "critical"}
+CLIENT_PRESENT = {"true", "false", "any"}
+_RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$")
+
+
+def _add_present(params: dict[str, Any], present: str | None) -> None:
+    """Фильтр присутствия устройства: пусто — как по умолчанию у pc-admin (только присутствующие)."""
+    if present is None:
+        return
+    if present not in CLIENT_PRESENT:
+        raise APIProblem(400, "validation_failed", "present: ожидается true, false или any")
+    params["present"] = present
+
+
+class RouterEventAckBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[int] = Field(min_length=1, max_length=MAX_EVENT_ACK_BATCH)
+
+    @field_validator("ids")
+    @classmethod
+    def _ids_valid(cls, ids: list[int]) -> list[int]:
+        if any(i < 1 for i in ids):
+            raise ValueError("ids")
+        return ids
+
+
+class RouterPollToggleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=MAX_ROUTER_BATCH)
+    confirm: StrictBool = False
+
+    @field_validator("ids")
+    @classmethod
+    def _ids_valid(cls, ids: list[str]) -> list[str]:
+        if any(not _MACHINE_ID.match(i) for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("ids")
+        return ids
+
+
+def _event_params(
+    router_id: str | None,
+    kind: str | None,
+    severity: str | None,
+    open_: bool | None,
+    acked: bool | None,
+    from_: str | None,
+    to: str | None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if router_id:
+        params["router_id"] = _router_id(router_id)
+    if kind:
+        if kind not in EVENT_KINDS:
+            raise APIProblem(400, "validation_failed", "Неизвестный вид события")
+        params["kind"] = kind
+    if severity:
+        if severity not in EVENT_SEVERITIES:
+            raise APIProblem(400, "validation_failed", "Неизвестная важность события")
+        params["severity"] = severity
+    if (flag := _bool_param(open_)) is not None:
+        params["open"] = flag
+    if (flag := _bool_param(acked)) is not None:
+        params["acked"] = flag
+    for name, value in (("from", from_), ("to", to)):
+        if value:
+            if not _RFC3339.match(value):
+                raise APIProblem(400, "validation_failed", "Время ожидается в формате RFC 3339")
+            params[name] = value
+    return params
+
+
+@router.get("/routers/summary")
+def routers_summary(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/routers/summary")
+
+
+@router.get("/routers/poller")
+def routers_poller(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/routers/poller")
+
+
+@router.post("/routers/poller/resume")
+def resume_routers_poller(req: Request, session: AdminSession, pc: Pc, store: StoreDep) -> Any:
+    return _router_audit_call(
+        "pcadmin_router_poller_resume",
+        req,
+        session,
+        pc,
+        store,
+        "POST",
+        "/v1/routers/poller/resume",
+        idempotency_action="router-poller-resume",
+    )
+
+
+@router.post("/routers/poller/enable")
+def enable_routers_poller(req: Request, session: AdminSession, pc: Pc, store: StoreDep) -> Any:
+    return _router_audit_call(
+        "pcadmin_router_poller_enable",
+        req,
+        session,
+        pc,
+        store,
+        "POST",
+        "/v1/routers/poller/enable",
+        idempotency_action="router-poller-enable",
+    )
+
+
+@router.post("/routers/poller/disable")
+def disable_routers_poller(req: Request, session: AdminSession, pc: Pc, store: StoreDep) -> Any:
+    return _router_audit_call(
+        "pcadmin_router_poller_disable",
+        req,
+        session,
+        pc,
+        store,
+        "POST",
+        "/v1/routers/poller/disable",
+        idempotency_action="router-poller-disable",
+    )
+
+
+def _poll_toggle(
+    action: str,
+    path: str,
+    body: RouterPollToggleBody,
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+) -> Any:
+    payload: dict[str, Any] = {"ids": body.ids}
+    if body.confirm:
+        payload["confirm"] = True
+    try:
+        answer = _call(pc, session, "POST", path, json=payload, idempotency_action=action.replace("_", "-"))
+    except APIProblem as exc:
+        _audit(store, session, req, f"pcadmin_{action}", details=f"отказ {exc.code}")
+        raise
+    changed = answer.get("changed", 0) if isinstance(answer, dict) else 0
+    _audit(store, session, req, f"pcadmin_{action}", details=f"выбрано {len(body.ids)}, изменено {changed}")
+    return answer
+
+
+@router.post("/routers/poll/enable")
+def enable_routers_polling(body: RouterPollToggleBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    # Включение — подтверждение обязательно: роутеры начнут подключаться по SSH по расписанию.
+    if not body.confirm:
+        raise APIProblem(
+            400, "validation_failed", "Нужно подтверждение: роутеры будут подключаться по SSH по расписанию"
+        )
+    return _poll_toggle("router_poll_enable", "/v1/routers/poll/enable", body, req, session, pc, store)
+
+
+@router.post("/routers/poll/disable")
+def disable_routers_polling(body: RouterPollToggleBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    return _poll_toggle("router_poll_disable", "/v1/routers/poll/disable", body, req, session, pc, store)
+
+
+@router.get("/router-events")
+def list_router_events(
+    session: Session,
+    pc: Pc,
+    router_id: str | None = None,
+    kind: str | None = None,
+    severity: str | None = None,
+    open_: bool | None = Query(default=None, alias="open"),
+    acked: bool | None = None,
+    from_: str | None = Query(default=None, alias="from"),
+    to: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> Any:
+    params = _event_params(router_id, kind, severity, open_, acked, from_, to)
+    params["limit"] = max(1, min(limit, 500))
+    if cursor:
+        params["cursor"] = cursor
+    return _call(pc, session, "GET", "/v1/router-events", params=params)
+
+
+@router.post("/router-events/ack")
+def ack_router_events(body: RouterEventAckBody, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    try:
+        answer = _call(
+            pc, session, "POST", "/v1/router-events/ack", json={"ids": body.ids}, idempotency_action="router-event-ack"
+        )
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_router_event_ack", details=f"отказ {exc.code}")
+        raise
+    acked = answer.get("acked", 0) if isinstance(answer, dict) else 0
+    _audit(store, session, req, "pcadmin_router_event_ack", details=f"выбрано {len(body.ids)}, подтверждено {acked}")
+    return answer
+
+
+@router.post("/router-events/{event_id}/ack")
+def ack_router_event(event_id: int, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    if event_id < 1:
+        raise APIProblem(400, "validation_failed", "Неверный номер события")
+    return _router_audit_call(
+        "pcadmin_router_event_ack",
+        req,
+        session,
+        pc,
+        store,
+        "POST",
+        f"/v1/router-events/{event_id}/ack",
+        str(event_id),
+        idempotency_action="router-event-ack",
+    )
+
+
+_CSV_NAME = re.compile(r'^attachment; filename="[A-Za-z0-9._-]{1,80}\.csv"$')
+
+
+def _csv_download(
+    kind: str,
+    path: str,
+    params: dict[str, Any],
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+    details: str = "",
+) -> StreamingResponse:
+    """Выгрузка CSV через pc-admin потоком: тело не буферизуется целиком и не разбирается, содержимое не
+    журналируется. Аудит — вид выгрузки (запись до первого байта: ошибка pc-admin приходит до тела)."""
+    action = "pcadmin_router_export"
+    try:
+        stream = pc.open_stream(
+            "GET",
+            path,
+            actor=session.user_login,
+            params=params,
+            request_id=get_current_request_id(),
+            timeout=SLOW_TIMEOUT + 110.0,
+        )
+    except PcAdminError as exc:
+        _audit(store, session, req, action, kind, f"отказ {exc.code}")
+        headers = {"Retry-After": exc.retry_after} if exc.retry_after else None
+        raise APIProblem(exc.status, exc.code, exc.title, exc.detail, headers) from None
+    _audit(store, session, req, action, kind, details or "выполнено")
+    disposition = stream.headers.get("content-disposition", "")
+    if not _CSV_NAME.match(disposition):
+        disposition = f'attachment; filename="{kind}-{datetime.now(UTC).strftime("%Y-%m-%d")}.csv"'
+    return StreamingResponse(
+        stream.iter_bytes(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
+    )
+
+
+@router.get("/router-events/export.csv")
+def export_router_events(
+    req: Request,
+    session: Session,
+    pc: Pc,
+    store: StoreDep,
+    router_id: str | None = None,
+    kind: str | None = None,
+    severity: str | None = None,
+    open_: bool | None = Query(default=None, alias="open"),
+    acked: bool | None = None,
+    from_: str | None = Query(default=None, alias="from"),
+    to: str | None = None,
+) -> StreamingResponse:
+    params = _event_params(router_id, kind, severity, open_, acked, from_, to)
+    return _csv_download("router-events", "/v1/router-events/export.csv", params, req, session, pc, store)
+
+
+@router.get("/routers/export.csv")
+def export_routers(
+    req: Request, session: Session, pc: Pc, store: StoreDep, state: str | None = None, q: str | None = None
+) -> StreamingResponse:
+    if state is not None and state not in ROUTER_STATES:
+        raise APIProblem(400, "validation_failed", "Неизвестное состояние роутера")
+    params: dict[str, Any] = {}
+    if state:
+        params["state"] = state
+    if q:
+        params["q"] = q[:120]
+    return _csv_download("routers", "/v1/routers/export.csv", params, req, session, pc, store)
+
+
+def _client_export_params(
+    q: str | None,
+    source: str | None,
+    active: bool | None,
+    present: str | None,
+    include_hostname: bool,
+    include_comment: bool,
+) -> dict[str, Any]:
+    params = _client_params(q, source, active, 1, None)
+    # Для выгрузки лимит страницы не нужен: pc-admin сам ограничивает число строк.
+    params.pop("limit", None)
+    _add_present(params, present)
+    # Имя хоста и комментарий — возможные персональные данные: колонки только по явному запросу.
+    if include_hostname:
+        params["include_hostname"] = "true"
+    if include_comment:
+        params["include_comment"] = "true"
+    return params
+
+
+def _client_export_details(include_hostname: bool, include_comment: bool) -> str:
+    extra = [name for name, on in (("имя хоста", include_hostname), ("комментарий", include_comment)) if on]
+    return "колонки: " + ", ".join(extra) if extra else "выполнено"
+
+
+@router.get("/router-clients/export.csv")
+def export_router_clients(
+    req: Request,
+    session: Session,
+    pc: Pc,
+    store: StoreDep,
+    q: str | None = None,
+    router_id: str | None = None,
+    source: str | None = None,
+    active: bool | None = None,
+    present: str | None = None,
+    include_hostname: bool = False,
+    include_comment: bool = False,
+) -> StreamingResponse:
+    params = _client_export_params(q, source, active, present, include_hostname, include_comment)
+    if router_id:
+        params["router_id"] = _router_id(router_id)
+    return _csv_download(
+        "router-clients",
+        "/v1/router-clients/export.csv",
+        params,
+        req,
+        session,
+        pc,
+        store,
+        _client_export_details(include_hostname, include_comment),
+    )
+
+
+@router.get("/routers/{router_id}/clients/export.csv")
+def export_router_clients_of_router(
+    router_id: str,
+    req: Request,
+    session: Session,
+    pc: Pc,
+    store: StoreDep,
+    q: str | None = None,
+    source: str | None = None,
+    active: bool | None = None,
+    present: str | None = None,
+    interface: str | None = None,
+    include_router_interfaces: bool = False,
+    include_hostname: bool = False,
+    include_comment: bool = False,
+) -> StreamingResponse:
+    rid = _router_id(router_id)
+    params = _client_export_params(q, source, active, present, include_hostname, include_comment)
+    if interface:
+        params["interface"] = interface[:120]
+    if include_router_interfaces:
+        params["include_router_interfaces"] = "true"
+    return _csv_download(
+        "router-clients",
+        f"/v1/routers/{rid}/clients/export.csv",
+        params,
+        req,
+        session,
+        pc,
+        store,
+        _client_export_details(include_hostname, include_comment),
+    )
+
+
 @router.get("/routers/{router_id}")
 def get_router(router_id: str, session: Session, pc: Pc) -> Any:
     return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}")
@@ -1204,16 +1604,20 @@ def update_router(
 ) -> Any:
     rid = _router_id(router_id)
     payload = body.model_dump(exclude_none=True)
+    # Правка одного переключателя опроса — отдельное действие журнала (как в pc-admin).
+    action = "pcadmin_router_update"
+    if set(payload) == {"poll_enabled"}:
+        action = "pcadmin_router_poll_enable" if payload["poll_enabled"] else "pcadmin_router_poll_disable"
     try:
         answer = _call(pc, session, "PATCH", f"/v1/routers/{rid}", json=payload, idempotency_action="router-update")
     except APIProblem as exc:
-        _audit(store, session, req, "pcadmin_router_update", rid, f"отказ {exc.code}")
+        _audit(store, session, req, action, rid, f"отказ {exc.code}")
         raise
     # Смена защиты записи — в журнале вместе со значением (это признак, а не данные роутера).
     detail = "выполнено"
     if "read_only" in payload:
         detail += f"; read_only={'да' if payload['read_only'] else 'нет'}"
-    _audit(store, session, req, "pcadmin_router_update", rid, detail)
+    _audit(store, session, req, action, rid, detail)
     return answer
 
 
@@ -1337,10 +1741,12 @@ def list_router_clients(
     active: bool | None = None,
     interface: str | None = None,
     include_router_interfaces: bool = False,
+    present: str | None = None,
     limit: int = 500,
     cursor: str | None = None,
 ) -> Any:
     params = _client_params(q, source, active, limit, cursor)
+    _add_present(params, present)
     if interface:
         params["interface"] = interface[:120]
     if include_router_interfaces:
@@ -1850,4 +2256,301 @@ def router_confirm_ssh(router_id: str, req: Request, session: AdminSession, pc: 
         rid,
         f"/v1/routers/{rid}/access/restrict-ssh/confirm",
         idempotency_action="router-restrict-confirm",
+    )
+
+
+# --- обслуживание роутеров (шаг 10.22): бэкапы, перезагрузка, обновление RouterOS и прошивки -------------------------
+# Права: проверка обновлений, создание бэкапа, список бэкапов, сводка и состояние — pc_admin и admin; всё остальное
+# (права обслуживания, перезагрузка, обновление RouterOS и прошивки, утверждение версии, скачивание и удаление бэкапа) —
+# только admin. Слово подтверждения (название объекта) панель не проверяет и не пишет в аудит: сверку делает pc-admin,
+# в аудит панели идут действие, id роутера и итог. Тело бинарного бэкапа отдаётся потоком и нигде не журналируется.
+MAINT_TIMEOUT = SLOW_TIMEOUT + 450.0
+MAINT_ACCESS_WORD = "maintenance"
+_BACKUP_NAME = re.compile(r'^attachment; filename="pcadmin-\d{8}-\d{6}-\d{1,12}\.backup"$')
+
+
+class RouterMaintenanceBody(BaseModel):
+    """Тяжёлая операция: слово подтверждения — название объекта (вводится вручную) и подтверждение запасного доступа.
+    Сверку названия делает pc-admin: источник истины — он."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: str = Field(max_length=300)
+    fallback_access: StrictBool
+
+
+class RouterMaintenanceAccessBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enable: StrictBool
+    confirm: str = Field(max_length=40)
+    dry_run: StrictBool = False
+
+
+class ApprovedVersionBody(BaseModel):
+    """Разрешённая версия линейки. Шаблон версии и совпадение линейки проверяет pc-admin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(max_length=16)
+
+
+def _maint_write(
+    action: str,
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+    rid: str,
+    path: str,
+    *,
+    idempotency_action: str,
+    payload: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    verb: str = "",
+    method: str = "POST",
+) -> Any:
+    """Действие обслуживания через pc-admin. В аудит панели: действие, итог и код отказа — без значений запроса."""
+    kwargs: dict[str, Any] = {"idempotency_action": idempotency_action, "timeout": MAINT_TIMEOUT}
+    if payload is not None:
+        kwargs["json"] = payload
+    if params is not None:
+        kwargs["params"] = params
+    prefix = f"{verb}; " if verb else ""
+    try:
+        answer = _call(pc, session, method, path, **kwargs)
+    except APIProblem as exc:
+        _audit(store, session, req, action, rid, f"{prefix}отказ {exc.code}")
+        raise
+    status = answer.get("status", "") if isinstance(answer, dict) else ""
+    if isinstance(answer, dict) and isinstance(answer.get("operation"), dict):
+        status = f"{status}; операция {answer['operation'].get('id', '')}"
+    _audit(store, session, req, action, rid, f"{prefix}итог {status}".rstrip())
+    return answer
+
+
+@router.get("/routers/updates/status")
+def routers_updates_status(session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", "/v1/routers/updates/status")
+
+
+@router.put("/routers/updates/approved/{major}")
+def set_router_approved_version(
+    major: int, body: ApprovedVersionBody, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> Any:
+    if major not in (6, 7):
+        raise APIProblem(400, "validation_failed", "Неверный запрос", "major: ожидается линейка 6 или 7")
+    return _maint_write(
+        "pcadmin_router_update_approve",
+        req,
+        session,
+        pc,
+        store,
+        f"major-{major}",
+        f"/v1/routers/updates/approved/{major}",
+        idempotency_action="router-update-approve",
+        payload=body.model_dump(),
+        method="PUT",
+    )
+
+
+@router.get("/routers/{router_id}/maintenance")
+def get_router_maintenance(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/maintenance")
+
+
+@router.post("/routers/{router_id}/updates/check")
+def check_router_updates(router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep) -> Any:
+    rid = _router_id(router_id)
+    return _maint_write(
+        "pcadmin_router_update_check",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/updates/check",
+        idempotency_action="router-update-check",
+    )
+
+
+@router.post("/routers/{router_id}/access/maintenance")
+def router_maintenance_access(
+    router_id: str, body: RouterMaintenanceAccessBody, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> Any:
+    rid = _router_id(router_id)
+    if body.confirm != MAINT_ACCESS_WORD:
+        raise APIProblem(400, "validation_failed", "Неверный запрос", f"confirm: ожидается слово {MAINT_ACCESS_WORD}")
+    return _maint_write(
+        "pcadmin_router_maintenance_access",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/access/maintenance",
+        idempotency_action="router-maintenance-access",
+        payload=body.model_dump(),
+        verb=("включить" if body.enable else "выключить") + _dry(body.dry_run),
+    )
+
+
+@router.get("/routers/{router_id}/backups")
+def list_router_backups(router_id: str, session: Session, pc: Pc) -> Any:
+    return _call(pc, session, "GET", f"/v1/routers/{_router_id(router_id)}/backups")
+
+
+@router.post("/routers/{router_id}/backups")
+def create_router_backup(
+    router_id: str, req: Request, session: Session, pc: Pc, store: StoreDep, dry_run: bool = False
+) -> Any:
+    rid = _router_id(router_id)
+    return _maint_write(
+        "pcadmin_router_backup_create",
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}/backups",
+        idempotency_action="router-backup-create",
+        params={"dry_run": "true"} if dry_run else None,
+        verb=_dry(dry_run).lstrip("; "),
+    )
+
+
+@router.delete("/routers/{router_id}/backups/{backup_id}", status_code=204)
+def delete_router_backup(
+    router_id: str, backup_id: int, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> Response:
+    rid = _router_id(router_id)
+    bid = max(backup_id, 0)
+    try:
+        _call(pc, session, "DELETE", f"/v1/routers/{rid}/backups/{bid}")
+    except APIProblem as exc:
+        _audit(store, session, req, "pcadmin_router_backup_delete", rid, f"отказ {exc.code}")
+        raise
+    _audit(store, session, req, "pcadmin_router_backup_delete", rid, f"бэкап {bid}")
+    return Response(status_code=204)
+
+
+@router.get("/routers/{router_id}/backups/{backup_id}/download")
+def download_router_backup(
+    router_id: str, backup_id: int, req: Request, session: AdminSession, pc: Pc, store: StoreDep
+) -> StreamingResponse:
+    """Бинарный бэкап потоком: тело не буферизуется и не журналируется (в нём пароли и ключи роутера). Аудит — до
+    первого байта (ошибка pc-admin приходит до тела)."""
+    rid = _router_id(router_id)
+    bid = max(backup_id, 0)
+    try:
+        stream = pc.open_stream(
+            "GET",
+            f"/v1/routers/{rid}/backups/{bid}/download",
+            actor=session.user_login,
+            request_id=get_current_request_id(),
+            timeout=SLOW_TIMEOUT + 110.0,
+        )
+    except PcAdminError as exc:
+        _audit(store, session, req, "pcadmin_router_backup_download", rid, f"отказ {exc.code}")
+        headers = {"Retry-After": exc.retry_after} if exc.retry_after else None
+        raise APIProblem(exc.status, exc.code, exc.title, exc.detail, headers) from None
+    _audit(store, session, req, "pcadmin_router_backup_download", rid, f"бэкап {bid}")
+    disposition = stream.headers.get("content-disposition", "")
+    if not _BACKUP_NAME.match(disposition):
+        disposition = 'attachment; filename="pcadmin-backup.backup"'
+    return StreamingResponse(
+        stream.iter_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
+    )
+
+
+def _heavy(
+    action: str,
+    path: str,
+    idempotency_action: str,
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: UserSession,
+    pc: PcAdminAdapter,
+    store: Store,
+    dry_run: bool,
+) -> Any:
+    rid = _router_id(router_id)
+    return _maint_write(
+        action,
+        req,
+        session,
+        pc,
+        store,
+        rid,
+        f"/v1/routers/{rid}{path}",
+        idempotency_action=idempotency_action,
+        payload=body.model_dump(),
+        params={"dry_run": "true"} if dry_run else None,
+        verb=_dry(dry_run).lstrip("; "),
+    )
+
+
+@router.post("/routers/{router_id}/reboot", status_code=202)
+def reboot_router(
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: AdminSession,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = False,
+) -> Any:
+    return _heavy(
+        "pcadmin_router_reboot", "/reboot", "router-reboot", router_id, body, req, session, pc, store, dry_run
+    )
+
+
+@router.post("/routers/{router_id}/updates/install", status_code=202)
+def install_router_update(
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: AdminSession,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = False,
+) -> Any:
+    return _heavy(
+        "pcadmin_router_update_install",
+        "/updates/install",
+        "router-update-install",
+        router_id,
+        body,
+        req,
+        session,
+        pc,
+        store,
+        dry_run,
+    )
+
+
+@router.post("/routers/{router_id}/updates/firmware", status_code=202)
+def upgrade_router_firmware(
+    router_id: str,
+    body: RouterMaintenanceBody,
+    req: Request,
+    session: AdminSession,
+    pc: Pc,
+    store: StoreDep,
+    dry_run: bool = False,
+) -> Any:
+    return _heavy(
+        "pcadmin_router_update_firmware",
+        "/updates/firmware",
+        "router-update-firmware",
+        router_id,
+        body,
+        req,
+        session,
+        pc,
+        store,
+        dry_run,
     )

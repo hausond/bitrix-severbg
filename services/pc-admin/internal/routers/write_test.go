@@ -18,12 +18,14 @@ import (
 
 // fakeWriter — поддельный исполнитель записи: запоминает вызовы, вызывает обратный вызов снимка, как настоящий.
 type fakeWriter struct {
-	mu        sync.Mutex
-	calls     []string
-	targets   []routeros.Target
-	specs     []routeros.AccessSpec
-	snapText  string
-	doSnap    bool
+	mu       sync.Mutex
+	calls    []string
+	targets  []routeros.Target
+	specs    []routeros.AccessSpec
+	snapText string
+	doSnap   bool
+	// postText — снимок после записи (шаг 10.18c): не пусто — вызывается PostChange, как у настоящего сеанса.
+	postText  string
 	res       routeros.Result
 	outcome   routeros.WriteOutcome
 	err       error
@@ -45,6 +47,9 @@ func (f *fakeWriter) run(name string, t routeros.Target, h routeros.WriteHooks) 
 		if err := h.Snapshot(context.Background(), f.snapText, f.res.Info); err != nil {
 			return routeros.WriteResult{Result: f.res}, &routeros.SnapshotError{Err: err}
 		}
+	}
+	if f.postText != "" && h.PostChange != nil {
+		_ = h.PostChange(context.Background(), f.postText, f.res.Info)
 	}
 	return routeros.WriteResult{Result: f.res, WriteOutcome: f.outcome}, f.err
 }

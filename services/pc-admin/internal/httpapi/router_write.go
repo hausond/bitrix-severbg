@@ -104,6 +104,9 @@ func routerWriteErr(err error) error {
 		av         *routers.AccessVerifyError
 		rv         *routers.RestrictVerifyError
 		re         *routeros.Error
+		maint      *domain.MaintRefusal
+		fetch      *routeros.FetchError
+		fwUnconf   *routeros.FirmwareUnconfirmedError
 	)
 	switch {
 	case err == nil:
@@ -115,6 +118,13 @@ func routerWriteErr(err error) error {
 			return &remote.AuditedError{Err: err}
 		}
 		return err
+	case errors.As(err, &maint):
+		if maint.Audited {
+			return &remote.AuditedError{Err: err}
+		}
+		return err
+	case errors.As(err, &fetch), errors.As(err, &fwUnconf):
+		return &remote.AuditedError{Err: err}
 	case errors.As(err, &guard), errors.As(err, &snap), errors.As(err, &ver), errors.As(err, &av), errors.As(err, &rv),
 		errors.As(err, &timeoutErr), errors.As(err, &secretsErr), errors.As(err, &re):
 		return &remote.AuditedError{Err: err}

@@ -24,6 +24,10 @@ import (
 // Store — база сервиса (реализация — store.Store).
 type Store interface {
 	Ping(ctx context.Context) error
+	// Бинарные бэкапы роутеров (шаг 10.22).
+	ListBackups(ctx context.Context, id string) ([]domain.RouterBackup, error)
+	GetBackup(ctx context.Context, routerID string, backupID int64) (domain.RouterBackup, error)
+	DeleteBackup(ctx context.Context, routerID string, backupID int64, now time.Time, a domain.AuditRecord) error
 	Begin(ctx context.Context, caller, key, hash string, ttl time.Duration) (store.Begin, error)
 	Finish(ctx context.Context, caller, key string, r store.Response, ttl time.Duration) error
 	Release(ctx context.Context, caller, key string) error
@@ -92,6 +96,14 @@ type Store interface {
 	GetRouterSection(ctx context.Context, id, section string) (domain.RouterSection, error)
 	ListConfigSnapshots(ctx context.Context, id string) ([]domain.ConfigSnapshot, error)
 	GetConfigSnapshot(ctx context.Context, id string, sid int64) (domain.ConfigSnapshot, error)
+	// Автоопрос роутеров, события и выгрузки (шаг 10.18c).
+	CountRouterClients(ctx context.Context, f store.ClientFilter) (int, error)
+	SetRoutersPoll(ctx context.Context, ids []string, enabled bool, now time.Time, a domain.AuditRecord) (store.PollToggleResult, error)
+	ListEvents(ctx context.Context, f store.EventFilter) ([]domain.RouterEvent, error)
+	CountEvents(ctx context.Context, f store.EventFilter) (int, error)
+	AckEvents(ctx context.Context, ids []int64, by string, now time.Time) (acked, skipped int, err error)
+	AckEvent(ctx context.Context, id int64, by string, now time.Time) (domain.RouterEvent, error)
+	Summary(ctx context.Context) (store.RoutersSummary, error)
 }
 
 // Remote — действия на машинах по SSH (реализация — remote.Service).
@@ -157,6 +169,8 @@ type Options struct {
 	Routers Routers
 	// RouterWrite — запись на роутеры (шаг 10.19b/c); nil — запись отвечает 501.
 	RouterWrite RouterWriter
+	// RouterMaint — обслуживание роутеров: бэкапы, перезагрузка, обновления (шаг 10.22); nil — отвечает 501.
+	RouterMaint RouterMaintainer
 	// RouterDefaultUser — логин роутера по умолчанию (PC_ADMIN_ROUTER_DEFAULT_USER); пусто — admin.
 	RouterDefaultUser string
 	// RouterCheckTimeout — срок одной проверки роутера целиком; 0 — 90 с.
@@ -167,8 +181,12 @@ type Options struct {
 	RouterRefreshTimeout time.Duration
 	// RouterConfigKeep — сколько версий конфигурации хранится на роутер (для ответов API); 0 — 20.
 	RouterConfigKeep int
-	Info             Info
-	Auth             *bearer.Authenticator
+	// RouterPoller — планировщик опроса роутеров (шаг 10.18c); nil — состояние «off», команды отвечают 501.
+	RouterPoller RouterPoller
+	// RouterExportMaxRows — предел строк выгрузки CSV; 0 — 100000.
+	RouterExportMaxRows int
+	Info                Info
+	Auth                *bearer.Authenticator
 	// LastTick — когда планировщик автоопроса в последний раз проверял расписание; nil или ok == false — не проверял.
 	LastTick       func() (time.Time, bool)
 	MaxBodyBytes   int64
@@ -220,6 +238,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.RouterWrite == nil {
 		o.RouterWrite = disabledRouterWriter{}
+	}
+	if o.RouterMaint == nil {
+		o.RouterMaint = disabledRouterMaint{}
 	}
 	if o.Now == nil {
 		o.Now = time.Now

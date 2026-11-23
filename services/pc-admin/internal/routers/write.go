@@ -79,12 +79,21 @@ func writeKind(err error) string {
 		re   *routeros.Error
 		av   *AccessVerifyError
 		rv   *RestrictVerifyError
+		mr   *domain.MaintRefusal
+		fe   *routeros.FetchError
+		fu   *routeros.FirmwareUnconfirmedError
 	)
 	switch {
 	case err == nil:
 		return "ok"
 	case errors.As(err, &ref):
 		return "refused_" + ref.Code
+	case errors.As(err, &mr):
+		return "refused_" + mr.Code
+	case errors.As(err, &fe):
+		return "fetch_failed"
+	case errors.As(err, &fu):
+		return "firmware_unconfirmed"
 	case errors.As(err, &snap):
 		return "snapshot_failed"
 	case errors.As(err, &unk):
@@ -108,12 +117,22 @@ func (s *Service) begin(ctx context.Context, who Who, id, action string, skipInt
 // beginWith — begin; guarded=false — действие без защиты записи (режим и read_only): единственная проверка — роль
 // машины (на dev на роутеры не пишем). Так устроена смена названия устройства из списка устройств.
 func (s *Service) beginWith(ctx context.Context, who Who, id, action string, skipInterval, guarded bool) (prepared, func(), error) {
+	p, rel, unlock, err := s.beginSplit(ctx, who, id, action, skipInterval, guarded)
+	if err != nil {
+		return prepared{}, nil, err
+	}
+	return p, func() { rel(); unlock() }, nil
+}
+
+// beginSplit — beginWith с раздельным освобождением: место в очереди параллельности (rel) и замок роутера (unlock).
+// Тяжёлая операция обслуживания отпускает очередь после запуска, а замок роутера держит до конца ожидания возврата.
+func (s *Service) beginSplit(ctx context.Context, who Who, id, action string, skipInterval, guarded bool) (prepared, func(), func(), error) {
 	if s.o.Writer == nil {
-		return prepared{}, nil, ErrWriteDisabled
+		return prepared{}, nil, nil, ErrWriteDisabled
 	}
 	r, err := s.o.Store.GetRouter(ctx, id)
 	if err != nil {
-		return prepared{}, nil, err
+		return prepared{}, nil, nil, err
 	}
 	var gerr error
 	if guarded {
@@ -130,22 +149,22 @@ func (s *Service) beginWith(ctx context.Context, who Who, id, action string, ski
 			s.o.Logger.ErrorContext(ctx, "отказ записи на роутер не записан в аудит", "router_id", id, "err", aerr.Error())
 		}
 		s.o.Metrics.Inc(metricActions, action, "denied")
-		return prepared{}, nil, gerr
+		return prepared{}, nil, nil, gerr
 	}
 	mu := s.lockFor(id)
 	if !mu.TryLock() {
-		return prepared{}, nil, ErrRefreshInProgress
+		return prepared{}, nil, nil, ErrRefreshInProgress
 	}
 	p, err := s.prepareWith(ctx, who, id, action, skipInterval)
 	if err != nil {
 		mu.Unlock()
-		return prepared{}, nil, err
+		return prepared{}, nil, nil, err
 	}
 	if err := s.acquire(ctx); err != nil {
 		mu.Unlock()
-		return prepared{}, nil, err
+		return prepared{}, nil, nil, err
 	}
-	return p, func() { s.release(); mu.Unlock() }, nil
+	return p, s.release, mu.Unlock, nil
 }
 
 // hooks — обратные вызовы сеанса: снимок «до» сохраняется в базу до записи на роутер.
@@ -155,6 +174,15 @@ func (s *Service) hooks(id string) routeros.WriteHooks {
 		defer cancel()
 		_, err := s.o.Store.SaveRouterSnapshot(sctx, id, domain.ConfigSave{Reason: domain.ConfigReasonPreChange, Content: text,
 			ROSVersion: info.Version, Keep: s.keep()}, s.o.Now())
+		return err
+	}, PostChange: func(ctx context.Context, text string, info routeros.Info) error {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_, err := s.o.Store.SaveRouterSnapshot(sctx, id, domain.ConfigSave{Reason: domain.ConfigReasonPostChange, Content: text,
+			ROSVersion: info.Version, Keep: s.keep()}, s.o.Now())
+		if err != nil {
+			s.o.Logger.WarnContext(ctx, "снимок конфигурации после записи не сохранён", "router_id", id)
+		}
 		return err
 	}}
 }
@@ -178,6 +206,10 @@ func (s *Service) finish(ctx context.Context, p prepared, id, action string, res
 	var ref *domain.WriteRefusal
 	if errors.As(err, &ref) {
 		ref.Audited = true
+	}
+	var mref *domain.MaintRefusal
+	if errors.As(err, &mref) {
+		mref.Audited = true
 	}
 	rec := p.rec
 	rec.Action = action
@@ -210,9 +242,12 @@ func isOperationError(err error) bool {
 		ver  *routeros.VerifyError
 		av   *AccessVerifyError
 		rv   *RestrictVerifyError
+		mr   *domain.MaintRefusal
+		fe   *routeros.FetchError
+		fu   *routeros.FirmwareUnconfirmedError
 	)
 	return errors.As(err, &ref) || errors.As(err, &snap) || errors.As(err, &unk) || errors.As(err, &ver) ||
-		errors.As(err, &av) || errors.As(err, &rv)
+		errors.As(err, &av) || errors.As(err, &rv) || errors.As(err, &mr) || errors.As(err, &fe) || errors.As(err, &fu)
 }
 
 // result собирает итог вызова: таймаут подключения — *TimeoutError (итог записан); остальные ошибки возвращаются как

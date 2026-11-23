@@ -43,6 +43,9 @@ type Options struct {
 	Handler Handler
 	// Configure — правка настроек сервера до запуска (например, ограничить набор шифров или обмена ключами).
 	Configure func(*ssh.ServerConfig)
+	// Interactive — обработчик «диалога» по каналу (например, scp): получает команду и канал; handled=true — сервер больше
+	// ничего не делает, кроме кода выхода exit.
+	Interactive func(cmd string, ch ssh.Channel) (handled bool, exit int)
 }
 
 // Server — поддельный SSH-сервер.
@@ -250,6 +253,12 @@ func (s *Server) exec(conn net.Conn, ch ssh.Channel, cmd string) {
 		s.mu.Unlock()
 	}()
 
+	if s.opts.Interactive != nil {
+		if handled, exit := s.opts.Interactive(cmd, ch); handled {
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(exit)}))
+			return
+		}
+	}
 	stdin, _ := io.ReadAll(ch)
 	var reply Reply
 	if s.opts.Handler != nil {

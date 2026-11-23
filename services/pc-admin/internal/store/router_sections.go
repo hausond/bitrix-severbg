@@ -143,16 +143,25 @@ func (s *Store) SaveRouterConfig(ctx context.Context, id string, o domain.Router
 		snap *domain.ConfigSnapshot
 	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		pc, err := s.newPollCtx(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
 		if err := saveRouterOutcome(ctx, tx, id, o, now, a); err != nil {
 			return err
 		}
+		if err := outcomeEvents(ctx, tx, pc, o); err != nil {
+			return err
+		}
 		if cfg != nil {
-			var err error
-			if snap, err = putConfig(ctx, tx, id, *cfg, enc, now); err != nil {
+			var info putInfo
+			if snap, info, err = putConfig(ctx, tx, id, *cfg, enc, now); err != nil {
+				return err
+			}
+			if err := configEvent(ctx, tx, pc, cfg.Reason, info.created, info.hadPrev); err != nil {
 				return err
 			}
 		}
-		var err error
 		out, err = getRouter(ctx, tx, id)
 		return err
 	})
@@ -165,7 +174,11 @@ func ConfigHash(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func putConfig(ctx context.Context, tx *sql.Tx, id string, cfg domain.ConfigSave, enc string, now time.Time) (*domain.ConfigSnapshot, error) {
+// putInfo — что сделал putConfig: created — записана новая версия (а не обновлена проверка прежней); hadPrev — у роутера
+// уже была версия до этой.
+type putInfo struct{ created, hadPrev bool }
+
+func putConfig(ctx context.Context, tx *sql.Tx, id string, cfg domain.ConfigSave, enc string, now time.Time) (*domain.ConfigSnapshot, putInfo, error) {
 	hash := ConfigHash(cfg.Content)
 	var (
 		lastID   int64
@@ -176,22 +189,23 @@ func putConfig(ctx context.Context, tx *sql.Tx, id string, cfg domain.ConfigSave
 	switch {
 	case err == nil && lastHash == hash:
 		if _, err := tx.ExecContext(ctx, "UPDATE router_config_snapshots SET last_checked_at = ? WHERE id = ?", formatTime(now), lastID); err != nil {
-			return nil, fmt.Errorf("версия конфигурации: %w", err)
+			return nil, putInfo{}, fmt.Errorf("версия конфигурации: %w", err)
 		}
 		snap, err := getConfigMeta(ctx, tx, id, lastID)
 		if err != nil {
-			return nil, err
+			return nil, putInfo{}, err
 		}
 		snap.PreviousSameHit = true
-		return &snap, nil
+		return &snap, putInfo{hadPrev: true}, nil
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
-		return nil, fmt.Errorf("версия конфигурации: %w", err)
+		return nil, putInfo{}, fmt.Errorf("версия конфигурации: %w", err)
 	}
+	hadPrev := err == nil
 	res, err := tx.ExecContext(ctx, `INSERT INTO router_config_snapshots
 		(router_id, taken_at, last_checked_at, reason, sha256_normalized, size, ros_version, content_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, formatTime(now), formatTime(now), cfg.Reason, hash, len(cfg.Content), nullString(cfg.ROSVersion), enc)
 	if err != nil {
-		return nil, fmt.Errorf("версия конфигурации: %w", err)
+		return nil, putInfo{}, fmt.Errorf("версия конфигурации: %w", err)
 	}
 	newID, _ := res.LastInsertId()
 	keep := cfg.Keep
@@ -200,13 +214,13 @@ func putConfig(ctx context.Context, tx *sql.Tx, id string, cfg domain.ConfigSave
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM router_config_snapshots WHERE router_id = ? AND id NOT IN
 		(SELECT id FROM router_config_snapshots WHERE router_id = ? ORDER BY id DESC LIMIT ?)`, id, id, keep); err != nil {
-		return nil, fmt.Errorf("версия конфигурации: %w", err)
+		return nil, putInfo{}, fmt.Errorf("версия конфигурации: %w", err)
 	}
 	snap, err := getConfigMeta(ctx, tx, id, newID)
 	if err != nil {
-		return nil, err
+		return nil, putInfo{}, err
 	}
-	return &snap, nil
+	return &snap, putInfo{created: true, hadPrev: hadPrev}, nil
 }
 
 type queryer interface {
@@ -308,12 +322,15 @@ func (s *Store) SaveRouterSnapshot(ctx context.Context, id string, cfg domain.Co
 	}
 	var snap *domain.ConfigSnapshot
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := getRouter(ctx, tx, id); err != nil {
+		pc, err := s.newPollCtx(ctx, tx, id, now)
+		if err != nil {
 			return err
 		}
-		var perr error
-		snap, perr = putConfig(ctx, tx, id, cfg, enc, now)
-		return perr
+		var info putInfo
+		if snap, info, err = putConfig(ctx, tx, id, cfg, enc, now); err != nil {
+			return err
+		}
+		return configEvent(ctx, tx, pc, cfg.Reason, info.created, info.hadPrev)
 	})
 	return snap, err
 }

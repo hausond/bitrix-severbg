@@ -32,12 +32,15 @@ var (
 // пароль читает только RouterPassword — в момент SSH-входа; в domain.Router пароля нет.
 
 const routerSelect = `SELECT routers.id, name, host, port, routers.username, password_enc IS NOT NULL, credentials_updated_at,
-	host_key_fingerprint, host_key_pending, legacy_ssh, state, paused_reason, last_attempt_at, last_ok_at,
-	last_error_code, last_error_detail, identity, board_name, model, ros_version, uptime_seconds, created_at, updated_at,
+	host_key_fingerprint, host_key_pending, legacy_ssh, state, paused_reason, last_attempt_at, routers.last_ok_at,
+	routers.last_error_code, last_error_detail, identity, board_name, model, ros_version, uptime_seconds, created_at, updated_at,
 	COALESCE(c.clients, 0), COALESCE(c.active_clients, 0), COALESCE(c.neighbors, 0), c.finished_at, c.result,
-	read_only, a.username, a.key_type, a.fingerprint, a.installed_at, a.restrict_state, a.restrict_until
+	read_only, a.username, a.key_type, a.fingerprint, a.installed_at, a.restrict_state, a.restrict_until,
+	routers.poll_enabled, p.last_polled_at, p.next_due_at, p.last_error_code, COALESCE(ma.enabled, 0)
 	FROM routers LEFT JOIN router_collect_runs c ON c.router_id = routers.id
-	LEFT JOIN router_access a ON a.router_id = routers.id`
+	LEFT JOIN router_access a ON a.router_id = routers.id
+	LEFT JOIN router_poll_state p ON p.router_id = routers.id
+	LEFT JOIN router_maint_access ma ON ma.router_id = routers.id`
 
 func scanRouter(row rowScanner) (domain.Router, error) {
 	var (
@@ -50,14 +53,18 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 		collectedAt, collectResult                                 sql.NullString
 		readOnly                                                   int
 		accUser, accType, accFP, accAt, accState, accUntil         sql.NullString
+		pollOn                                                     int
+		polledAt, nextDue, pollErr                                 sql.NullString
+		maint                                                      int
 	)
 	if err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Port, &r.Username, &pwSet, &credAt, &fp, &pending, &legacy, &r.State,
 		&paused, &attempt, &okAt, &errCode, &errDt, &identity, &board, &model, &ver, &uptime, &created, &updated,
 		&r.ClientsCount, &r.ActiveClientsCount, &r.NeighborsCount, &collectedAt, &collectResult,
-		&readOnly, &accUser, &accType, &accFP, &accAt, &accState, &accUntil); err != nil {
+		&readOnly, &accUser, &accType, &accFP, &accAt, &accState, &accUntil, &pollOn, &polledAt, &nextDue, &pollErr, &maint); err != nil {
 		return domain.Router{}, err
 	}
 	r.PasswordSet, r.LegacySSH, r.ReadOnly = pwSet == 1, legacy == 1, readOnly == 1
+	r.PollEnabled, r.PollErrorCode = pollOn == 1, pollErr.String
 	if accUser.Valid {
 		acc := domain.RouterAccess{Username: accUser.String, KeyType: accType.String, Fingerprint: accFP.String, RestrictState: accState.String}
 		t, perr := time.Parse(time.RFC3339Nano, accAt.String)
@@ -72,6 +79,7 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 			}
 			acc.RestrictUntil = &u
 		}
+		acc.Maintenance = maint == 1
 		r.Access = &acc
 	}
 	r.HostKeyFingerprint, r.HostKeyPending, r.PausedReason = fp.String, pending.String, paused.String
@@ -86,7 +94,8 @@ func scanRouter(row rowScanner) (domain.Router, error) {
 	for _, f := range []struct {
 		src sql.NullString
 		dst **time.Time
-	}{{credAt, &r.CredentialsUpdatedAt}, {attempt, &r.LastAttemptAt}, {okAt, &r.LastOKAt}, {collectedAt, &r.LastCollectedAt}} {
+	}{{credAt, &r.CredentialsUpdatedAt}, {attempt, &r.LastAttemptAt}, {okAt, &r.LastOKAt}, {collectedAt, &r.LastCollectedAt},
+		{polledAt, &r.LastPolledAt}, {nextDue, &r.NextDueAt}} {
 		if !f.src.Valid {
 			continue
 		}
@@ -231,11 +240,6 @@ func (s *Store) ListRouters(ctx context.Context, f RouterFilter) ([]domain.Route
 	return out, nil
 }
 
-// ListRoutersForPoll — все роутеры для фонового автоопроса (шаг 10.18c): без фильтров и лимитов.
-func (s *Store) ListRoutersForPoll(ctx context.Context) ([]domain.Router, error) {
-	return s.ListRouters(ctx, RouterFilter{})
-}
-
 // UpdateRouter меняет поля роутера и пишет аудит в одной транзакции. Смена адреса или порта сбрасывает запомненный
 // и ожидающий отпечатки (это, возможно, другой роутер) и снимает паузу host_key_mismatch; пауза auth_failed остаётся.
 func (s *Store) UpdateRouter(ctx context.Context, id string, p domain.RouterPatch, now time.Time, a domain.AuditRecord) (domain.Router, error) {
@@ -274,6 +278,11 @@ func (s *Store) UpdateRouter(ctx context.Context, id string, p domain.RouterPatc
 		args = append(args, id)
 		if _, err := tx.ExecContext(ctx, "UPDATE routers SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
 			return mapRouterWriteError(err)
+		}
+		if p.PollEnabled != nil {
+			if _, err := setPollEnabled(ctx, tx, id, *p.PollEnabled, now); err != nil {
+				return err
+			}
 		}
 		if err := appendAudit(ctx, tx, a, id, now); err != nil {
 			return err
@@ -387,10 +396,16 @@ func (s *Store) MarkRouterAttempt(ctx context.Context, id string, now time.Time)
 func (s *Store) SaveRouterCheck(ctx context.Context, id string, o domain.RouterCheckOutcome, now time.Time, a domain.AuditRecord) (domain.Router, error) {
 	var out domain.Router
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		pc, err := s.newPollCtx(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
 		if err := saveRouterOutcome(ctx, tx, id, o, now, a); err != nil {
 			return err
 		}
-		var err error
+		if err := outcomeEvents(ctx, tx, pc, o); err != nil {
+			return err
+		}
 		out, err = getRouter(ctx, tx, id)
 		return err
 	})
@@ -448,8 +463,11 @@ func saveRouterOutcome(ctx context.Context, tx *sql.Tx, id string, o domain.Rout
 	if _, err := tx.ExecContext(ctx, "UPDATE routers SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
 		return fmt.Errorf("итог проверки роутера: %w", err)
 	}
-	if err := appendAudit(ctx, tx, a, id, now); err != nil {
-		return err
+	// Пустое действие — запись аудита не нужна (удачный плановый опрос исправного роутера).
+	if a.Action != "" {
+		if err := appendAudit(ctx, tx, a, id, now); err != nil {
+			return err
+		}
 	}
 	if pinned {
 		p := a

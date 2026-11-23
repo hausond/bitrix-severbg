@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -46,6 +47,30 @@ def _request_id(raw: str | None) -> str:
         return str(uuid.UUID(raw or ""))
     except ValueError:
         return str(uuid.uuid4())
+
+
+class PcAdminStream:
+    """Открытый потоковый ответ pc-admin (выгрузка CSV). Тело отдаётся кусками и не накапливается в памяти; закрывается
+    после последнего куска или при обрыве (в том числе если клиент ушёл)."""
+
+    def __init__(self, resp: httpx.Response, owned: httpx.Client | None) -> None:
+        self._resp = resp
+        self._owned = owned
+        self.headers = resp.headers
+
+    def iter_bytes(self) -> Iterator[bytes]:
+        try:
+            yield from self._resp.iter_bytes()
+        except httpx.HTTPError:
+            # Обрыв потока: статус уже отправлен, клиент увидит оборванный файл. Подробности в журнал не пишем.
+            return
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._resp.close()
+        if self._owned is not None:
+            self._owned.close()
 
 
 class PcAdminAdapter:
@@ -107,6 +132,48 @@ class PcAdminAdapter:
         except httpx.HTTPError:
             raise PcAdminError(502, "upstream_unavailable", "Сервис pc-admin недоступен") from None
         return self._parse(resp, text)
+
+    def open_stream(
+        self,
+        method: str,
+        path: str,
+        *,
+        actor: str = "",
+        params: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        timeout: float | None = None,
+    ) -> PcAdminStream:
+        """Открывает потоковый ответ без чтения тела. Ошибка pc-admin (статус 4xx/5xx) — PcAdminError, как у request."""
+        if not self.configured:
+            raise PcAdminError(
+                503,
+                "pc_admin_not_configured",
+                "Сервис pc-admin не подключён",
+                "не задан PANEL_PC_ADMIN_TOKEN",
+            )
+        headers = {"Authorization": f"Bearer {self.token}", "X-Request-ID": _request_id(request_id)}
+        if actor:
+            headers["X-Actor"] = actor_name(actor)
+        owned = None if self._client is not None else httpx.Client(base_url=self.base_url, timeout=self.timeout)
+        client: httpx.Client = self._client or owned  # type: ignore[assignment]
+        try:
+            req = client.build_request(method, path, headers=headers, params=params)
+            if timeout is not None:
+                req.extensions["timeout"] = httpx.Timeout(timeout).as_dict()
+            resp = client.send(req, stream=True)
+        except httpx.HTTPError:
+            if owned is not None:
+                owned.close()
+            raise PcAdminError(502, "upstream_unavailable", "Сервис pc-admin недоступен") from None
+        if resp.status_code >= 400:
+            try:
+                resp.read()
+                self._parse(resp)
+            finally:
+                resp.close()
+                if owned is not None:
+                    owned.close()
+        return PcAdminStream(resp, owned)
 
     def _send(
         self,
