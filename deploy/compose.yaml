@@ -291,6 +291,7 @@ services:
       PANEL_PC_ADMIN_URL: http://pc-admin:8087
       VIDEO_DATA_SOURCE: api
       B24_TRANSPORT: gateway
+      PANEL_BITRIX_GW_URL: http://bitrix-gateway:8080
       REDLINE_TRANSPORT: gateway
       INTERCOM_ENABLED: "false"
       # Бэкапы и файлы для прямой загрузки в панели домофонов — на томе, иначе теряются
@@ -304,6 +305,8 @@ services:
       - panel-intercom-backups:/intercom-backups
       - panel-intercom-import:/intercom-import
     depends_on:
+      bitrix-gateway:
+        condition: service_healthy
       parking:
         condition: service_healthy
       video-access:

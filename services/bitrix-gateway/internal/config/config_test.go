@@ -131,10 +131,30 @@ func TestLoadPolicies_ExampleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, caller := range []string{"video-access", "parking"} {
+	for _, caller := range []string{"video-access", "parking", "panel"} {
 		if p.ByCaller[caller].WriteMode() != domain.WriteOff {
 			t.Errorf("%s: в примере запись должна быть выключена", caller)
 		}
+	}
+	for _, op := range []domain.Operation{domain.OpListCategories, domain.OpListDeals, domain.OpGetDeal,
+		domain.OpGetContact, domain.OpListDealProductRows, domain.OpDownloadDealFile, domain.OpUpdateDealStage,
+		domain.OpSendDealEmail} {
+		if err := p.ByCaller["panel"].AllowOperation(op); err != nil {
+			t.Errorf("panel: эндпоинт %s: %v", op, err)
+		}
+	}
+	for _, st := range []string{"C7:WON", "C3:WON"} {
+		if err := p.ByCaller["panel"].AllowTargetStage(st); err != nil {
+			t.Errorf("panel: целевая стадия %s: %v", st, err)
+		}
+	}
+	for _, id := range []int64{3, 7} {
+		if err := p.ByCaller["panel"].AllowCategory(id); err != nil {
+			t.Errorf("panel: воронка домофонии %d: %v", id, err)
+		}
+	}
+	if err := p.ByCaller["panel"].AllowCategory(5); err == nil {
+		t.Error("panel: запись разрешена только в воронки домофонии 3 и 7")
 	}
 	parking := p.ByCaller["parking"]
 	if err := parking.AllowOperation(domain.OpUpdateDealStage); err != nil {

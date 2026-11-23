@@ -37,6 +37,24 @@ callers:
     # Ответственный дела, если в запросе не задан (0 — владелец вебхука).
     todo_assignee_id: 0
 
+  panel:
+    # Поток «Парковки»: домофония внутри панели (B24_TRANSPORT=gateway; токен — BITRIX_GW_TOKEN_PANEL).
+    # Воронки 7 («ДОМОФОНИЯ-регистрация») и 3 («ДОМОФОНИЯ БЕСПЛ.»): чтение заявок, контакт (ФИО и телефон/email),
+    # товарные позиции (услуга — своя или автомаршал), фото жильца (downloadDealFile), письмо с кодом активации и
+    # перевод заявки в «Исполнено». listCategories — проверка токена при старте.
+    endpoints: [listCategories, listDeals, getDeal, getContact, listDealProductRows, downloadDealFile,
+                updateDealStage, sendDealEmail]
+    categories: [7, 3]
+    # Исполнено: вход в C7:WON/C3:WON запускает автоматизацию портала по заявке.
+    target_stages: ["C7:WON", "C3:WON"]
+    # Запись выключена: письмо и перевод стадии включаются осознанно (боевой режим домофонии).
+    write_mode: "off"
+    # Отправитель и ответственный писем с кодом (в запросе их нет; настоящие значения — в локальном policy.yaml).
+    email:
+      sender: sender@example.com
+      sender_name: УК Северный берег
+      responsible_id: 89
+
   parking:
     # Поток «Парковки» (10.7): воронка 1, B24_TRANSPORT=gateway в парковках (токен — BITRIX_GW_TOKEN_PARKING).
     endpoints: [listCategories, listStages, listDealFields, listDeals, getDeal, listDealProductRows, getContact,
