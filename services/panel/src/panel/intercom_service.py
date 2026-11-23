@@ -168,7 +168,13 @@ class IntercomService:
     def ktotam_update_resident(self, *, apartment_id: str, user_id: str, apartment_number: str,
                                lastname: str = "", firstname: str = "", patronymic: str = "",
                                phone: str = "") -> dict[str, Any]:
-        """Правка ФИО/телефона собственника в КТО-ТАМ (как кнопка «Сохранить»)."""
+        """Правка ФИО/телефона собственника в КТО-ТАМ (как кнопка «Сохранить»).
+
+        ВНИМАНИЕ: запись идёт в внешнюю платформу КТО-ТАМ и НЕ подчиняется теневому
+        гейту INTERCOM_ENABLED (тот заперты только записи в панели Beward). Пока
+        КТО-ТАМ явно вынесен за теневой стек — это осознанное решение (см.
+        services/panel/README.md, раздел «КТО-ТАМ и теневой режим»).
+        """
         if not self.ktotam_available():
             return {"ok": False, "error": "КТО-ТАМ не настроен"}
         try:
@@ -182,7 +188,11 @@ class IntercomService:
             return {"ok": False, "error": str(exc)}
 
     def ktotam_deactivate_apartment(self, *, apartment_id: str) -> dict[str, Any]:
-        """Удаление собственника (деактивация квартиры) в КТО-ТАМ."""
+        """Удаление собственника (деактивация квартиры) в КТО-ТАМ.
+
+        ВНИМАНИЕ: запись идёт в внешнюю платформу КТО-ТАМ и НЕ подчиняется теневому
+        гейту INTERCOM_ENABLED — см. ktotam_update_resident и README панели.
+        """
         if not self.ktotam_available():
             return {"ok": False, "error": "КТО-ТАМ не настроен"}
         try:
