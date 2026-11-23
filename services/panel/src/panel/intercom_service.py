@@ -706,7 +706,11 @@ class IntercomService:
 
     # ---------- метки Mifare панелей (Настройки → Метки Mifare → Основные) ----------
     def mifare_collect(self, dev_id: str = "") -> dict[str, Any]:
-        """Читает метки с панелей (одной или всех). UID/Cipher в лог не пишем."""
+        """Читает метки с панелей (одной или всех). UID/Cipher в лог не пишем.
+
+        У каждой панели есть признак ok: при недоступной панели ok=False, метки не
+        читаются — сохранять такой результат в БД нельзя (затрёт резерв ключей).
+        """
         if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
             return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
         if not self.enabled:
@@ -716,16 +720,28 @@ class IntercomService:
             items = [ic_mifare.read_one(dev_id)] if dev else []
         else:
             items = ic_mifare.read_for_devices()
+        read_ok = sum(1 for it in items if it.get("ok"))
         total_cards = sum(int(it.get("count") or 0) for it in items)
-        self.store.log("info", "intercom", f"сбор меток Mifare: панелей {len(items)}, меток {total_cards}")
-        return {"ok": True, "total": len(items), "cards": total_cards, "items": items}
+        self.store.log("info", "intercom",
+                       f"сбор меток Mifare: панелей {read_ok}/{len(items)}, меток {total_cards}")
+        return {"ok": len(items) > 0 and read_ok > 0, "total": len(items),
+                "read_ok": read_ok, "cards": total_cards,
+                "errors": len(items) - read_ok, "items": items}
 
     def mifare_save(self, items: list[dict[str, Any]], updated_by: str = "") -> dict[str, Any]:
-        """Сохраняет прочитанные метки в БД панели (без записи в устройства)."""
+        """Сохраняет прочитанные метки в БД панели (без записи в устройства).
+
+        Панели с ok=False (не ответили на чтение) пропускаются: их прежняя запись в БД
+        остаётся нетронутой — иначе пустой список стёр бы сохранённый резерв ключей.
+        """
         if not INTERCOM_OK or ic_mifare is None:
             return {"ok": False, "error": "модуль домофонии недоступен"}
         saved = 0
+        skipped = 0
         for it in items or []:
+            if not it.get("ok", True):
+                skipped += 1
+                continue
             panel_id = str(it.get("panel_id") or it.get("id") or "")
             cards = it.get("cards") or []
             if not panel_id:
@@ -737,15 +753,18 @@ class IntercomService:
             )
             saved += 1
         # Убираем записи панелей с прежними адресами (после смены IP по DHCP), чтобы
-        # в списке не оставались дубли с 0 меток.
-        keep = [str(it.get("panel_id") or it.get("id") or "") for it in (items or [])]
+        # в списке не оставались дубли с 0 меток. Только для успешно прочитанных панелей.
+        keep = [str(it.get("panel_id") or it.get("id") or "") for it in (items or [])
+                if it.get("ok", True)]
         if any(keep) and hasattr(self.store, "prune_mifare_cards"):
             removed = self.store.prune_mifare_cards(keep)
             if removed:
                 self.store.log("info", "intercom",
                                f"метки Mifare: удалены устаревшие записи панелей: {removed}")
-        self.store.log("info", "intercom", f"метки Mifare сохранены в БД: {saved} панелей")
-        return {"ok": True, "saved": saved}
+        self.store.log("info", "intercom",
+                       f"метки Mifare сохранены в БД: {saved} панелей" +
+                       (f", пропущено (нет связи): {skipped}" if skipped else ""))
+        return {"ok": True, "saved": saved, "skipped": skipped}
 
     def mifare_list(self) -> list[dict[str, Any]]:
         return self.store.list_mifare_cards()

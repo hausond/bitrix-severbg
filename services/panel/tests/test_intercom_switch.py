@@ -69,3 +69,15 @@ def test_public_device_hides_password() -> None:
     pub = IntercomService._public_device(dev)
     assert "password" not in pub
     assert pub["host"] == "1.1.1.1" and pub["id"] == "iw-1"
+
+
+def test_mifare_save_skips_unreachable_panel(tmp_path: Path) -> None:
+    """Панель с ok=False не сохраняется — резерв меток в БД не затирается."""
+    store = Store(tmp_path / "panel_mf.db")
+    store.upsert_mifare_cards("iw-1", "S", "1", "1.1.1.1",
+                              [{"key": "AA", "apartment": "5"}], source="panel", updated_by="a")
+    svc = IntercomService(store=store, logs_dir=tmp_path / "logs", enabled=True)
+    res = svc.mifare_save([{"id": "iw-1", "ok": False, "cards": []}])
+    assert res["saved"] == 0 and res["skipped"] == 1
+    saved = store.get_mifare_cards("iw-1")
+    assert saved is not None and saved["count"] == 1

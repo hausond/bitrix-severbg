@@ -102,3 +102,27 @@ def test_csv_columns_consistent() -> None:
     # число колонок в CSV-экспорте панели — фиксировано (12), проверяем на образце
     sample = "0000007340E074,1,0,0,0,0,0,1,0,,0,0"
     assert len(sample.split(",")) == 12
+
+
+def test_list_cards_checked_error_returns_not_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Панель не ответила: ok=False и пустой список — «пусто» не равно «ошибка»."""
+    monkeypatch.setattr(mifare, "_get", lambda *a, **k: (500, b""))
+    ok, cards = mifare.list_cards_checked("h", "u", "p")
+    assert ok is False and cards == []
+    # обратная совместимость: list_cards отдаёт только список
+    assert mifare.list_cards("h", "u", "p") == []
+
+
+def test_list_cards_checked_empty_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Панель ответила 200 без меток: ok=True, карт нет (не ошибка)."""
+    monkeypatch.setattr(mifare, "_get", lambda *a, **k: (200, b""))
+    ok, cards = mifare.list_cards_checked("h", "u", "p")
+    assert ok is True and cards == []
+
+
+def test_read_for_devices_marks_offline_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Недоступная панель помечается ok=False — mifare_save её не сохранит."""
+    monkeypatch.setattr(mifare, "_get", lambda *a, **k: (None, b""))
+    devs = [{"id": "iw-1", "site": "S", "entrance": "1", "host": "1.1.1.1"}]
+    items = mifare.read_for_devices(devs)
+    assert items[0]["ok"] is False and items[0]["count"] == 0
