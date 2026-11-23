@@ -237,11 +237,13 @@ class Store:
             phone = d.get("phone") or (existing["phone"] if existing else "") or ""
 
             self.db.execute(
-                "INSERT INTO deals(deal_id,ts,stage_id,category_id,op,plate,"
+                "INSERT INTO deals(deal_id,ts,created_at,stage_id,category_id,op,plate,"
                 "new_plate,place,park,camera_id,plates_n,removed_n,title,status,note,"
                 "queued,moved_won,fio,phone) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(deal_id) DO UPDATE SET ts=excluded.ts, stage_id=excluded.stage_id, "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(deal_id) DO UPDATE SET ts=excluded.ts, "
+                "created_at=COALESCE(NULLIF(excluded.created_at,0), deals.created_at), "
+                "stage_id=excluded.stage_id, "
                 "category_id=excluded.category_id, op=excluded.op, plate=excluded.plate, "
                 "new_plate=excluded.new_plate, place=excluded.place, park=excluded.park, "
                 "camera_id=excluded.camera_id, plates_n=excluded.plates_n, "
@@ -251,6 +253,7 @@ class Store:
                 (
                     d["deal_id"],
                     int(time.time()),
+                    int(d.get("created_at") or 0),
                     stage,
                     d.get("category_id", 0),
                     d.get("op", ""),

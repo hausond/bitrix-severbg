@@ -1080,6 +1080,9 @@ components:
         ts:
           type: integer
           description: Когда прочитана (unix, с).
+        created_at:
+          type: [integer, "null"]
+          description: Дата подачи заявки — время создания сделки в Битрикс24 (unix, с; 0 или null — неизвестна).
         stage_id:
           type: [string, "null"]
         category_id:

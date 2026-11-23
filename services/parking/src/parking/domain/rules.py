@@ -18,6 +18,7 @@ rules.py — Чистая доменная бизнес-логика парко�
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from typing import Any
 
@@ -115,6 +116,40 @@ def field_list(item: dict, code: str) -> list[str]:
         return [str(x).strip() for x in v if str(x).strip()]
     s = str(v).strip()
     return [s] if s else []
+
+
+def parse_created_at(val: Any) -> int:
+    """Дата создания сделки Битрикс24 (createdTime) → unix-время в секундах.
+
+    Принимает ISO-строку со смещением («2026-10-27T06:58:59+03:00»), ISO без
+    смещения, «2026-10-27 06:58:59», «2026-10-27» или unixtime. Неизвестный
+    формат → 0 (в панели показывается «—»). Чистая функция, без I/O.
+    """
+    if val is None or val == "":
+        return 0
+    if isinstance(val, (int, float)):
+        try:
+            return int(val)
+        except (ValueError, OverflowError):
+            return 0
+    s = str(val).strip()
+    if not s:
+        return 0
+    d: dt.datetime | None = None
+    try:
+        d = dt.datetime.fromisoformat(s)
+    except ValueError:
+        for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                d = dt.datetime.strptime(s, fmt)  # noqa: DTZ007
+                break
+            except ValueError:
+                continue
+    if d is None:
+        return 0
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=dt.UTC)
+    return int(d.timestamp())
 
 
 def split_plates(values: list[str]) -> tuple[list[str], list[str]]:
@@ -265,6 +300,7 @@ def parse_deal(item: dict, cameras: list[dict] | None = None) -> dict:
 
     return {
         "deal_id": item.get("id"),
+        "created_at": parse_created_at(item.get("createdTime") or item.get("CREATED_TIME")),
         "stage_id": item.get("stageId"),
         "category_id": item.get("categoryId", CATEGORY),
         "op": op,

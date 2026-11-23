@@ -322,6 +322,9 @@ def _raw_item(deal: Any) -> dict:
     item.setdefault("title", deal.title)
     item.setdefault("categoryId", deal.category_id)
     item.setdefault("stageId", deal.stage_id)
+    # created_at у шлюза — отдельное поле модели (не в fields); приводим к имени портала.
+    if "createdTime" not in item and "CREATED_TIME" not in item:
+        item["createdTime"] = deal.created_at.isoformat()
     if "contactIds" not in item and "contactId" not in item:
         item["contactIds"] = list(deal.contact_ids)
     return item

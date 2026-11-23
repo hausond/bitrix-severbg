@@ -6,6 +6,7 @@ test_domain.py — Юнит-тесты для чистой доменной ло
     uv run pytest tests/test_domain.py
 """
 
+import datetime
 import os
 import unittest
 
@@ -141,6 +142,24 @@ class TestDomainLogic(unittest.TestCase):
                 ("remove", "B000BB22", ""),
             ],
         )
+
+    def test_parse_created_at(self):
+        # ISO со смещением (формат портала): время трактуется в своём поясе
+        tz3 = datetime.timezone(datetime.timedelta(hours=3))
+        self.assertEqual(
+            domain.parse_created_at("2026-10-27T06:58:59+03:00"),
+            int(datetime.datetime(2026, 10, 27, 6, 58, 59, tzinfo=tz3).timestamp()),
+        )
+        # Без смещения — считаем UTC
+        self.assertEqual(
+            domain.parse_created_at("2026-10-27T06:58:59"),
+            int(datetime.datetime(2026, 10, 27, 6, 58, 59, tzinfo=datetime.UTC).timestamp()),
+        )
+        # unixtime (число) и пустое/неизвестное
+        self.assertEqual(domain.parse_created_at(1750000000), 1750000000)
+        self.assertEqual(domain.parse_created_at(None), 0)
+        self.assertEqual(domain.parse_created_at(""), 0)
+        self.assertEqual(domain.parse_created_at("не дата"), 0)
 
     def test_parse_deal(self):
         raw_deal = {

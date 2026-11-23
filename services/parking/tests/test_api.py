@@ -90,6 +90,26 @@ def test_lists_wrap_items(client: TestClient, service: ParkingService) -> None:
     assert r.status_code == 400 and r.json()["code"] == "validation_failed"
 
 
+def test_deal_created_at_is_kept(client: TestClient, service: ParkingService) -> None:
+    """Дата подачи заявки (created_at) сохраняется, отдаётся в API и не путается со временем чтения."""
+    service.store.upsert_deal(
+        {
+            "deal_id": 999002,
+            "stage_id": "C1:NEW",
+            "category_id": 1,
+            "status": "new",
+            "created_at": 1750000000,
+        }
+    )
+    row = client.get("/v1/deals?limit=5", headers=AUTH).json()["items"][0]
+    assert row["created_at"] == 1750000000
+    assert row["ts"] != row["created_at"]  # время чтения — «сейчас», не дата заявки
+    # Повторное чтение без даты не затирает уже сохранённую (как ФИО/телефон)
+    service.store.upsert_deal({"deal_id": 999002, "stage_id": "C1:NEW", "category_id": 1, "status": "new"})
+    row2 = client.get("/v1/deals?limit=5", headers=AUTH).json()["items"][0]
+    assert row2["created_at"] == 1750000000
+
+
 def test_autosync_settings_and_controls(client: TestClient, service: ParkingService) -> None:
     st = client.patch("/v1/autosync", headers=AUTH, json={"interval": 120}).json()
     assert (st["dry_run"], st["interval"], st["running"]) == (True, 120, False)
