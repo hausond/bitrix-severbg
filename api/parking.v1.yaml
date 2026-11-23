@@ -39,6 +39,8 @@ tags:
     description: Заявки воронки 1, журнал операций с номерами, журнал сервиса.
   - name: autosync
     description: Автодобавление номеров по заявкам (воркер воронки 1).
+  - name: reconcile
+    description: "Обратная сверка — что должно быть в камерах (по заявкам) ↔ что реально есть."
   - name: plates
     description: Ручные операции с номерами.
   - name: backups
@@ -479,6 +481,81 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DealsReadResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/reconcile:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [reconcile]
+      operationId: getReconcile
+      summary: Настройки и последний отчёт сверки
+      description: Окно сверки в днях и последний сохранённый отчёт (или `null`, если сверок ещё не было).
+      responses:
+        "200":
+          description: Состояние сверки.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconcileState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [reconcile]
+      operationId: runReconcile
+      summary: Выполнить обратную сверку (только отчёт)
+      description: |
+        Сравнивает номера в камерах с заявками воронки 1 за окно (последние `days` дней, по дате подачи).
+        Эталон — заявки в `C1:WON`. **Ничего в камерах не меняет** — только сохраняет отчёт (теневой режим).
+        Ключ, например, `panel:reconcile-run:<X-Request-ID запроса панели>`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReconcileRequest"
+      responses:
+        "200":
+          description: Итог сверки с найденными расхождениями.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconcileResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /v1/reconcile-set:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    post:
+      tags: [reconcile]
+      operationId: setReconcileDays
+      summary: Задать окно сверки в днях
+      responses:
+        "200":
+          description: Состояние сверки после изменения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconcileState"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1274,6 +1351,96 @@ components:
       properties:
         read:
           type: integer
+
+    ReconcileRequest:
+      type: object
+      properties:
+        days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: Окно сверки в днях (по дате подачи заявки); пусто — сохранённая настройка.
+        camera_id:
+          type: string
+          maxLength: 64
+          description: Ограничить сверку одной камерой; пусто — все камеры.
+    ReconcileSettings:
+      type: object
+      required: [days]
+      properties:
+        days:
+          type: integer
+          minimum: 1
+          maximum: 365
+    ReconcileFinding:
+      type: object
+      required: [kind, camera_id, plate, detail]
+      properties:
+        kind:
+          type: string
+          enum: [missing, extra, stale_owner, color]
+          description: |
+            `missing` — в заявке есть, в камере нет (жильца не пустят); `extra` — в камере есть,
+            в свежих заявках нет; `stale_owner` — ФИО/телефон не совпадают с заявкой; `color` — цвет не «Прочее».
+        camera_id:
+          type: string
+        plate:
+          type: string
+        deal_id:
+          type: [integer, "null"]
+          description: Заявка, из которой взят номер (пусто у `extra`).
+        place:
+          type: string
+        detail:
+          type: string
+    ReconcileRun:
+      type: object
+      required: [ts, days, cameras_ok, cameras_err, missing, extra, stale_owner, color, total, error]
+      properties:
+        ts:
+          type: integer
+          description: Когда выполнен прогон (unix, с).
+        days:
+          type: integer
+          description: Окно сверки в днях.
+        cameras_ok:
+          type: integer
+        cameras_err:
+          type: integer
+        missing:
+          type: integer
+        extra:
+          type: integer
+        stale_owner:
+          type: integer
+        color:
+          type: integer
+        total:
+          type: integer
+        error:
+          type: string
+          description: Ошибка прогона целиком; успех — пустая строка.
+    ReconcileResult:
+      allOf:
+        - $ref: "#/components/schemas/ReconcileRun"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/ReconcileFinding"
+    ReconcileState:
+      type: object
+      required: [days, last]
+      properties:
+        days:
+          type: integer
+        last:
+          oneOf:
+            - $ref: "#/components/schemas/ReconcileResult"
+            - type: "null"
+          description: Последний прогон с расхождениями; сверок ещё не было — `null`.
 
     PlateOperationRequest:
       type: object

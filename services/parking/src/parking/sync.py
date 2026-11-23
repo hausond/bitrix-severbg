@@ -70,7 +70,7 @@ class SyncEngine:
         self.store.set_setting(SETTING_INTERVAL, str(interval))
 
     # ---------- чтение заявок ----------
-    def _client(self):
+    def _client(self) -> Any:
         """Клиент воронки 1: напрямую или через bitrix-gateway (B24_TRANSPORT)."""
         from parking.adapters.b24_client import make_client
         return make_client()

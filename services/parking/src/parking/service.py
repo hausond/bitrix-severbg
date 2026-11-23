@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from parking import backups
+from parking import backups, reconcile
 from parking.adapters.cameras import api_plates, api_plates_details, camera_creds, check_camera
 from parking.adapters.redline_gateway import gateway_camera_sessions, is_gateway_mode
 from parking.adapters.redline_manager import get_redline_manager
@@ -311,6 +311,90 @@ class ParkingService:
         deals = self.engine().read_deals(None, 200)
         self.store.log("info", "ui", f"прочитано заявок (история): {len(deals)}")
         return {"read": len(deals)}
+
+    # ---------- обратная сверка (reconcile) ----------
+    def reconcile_state(self) -> dict[str, Any]:
+        """Настройки и последний отчёт сверки."""
+        return {
+            "days": int(self.store.get_setting("reconcile_days", str(reconcile.WINDOW_DEFAULT_DAYS)) or
+                        reconcile.WINDOW_DEFAULT_DAYS),
+            "last": self.store.last_reconcile_run(),
+        }
+
+    def reconcile_set_days(self, days: int) -> dict[str, Any]:
+        self.store.set_setting("reconcile_days", str(reconcile.clamp_days(days)))
+        return self.reconcile_state()
+
+    def run_reconcile(self, days: int | None = None, camera_id: str | None = None) -> dict[str, Any]:
+        """Выполняет обратную сверку: эталон по заявкам ↔ снимки камер.
+
+        Ничего в камерах не меняет — только читает и сохраняет отчёт (теневой режим).
+        """
+        days = reconcile.clamp_days(
+            days if days is not None else self.store.get_setting("reconcile_days", str(reconcile.WINDOW_DEFAULT_DAYS))
+        )
+        self.store.log("info", "ui", f"сверка камер с заявками запущена (окно {days} дн.)")
+
+        cams = [c for c in CAMERAS if not camera_id or c["id"] == camera_id]
+        if camera_id and not cams:
+            msg = f"камера {camera_id} не найдена"
+            self.store.log("error", "reconcile", msg)
+            summary = {"ts": int(time.time()), "days": days, "cameras_ok": 0, "cameras_err": 0,
+                       "total": 0, "error": msg}
+            self.store.save_reconcile_run(summary, [])
+            return {**summary, "items": []}
+        cameras: dict[str, dict[str, Any]] = {}
+        cameras_ok = cameras_err = 0
+
+        try:
+            cli = self.engine()._client()  # тот же клиент воронки 1, что у автодобавления
+            deals = reconcile.read_window_deals(cli, self.store, days)
+        except Exception as exc:
+            msg = f"заявки не прочитаны: {exc}"
+            self.store.log("error", "reconcile", msg)
+            summary = {"ts": int(time.time()), "days": days, "cameras_ok": 0, "cameras_err": 0,
+                       "total": 0, "error": msg}
+            self.store.save_reconcile_run(summary, [])
+            return {**summary, "items": []}
+
+        for cam in cams:
+            cam_id = cam["id"]
+            try:
+                self.load_details(cam_id)
+                snap = self.store.get_details(cam_id) or {}
+                cameras[cam_id] = reconcile.camera_snapshot(snap.get("details", []))
+                cameras_ok += 1
+            except Exception as exc:
+                cameras_err += 1
+                self.store.log("warn", "reconcile", f"камера {cam_id} не прочитана: {exc}")
+
+        reference = reconcile.reference_from_deals(deals, days=days)
+        # Сверяем только те камеры, что реально прочитаны (иначе не чем сравнивать —
+        # это дало бы ложные «потеряно» по недоступным или невыбранным камерам).
+        reference = {cam_id: ref for cam_id, ref in reference.items() if cam_id in cameras}
+        findings = reconcile.compare(reference, cameras)
+        cnt = reconcile.counts(findings)
+        summary = {
+            "ts": int(time.time()),
+            "days": days,
+            "cameras_ok": cameras_ok,
+            "cameras_err": cameras_err,
+            "missing": cnt["missing"],
+            "extra": cnt["extra"],
+            "stale_owner": cnt["stale_owner"],
+            "color": cnt["color"],
+            "total": len(findings),
+            "error": "",
+        }
+        self.store.save_reconcile_run(summary, findings)
+        self.store.log(
+            "info", "reconcile",
+            f"сверка выполнена: расхождений {len(findings)} "
+            f"(потеряно {cnt['missing']}, лишних {cnt['extra']}, данные {cnt['stale_owner']}, цвет {cnt['color']}); "
+            f"камер прочитано {cameras_ok}, ошибок {cameras_err}",
+        )
+        state = self.reconcile_state()
+        return {**summary, "items": (state.get("last") or {}).get("items", [])}
 
     # ---------- бэкапы ----------
     def backup_state(self) -> dict[str, Any]:

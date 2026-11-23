@@ -92,6 +92,7 @@
   - `GET /v1/backups`, `GET /v1/backups/{filename}`, `POST /v1/backups`, `POST /v1/backups/{filename}/restore` — управление бэкапами;
   - `GET /v1/sync/status`, `POST /v1/sync/trigger` — управление фоновым воркером;
   - `POST /v1/actions/add`, `POST /v1/actions/remove`, `POST /v1/actions/change` — ручные операции с камерами;
+  - `GET /v1/reconcile`, `POST /v1/reconcile`, `POST /v1/reconcile-set` — обратная сверка камер с заявками (окно в днях, только отчёт — теневой режим);
   - `GET /v1/reports/sales`, `GET /v1/diagnostics` — отчеты по продажам парковок и диагностика.
 - **Своя база данных (`data/parking.db`):** SQLite в режиме WAL (`src/parking/store/migrations/0001_init.sql`).
 - **Переход на `bitrix-gateway`:** `sales.py` (статистика продаж парковочных мест) и `diagnostics.py` (проверка прав и доступности CRM) переведены на вызовы `bitrix-gateway` через Python-клиент `clients/python/bitrix_gateway`. Прямых обращений к порталу больше нет.
