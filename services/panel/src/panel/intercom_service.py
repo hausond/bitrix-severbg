@@ -382,10 +382,19 @@ class IntercomService:
     def is_enabled(self) -> bool:
         return self.enabled and INTERCOM_OK
 
+    @staticmethod
+    def _public_device(dev: dict[str, Any]) -> dict[str, Any]:
+        """Публичное представление панели: без пароля (и логина-секрета) панели.
+
+        Пароль нужен только для внутренних вызовов CGI (creds); наружу через API он
+        не отдаётся — как в check()/device_firmware(), где поля собираются явно.
+        """
+        return {k: v for k, v in dev.items() if k not in ("password",)}
+
     def devices(self) -> list[dict[str, Any]]:
         if not INTERCOM_OK or ic_devices is None:
             return []
-        return list(ic_devices.all_devices())
+        return [self._public_device(d) for d in ic_devices.all_devices()]
 
     # ---------- бэкап панелей домофонов ----------
     def backup_make(self) -> dict[str, Any]:
@@ -521,13 +530,14 @@ class IntercomService:
         if not dev:
             return {"error": "панель не найдена", "rows": []}
         if not self.enabled:
-            return {"device": dev, "rows": [], "error": "чтение логов с панели выключено в теневом стеке"}
+            return {"device": self._public_device(dev), "rows": [],
+                    "error": "чтение логов с панели выключено в теневом стеке"}
         try:
             rows = ic_logs.read_device_log(dev)
         except Exception as exc:
             return {"error": str(exc), "rows": []}
         self.store.log("info", "intercom", f"лог домофона {dev_id}: {len(rows)} записей")
-        return {"device": dev, "rows": rows[-limit:]}
+        return {"device": self._public_device(dev), "rows": rows[-limit:]}
 
     def logs_txt(self, dev_id: str) -> tuple[str, str]:
         if not INTERCOM_OK or ic_devices is None:
@@ -581,11 +591,12 @@ class IntercomService:
         if not dev:
             return {"error": "панель не найдена", "faces": []}
         if not self.enabled:
-            return {"device": dev, "faces": [], "error": "просмотр лиц выключен в теневом стеке"}
+            return {"device": self._public_device(dev), "faces": [],
+                    "error": "просмотр лиц выключен в теневом стеке"}
         user, pwd = ic_devices.creds(dev)
         faces = ic_faces.list_faces(dev["host"], user, pwd)
         self.store.log("info", "intercom", f"список лиц @ {dev_id}: {len(faces)}")
-        return {"device": dev, "faces": faces}
+        return {"device": self._public_device(dev), "faces": faces}
 
     def faces_search(self, query: str) -> dict[str, Any]:
         if not INTERCOM_OK or ic_devices is None:

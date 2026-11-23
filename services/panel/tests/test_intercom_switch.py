@@ -60,3 +60,12 @@ def test_intercom_enabled_env(tmp_path: Path) -> None:
             os.environ.pop("INTERCOM_ENABLED", None)
         else:
             os.environ["INTERCOM_ENABLED"] = old
+
+
+def test_public_device_hides_password() -> None:
+    """Пароль панели не отдаётся наружу (devices/logs/faces_list)."""
+    dev = {"id": "iw-1", "site": "S", "entrance": "1", "host": "1.1.1.1",
+           "user": "admin", "password": "super-secret"}
+    pub = IntercomService._public_device(dev)
+    assert "password" not in pub
+    assert pub["host"] == "1.1.1.1" and pub["id"] == "iw-1"
