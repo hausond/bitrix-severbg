@@ -1157,6 +1157,8 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <button class="sec sm" onclick="btnLoad(this,()=>ktFindResidents())">Найти</button>
         <span class="sp"></span><span class="mut" id="ktResInfo"></span>
       </div>
+      <div class="hint">Ищет по <b>выбранной панели</b> (селектор в блоке «Коды доступа» выше);
+      если панель не выбрана — по всем панелям сразу (может занять время).</div>
       <div class="tablebox" style="max-height:360px">
         <table><thead><tr>
           <th style="width:240px">ФИО</th><th style="width:160px">Телефон</th>
@@ -8239,7 +8241,7 @@ async function ktLoadTree(){
   if(sel){
     const cur=sel.value;
     sel.innerHTML='<option value="">— выберите устройство —</option>'+
-      KT_TREE.map((x,i)=>`<option value="${esc(x.device_idi)}">${esc(ktDevLabel(x))}</option>`).join('');
+      KT_TREE.map(x=>`<option value="${esc(x.device_idi)}">${esc(ktDevLabel(x))}</option>`).join('');
     sel.value=cur;
   }
   ktCodesDeviceLabel();
