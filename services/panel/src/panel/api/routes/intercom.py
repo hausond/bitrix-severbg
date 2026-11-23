@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -399,7 +400,8 @@ def intercom_faces_report(
     headers = {"Content-Type": "text/html; charset=utf-8"}
     if download == "1":
         ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        headers["Content-Disposition"] = f'attachment; filename="faces-{id}-{ts}.html"'
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", id)[:40]
+        headers["Content-Disposition"] = f'attachment; filename="faces-{safe_id}-{ts}.html"'
     return Response(content=html, media_type="text/html", headers=headers)
 
 
