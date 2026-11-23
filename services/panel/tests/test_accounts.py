@@ -574,7 +574,7 @@ def test_migration_adds_users_without_touching_existing_tables(tmp_path: Path) -
 
     db = connect(tmp_path / "old.db")
     first = list(migrate(db))
-    assert first == ["0001", "0002", "0003", "0004", "0005"]
+    assert first == ["0001", "0002", "0003", "0004", "0005", "0006", "0007"]
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"users", "sessions", "audit_log", "app_log", "settings", "service_codes", "mifare_cards"} <= names
     with pytest.raises(sqlite3.IntegrityError):
