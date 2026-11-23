@@ -2,6 +2,7 @@
 *
 !clients/python/parking/
 !clients/python/video_access/
+!clients/python/bitrix_gateway/
 !services/panel/
 **/.git
 **/.env
