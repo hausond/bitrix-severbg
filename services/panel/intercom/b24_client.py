@@ -296,8 +296,48 @@ class B24Client:
         item = (d.get("result", {}) or {}).get("item", {}) or {}
         cid = _contact_id(item)
         if not cid:
-            return {"fio": "", "phone": "", "contact_id": None}
+            return {"fio": "", "phone": "", "email": "", "contact_id": None}
         return self.contact_info(cid)
+
+    def deal_product_rows(self, deal_id: int) -> list[dict]:
+        """Товарные позиции сделки: [{"productName", "price", "quantity"}].
+
+        Общий интерфейс с B24GatewayClient.deal_product_rows; ошибки портала/сети — B24Error.
+        """
+        res = self.call("crm.item.productrow.list",
+                        {"filter": {"=ownerType": "D", "=ownerId": deal_id}})
+        if res.get("error") or res.get("_conn_error") or res.get("_http"):
+            raise B24Error(
+                str(res.get("error") or res.get("_conn_error") or f"HTTP {res.get('_http')}"))
+        result = res.get("result", {}) or {}
+        rows = result.get("productRows") or result.get("items") or []
+        return [{"productName": str(r.get("productName") or "").strip(),
+                 "price": r.get("price"), "quantity": r.get("quantity")}
+                for r in rows]
+
+    def fetch_file(self, deal_id: int, field: str, field_value: Any) -> tuple[bytes, str]:
+        """Байты файла из поля-файла сделки и имя для сохранения.
+
+        field_value — значение поля сделки (список файлов с подписанным urlMachine/url).
+        Общий интерфейс с B24GatewayClient.fetch_file; ошибка — B24Error.
+        """
+        if not field_value:
+            raise B24Error(f"поле {field} пусто")
+        f = field_value[0] if isinstance(field_value, list) else field_value
+        if not isinstance(f, dict):
+            raise B24Error(f"поле {field}: ожидается файл")
+        url = f.get("urlMachine") or f.get("url") or ""
+        name = str(f.get("id") or "file")
+        if not url:
+            raise B24Error(f"поле {field}: нет ссылки на файл")
+        import urllib.request  # noqa: PLC0415
+
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "parking-integration"})
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                return resp.read(20_000_000), name
+        except (URLError, OSError, TimeoutError) as exc:
+            raise B24Error(f"файл не скачан: {exc}") from None
 
     # ---------- запись (нужны расширенные права вебхука) ----------
     def update_deal_stage(self, deal_id: int, stage: str, verify_idempotent: bool = True,
@@ -359,12 +399,17 @@ class B24Client:
             "fields": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal", "COMMENT": text},
         })
 
-    def add_email_activity(self, deal_id: int, subject: str, body: str,
-                           to: str = "", from_: str = "") -> dict:
+    def add_email_activity(self, deal_id: int, subject: str, body: str, to: str = "",
+                           from_: str = "", contact_id: int | None = None,
+                           attempt: int = 1) -> dict:
         """Добавляет письмо (email-активность) в таймлайн сделки.
 
         crm.activity.add с TYPE_ID=4 (письмо), PROVIDER_ID=CRM_EMAIL —
         как отправленные вручную письма домофонии. Возвращает ответ портала.
+
+        contact_id и attempt — общий интерфейс с B24GatewayClient.add_email_activity
+        (шлюзу нужен получатель и номер попытки для ключа идемпотентности); прямой
+        клиент адрес берёт из to, а эти параметры не использует.
         """
         fields: dict = {
             "OWNER_TYPE_ID": 2,        # сделка

@@ -184,6 +184,26 @@ class B24GatewayClient:
         return [{"productName": r.product_name, "price": r.price, "quantity": r.quantity}
                 for r in resp.parsed.items]
 
+    def fetch_file(self, deal_id: int, field: str, field_value: Any) -> tuple[bytes, str]:
+        """Байты файла из поля-файла сделки и имя для сохранения (downloadDealFile).
+
+        field_value — значение поля сделки: шлюз отдаёт список `[{"id": …}]` без ссылок с
+        подписью. Общий интерфейс с B24Client.fetch_file; ошибка — B24Error.
+        """
+        from bitrix_gateway.api.deals import download_deal_file
+        from bitrix_gateway.types import File as GWFile
+
+        f = field_value[0] if isinstance(field_value, list) else field_value
+        if not isinstance(f, dict) or not f.get("id"):
+            raise B24Error(f"поле {field}: нет файла для скачивания")
+        file_id = int(f["id"])
+        resp = self._read(lambda: download_deal_file.sync_detailed(
+            int(deal_id), file_id, client=self.client, field=field,
+            x_request_id=_request_id()))
+        if not isinstance(resp.parsed, GWFile):
+            raise B24Error(_problem_text("downloadDealFile", resp))
+        return resp.parsed.payload.read(), str(file_id)
+
     # ---------- запись ----------
     def update_deal_stage(self, deal_id: int, stage: str, verify_idempotent: bool = True,
                           attempt: int = 1) -> dict:

@@ -7,6 +7,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from panel.config import Settings
 from panel.intercom_service import IntercomService
 from panel.store.store import Store
@@ -81,3 +83,67 @@ def test_mifare_save_skips_unreachable_panel(tmp_path: Path) -> None:
     assert res["saved"] == 0 and res["skipped"] == 1
     saved = store.get_mifare_cards("iw-1")
     assert saved is not None and saved["count"] == 1
+
+
+def _b24_client():
+    import importlib
+    import sys as _sys
+
+    _root = Path(__file__).resolve().parents[1]
+    if str(_root / "intercom") not in _sys.path:
+        _sys.path.insert(0, str(_root / "intercom"))
+    return importlib.import_module("b24_client")
+
+
+def test_transport_defaults_to_direct(monkeypatch) -> None:
+    """B24_TRANSPORT не задан — прямой клиент по вебхуку."""
+    mod = _b24_client()
+    monkeypatch.delenv("B24_TRANSPORT", raising=False)
+    assert mod.transport() == "direct"
+
+
+def test_transport_rejects_unknown(monkeypatch) -> None:
+    mod = _b24_client()
+    monkeypatch.setenv("B24_TRANSPORT", "wrong")
+    with pytest.raises(ValueError):
+        mod.transport()
+
+
+def test_make_client_gateway(monkeypatch) -> None:
+    """В режиме gateway make_client отдаёт клиент шлюза (без вебхука портала)."""
+    mod = _b24_client()
+    monkeypatch.setenv("B24_TRANSPORT", "gateway")
+    monkeypatch.setenv("PANEL_BITRIX_GW_URL", "http://gw.local:8083")
+    monkeypatch.setenv("PANEL_BITRIX_GW_TOKEN", "tok")
+    cli = mod.make_client()
+    assert cli.__class__.__name__ == "B24GatewayClient"
+
+
+def test_check_transport_direct_is_ok(monkeypatch) -> None:
+    """В прямом режиме проверка транспорта ничего не требует (теневое стекло)."""
+    mod = _b24_client()
+    monkeypatch.delenv("B24_TRANSPORT", raising=False)
+    assert mod.check_transport(probe=False) == ([], [])
+
+
+def test_check_transport_gateway_needs_token(monkeypatch) -> None:
+    """В режиме gateway без токена панели — ошибка настройки, а не старт."""
+    mod = _b24_client()
+    monkeypatch.setenv("B24_TRANSPORT", "gateway")
+    monkeypatch.delenv("PANEL_BITRIX_GW_TOKEN", raising=False)
+    errs, _ = mod.check_transport(probe=False)
+    assert errs and "PANEL_BITRIX_GW_TOKEN" in errs[0]
+
+
+def test_b24_gateway_call_is_refused() -> None:
+    """Прямой call() у шлюзового клиента запрещён: метод не уходит в портал."""
+    import importlib
+    import sys as _sys
+
+    _root = Path(__file__).resolve().parents[1]
+    if str(_root / "intercom") not in _sys.path:
+        _sys.path.insert(0, str(_root / "intercom"))
+    gw = importlib.import_module("b24_gateway")
+    cli = gw.B24GatewayClient.__new__(gw.B24GatewayClient)
+    with pytest.raises(gw.B24Error):
+        cli.call("crm.item.list", {})

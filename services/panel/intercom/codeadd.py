@@ -117,19 +117,16 @@ class IntercomCodeAdd:
 
     # --- Битрикс ---
     def _client(self):
-        from b24_client import B24Client, load_webhook  # noqa: E402
+        from b24_client import make_client  # noqa: E402
         env = os.path.abspath(os.path.join(HERE, "..", ".env"))
-        return B24Client(load_webhook(env))
+        return make_client(env)
 
     def _product_names(self, cli, deal_id) -> list[str]:
         """Названия услуг (товарных позиций) сделки."""
         try:
-            pr = cli.call("crm.item.productrow.list",
-                          {"filter": {"=ownerType": "D", "=ownerId": deal_id}})
+            rows = cli.deal_product_rows(deal_id)
         except Exception:  # noqa: BLE001
             return []
-        res = pr.get("result", {}) or {}
-        rows = res.get("productRows") or res.get("items") or []
         return [str(r.get("productName") or "").strip() for r in rows if r.get("productName")]
 
     @staticmethod
@@ -145,14 +142,12 @@ class IntercomCodeAdd:
         cli = self._client()
         out: list[dict] = []
         for cat in categories:
-            filter_: dict = {"categoryId": cat}
-            if stages:
-                filter_["@stageId"] = stages
-            res = cli.call("crm.item.list", {
-                "entityTypeId": 2, "select": ["*"], "filter": filter_,
-                "order": {"id": "DESC"}, "useOriginalUfNames": "Y",
-            })
-            items = (res.get("result", {}) or {}).get("items", []) or []
+            try:
+                items = cli.list_deal_items(cat, stages, 0)
+            except Exception as exc:  # noqa: BLE001
+                self.store.log("warn", "intercom",
+                               f"заявки домофонии (коды) не прочитаны (воронка {cat}): {exc}")
+                break
             for it in items:
                 p = self._parse(it, cat)
                 names = self._product_names(cli, p["deal_id"])
@@ -268,7 +263,8 @@ class IntercomCodeAdd:
             return {"ok": False, "result": "error", "message": "нет email"}
         body = EMAIL_BODY_TPL.format(code=code)
         cli = self._client()
-        r = cli.add_email_activity(d["deal_id"], EMAIL_SUBJECT, body, to)
+        r = cli.add_email_activity(d["deal_id"], EMAIL_SUBJECT, body, to,
+                                   contact_id=d.get("contact_id"))
         if r.get("error") or r.get("_http") or r.get("_conn_error"):
             self.store.set_ic_deal_status(d["deal_id"], "error")
             self._halt(d["deal_id"], f"письмо не отправлено: {r.get('error') or r}")
