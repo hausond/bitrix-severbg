@@ -163,7 +163,7 @@ class IntercomService:
             out: list[dict[str, Any]] = []
             seen: set[str] = set()
             for d in devices:
-                did = d.get("device_idi") or d.get("device_id")
+                did = d.get("device_idi")
                 if not did:
                     continue
                 house = f"{d.get('street','')} д.{d.get('house','')} {d.get('entrance','')}".strip()

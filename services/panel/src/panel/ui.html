@@ -695,8 +695,9 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
     <div class="panel">
       <h2 class="sec">Панели Beward</h2>
       <div class="toolbar">
-        <button class="sec sm" onclick="btnLoad(this,()=>icCheckAll())"><svg class="i"><use href="#i-refresh"/></svg>Проверить панели</button>
-        <span class="mut" id="icInfo">нажмите «Проверить панели»</span>
+        <span class="mut" id="icInfo">обновляю…</span>
+        <span class="sp"></span>
+        <a href="#" onclick="igo('ddevices');return false">к списку устройств →</a>
       </div>
       <div class="kpi" id="icKpi"></div>
       <div class="toolbar" style="margin-top:10px">
@@ -836,6 +837,14 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
   <!-- ДОМОФОНИЯ: ДОСТУП ЛИЦ -->
   <section id="v-daccess" class="view">
 
+    <div class="toolbar" id="daTabs">
+      <button type="button" class="sec sm" id="daTabRequests" onclick="daSection('requests')">Заявки</button>
+      <button type="button" class="sec sm" id="daTabFaces" onclick="daSection('faces')">Лица</button>
+      <span class="mut" id="daTabsHint">заявки — что приходит и обрабатывается автоматически; лица — ручная работа с базами домофонов</span>
+    </div>
+
+    <div id="daRequests">
+
     <div class="panel">
       <h2 class="sec">Автодобавление лиц по заявкам</h2>
       <div class="toolbar">
@@ -875,6 +884,10 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       отправляется письмом жильцу («Пароль от приложения Kto-tam.com и инструкция»). Автомаршалы
       пропускаются. Теневой режим ничего не отправляет, только показывает. SIP не затрагивается.</div>
     </div>
+
+    </div><!-- /daRequests -->
+
+    <div id="daFaces" style="display:none">
 
     <div class="panel">
       <h2 class="sec">Добавить лицо</h2>
@@ -958,6 +971,8 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       <div class="hint">Лица, зарегистрированные в конкретной панели. Удаление — по ссылке
       в строке; действие изменяет базу лиц панели.</div>
     </div>
+
+    </div><!-- /daFaces -->
   </section>
 
     <!-- ДОМОФОНИЯ: СЕРВИСНЫЕ КОДЫ (только admin) -->
@@ -1091,21 +1106,8 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <span class="sp"></span><span class="mut" id="ktInfo">—</span>
       </div>
       <div class="kpi" id="ktKpi"></div>
-      <div class="hint">Только просмотр: вход в КТО-ТАМ, дерево домов и устройств, коды доступа и жильцы.
-      SIP не затрагивается. Значения кодов — секрет: доступ только администратору.</div>
-    </div>
-
-    <div class="panel">
-      <h2 class="sec">Дома и устройства <span class="mut" id="ktTreeCnt"></span></h2>
-      <div class="toolbar">
-        <input id="ktFilter" placeholder="фильтр: улица / дом" style="min-width:280px" oninput="ktRenderTree()">
-        <span class="mut">строки раскрываются — видно устройства подъездов</span>
-      </div>
-      <div class="tablebox" style="max-height:420px">
-        <table><thead><tr>
-          <th style="width:300px">Улица</th><th style="width:160px">Дом</th>
-          <th>Устройства (подъезд → device_id)</th>
-        </tr></thead><tbody id="ktTreeRows"></tbody></table></div>
+      <div class="hint">Только просмотр: вход в КТО-ТАМ, коды доступа и жильцы. SIP не затрагивается.
+      Значения кодов — секрет: доступ только администратору.</div>
     </div>
 
     <div class="panel">
@@ -1120,7 +1122,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       <div class="tablebox" style="max-height:520px">
         <table><thead><tr>
           <th style="width:120px">Квартира</th><th style="width:260px">Жилец (ФИО)</th>
-          <th style="width:180px">Телефон</th><th style="width:160px">Код</th><th style="width:120px">Статус</th>
+          <th style="width:180px">Телефон</th><th style="width:160px">Код</th>
           <th class="admin-only" style="width:150px">Действия</th>
         </tr></thead><tbody id="ktCodeRows"></tbody></table></div>
       <div class="hint">Показаны ВСЕ квартиры панели (не только те, где уже заведён дверной код). «Код» — дверной код,
@@ -2664,9 +2666,9 @@ function igo(v){
   if(v==='devents')icEvLoad();
   if(v==='djournal')loadIcJournal();
   if(v==='dbackups'){loadIcBackups();loadIcImports()}
-  if(v==='doverview'){icFillDevSelect();icLoadLogFiles();icMonitorLoad()}
+  if(v==='doverview'){icFillDevSelect();icLoadLogFiles();icMonitorLoad();icOverviewSummary()}
   if(v==='ddevices'){icCheckAll(true);ncLoadTime()}
-  if(v==='daccess'){faEnsureDevs();icLoadDeals()}
+  if(v==='daccess'){faEnsureDevs();daSection(DA_SECTION)}
 }
 
 /* ---- навигация видеонаблюдения ---- */
@@ -7473,8 +7475,20 @@ async function icFillDevSelect(){
     `<option value="${esc(d.id)}">${esc(d.site)} — ${esc(d.entrance)} (${esc(d.host)})</option>`).join('');
   if(cur)document.getElementById('icLogDev').value=cur;
 }
+/* Обзор: сводка состояния панелей (без дублирующей кнопки проверки — она в «Устройства»). */
+async function icOverviewSummary(){
+  const info=document.getElementById('icInfo');
+  if(info)info.textContent='проверяю панели…';
+  const rows=await j('/api/intercom/status');
+  const onl=rows.filter(x=>x.online).length;
+  const kpi=document.getElementById('icKpi');
+  if(kpi)kpi.innerHTML=`
+    <div class="box"><div class="v">${rows.length}</div><div class="l">панелей</div></div>
+    <div class="box"><div class="v">${onl}</div><div class="l">онлайн</div></div>
+    <div class="box"><div class="v">${rows.length-onl}</div><div class="l">нет связи</div></div>`;
+  if(info)info.textContent='сводка · обновлено '+new Date().toLocaleTimeString('ru-RU');
+}
 async function icCheckAll(fillTable){
-  const btn=document.querySelector('#v-doverview button, #v-ddevices button');
   document.getElementById('icInfo').textContent='проверяю панели…';
   const rows=await j('/api/intercom/status');
   const onl=rows.filter(x=>x.online).length;
@@ -7645,6 +7659,24 @@ async function icCodeAutoToggle(){
   const on=document.getElementById('icCodeAuto').checked;
   await j('/api/intercom/ic-code-set?action='+(on?'start':'stop'),{method:'POST'});
   await icCodeLoad();
+}
+
+/* ---- домофония: доступ лиц — подвкладки «Заявки» и «Лица» ---- */
+let DA_SECTION='requests';
+function daSection(s){
+  DA_SECTION=(s==='faces')?'faces':'requests';
+  const req=DA_SECTION==='requests';
+  const rb=document.getElementById('daRequests'), fb=document.getElementById('daFaces');
+  if(rb)rb.style.display=req?'':'none';
+  if(fb)fb.style.display=req?'none':'';
+  const tr=document.getElementById('daTabRequests'), tf=document.getElementById('daTabFaces');
+  if(tr)tr.className=req?'sec sm':'sm';
+  if(tf)tf.className=req?'sm':'sec sm';
+  const h=document.getElementById('daTabsHint');
+  if(h)h.textContent=req
+    ?'заявки — что приходит и обрабатывается автоматически; лица — ручная работа с базами домофонов'
+    :'лица — добавление, поиск и отчёты по базам панелей; вернуться к заявкам — вкладка «Заявки»';
+  if(req){icLoadDeals();icCodeLoad()}else{faEnsureDevs()}
 }
 
 /* ---- домофония: доступ лиц ---- */
@@ -8203,28 +8235,24 @@ async function ktLoad(){
 async function ktLoadTree(){
   const d=await j('/api/v1/intercom/ktotam/tree');
   KT_TREE=(d&&d.devices)||[];
-  const cnt=document.getElementById('ktTreeCnt');
-  if(cnt) cnt.textContent=('устройств: '+KT_TREE.length);
   const sel=document.getElementById('ktDevSel');
   if(sel){
+    const cur=sel.value;
     sel.innerHTML='<option value="">— выберите устройство —</option>'+
-      KT_TREE.map(x=>`<option value="${esc(x.device_idi||x.device_id)}">${esc(x.street)} д.${esc(x.house)} ${esc(x.entrance)} (id ${esc(x.device_idi||x.device_id)})</option>`).join('');
+      KT_TREE.map((x,i)=>`<option value="${esc(x.device_idi)}">${esc(ktDevLabel(x))}</option>`).join('');
+    sel.value=cur;
   }
-  ktRenderTree();
+  ktCodesDeviceLabel();
 }
-function ktRenderTree(){
-  const f=(document.getElementById('ktFilter').value||'').toLowerCase();
-  const groups={};
-  KT_TREE.forEach(x=>{
-    const key=x.street+'|'+x.house+'|'+x.house_id;
-    (groups[key]=groups[key]||{street:x.street,house:x.house,devs:[]}).devs.push(x);
-  });
-  const rows=Object.values(groups).filter(g=>!f || (g.street+' '+g.house).toLowerCase().includes(f));
-  document.getElementById('ktTreeRows').innerHTML=rows.map(g=>`<tr>
-    <td>${esc(g.street)}</td>
-    <td class="num">${esc(g.house)}</td>
-    <td>${g.devs.map(d=>`${esc(d.entrance)} → <span class="num">${esc(d.device_id)}</span>`).join(' &nbsp;·&nbsp; ')}</td>
-  </tr>`).join('')||'<tr><td colspan="3" class="empty">нет данных</td></tr>';
+/* Подпись устройства в селекторе — адрес и подъезд, без внутренних id. */
+function ktDevLabel(x){
+  return `${x.street||''} д.${x.house||''} ${x.entrance||''}`.replace(/\s+/g,' ').trim();
+}
+function ktCodesDeviceLabel(){
+  const sel=document.getElementById('ktDevSel'), el=document.getElementById('ktCodesInfo');
+  if(!el)return;
+  const x=KT_TREE.find(v=>String(v.device_idi)===sel.value);
+  el.textContent=x?('панель: '+ktDevLabel(x)):'панель не выбрана';
 }
 async function ktLoadCodes(){
   const dev=document.getElementById('ktDevSel').value;
@@ -8244,15 +8272,14 @@ function ktRenderCodes(){
     (!ff || String(r.fio||'').toLowerCase().includes(ff)));
   const isAdmin=!!(CURRENT_USER&&CURRENT_USER.can_manage_users===true)||(CURRENT_USER&&CURRENT_USER.role==='admin');
   document.getElementById('ktCodeRows').innerHTML=rows.map(r=>{
-    const st=r.status==='1'?'активен':(r.status==='0'?'выключен':'—');
     const code=r.code?(r.has_door_code?esc(r.code):('<span class="mut">'+esc(r.code)+'</span>')):'—';
     const idx=KT_ROWS.indexOf(r);
     const act=(isAdmin&&r.apartment_id)
       ?`<td class="admin-only"><a href="#" onclick="ktEditOpen(${idx});return false">Изменить</a></td>`
       :(isAdmin?'<td class="admin-only mut">—</td>':'');
     return `<tr><td class="num">${esc(r.apartment)}</td><td>${esc(r.fio)||'—'}</td>
-      <td class="num">${esc(r.phone)||'—'}</td><td class="num">${code}</td><td class="mut">${esc(st)}</td>${act}</tr>`;
-  }).join('')||'<tr><td colspan="6" class="empty">нет данных</td></tr>';
+      <td class="num">${esc(r.phone)||'—'}</td><td class="num">${code}</td>${act}</tr>`;
+  }).join('')||'<tr><td colspan="5" class="empty">нет данных</td></tr>';
 }
 let KT_EDIT_ROW=null;
 function ktEditOpen(idx){
