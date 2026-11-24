@@ -1,10 +1,12 @@
 go 1.22
 
 use (
+	./clients/go/billing
 	./clients/go/bitrix-gateway
 	./clients/go/documents
 	./clients/go/ipeye-gateway
 	./libs/go
+	./services/billing
 	./services/bitrix-gateway
 	./services/ipeye-gateway
 	./services/max-gateway

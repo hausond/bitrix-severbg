@@ -1,0 +1,12 @@
+**
+!libs/
+!libs/go/
+!libs/go/**
+!services/
+!services/billing/
+!services/billing/go.mod
+!services/billing/go.sum
+!services/billing/cmd/
+!services/billing/cmd/**
+!services/billing/internal/
+!services/billing/internal/**

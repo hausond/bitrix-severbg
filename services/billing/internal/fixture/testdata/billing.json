@@ -1,0 +1,171 @@
+[
+  {
+    "account": {
+      "provider": "ipeye",
+      "external_id": "example-account",
+      "name": "IPEYE",
+      "observation": {
+        "source": "fixture",
+        "observed_at": "2026-11-18T07:30:00Z"
+      },
+      "balance": {
+        "money": {
+          "amount_minor": 0,
+          "currency": "RUB"
+        },
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      },
+      "terms": {
+        "paid_through_date": "2026-11-30",
+        "next_charge_date": "2026-12-02",
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    },
+    "invoices": [
+      {
+        "external_id": "example-001",
+        "money": {
+          "amount_minor": 150075,
+          "currency": "RUB"
+        },
+        "issued_on": "2026-11-01",
+        "due_on": "2026-11-15",
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    ],
+    "operations": [
+      {
+        "external_id": "example-001",
+        "money": {
+          "amount_minor": -150075,
+          "currency": "RUB"
+        },
+        "occurred_at": "2026-11-15T12:00:00+05:00",
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    ]
+  },
+  {
+    "account": {
+      "provider": "bitrix24",
+      "external_id": "example-account",
+      "name": "Битрикс24",
+      "observation": {
+        "source": "fixture",
+        "observed_at": "2026-11-18T07:30:00Z"
+      },
+      "balance": {
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      },
+      "terms": {
+        "paid_through_date": "2027-01-31",
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    }
+  },
+  {
+    "account": {
+      "provider": "regru",
+      "external_id": "example-account",
+      "name": "Рег.ру",
+      "observation": {
+        "source": "fixture",
+        "observed_at": "2026-11-18T07:30:00Z"
+      },
+      "terms": {
+        "next_charge_date": "2027-02-10",
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    }
+  },
+  {
+    "account": {
+      "provider": "mango_office",
+      "external_id": "example-account",
+      "name": "MANGO OFFICE",
+      "observation": {
+        "source": "fixture",
+        "observed_at": "2026-11-18T07:30:00Z"
+      },
+      "balance": {
+        "money": {
+          "amount_minor": -4575,
+          "currency": "RUB"
+        },
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    },
+    "invoices": [
+      {
+        "external_id": "example-001",
+        "money": {
+          "amount_minor": 84000,
+          "currency": "RUB"
+        },
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    ]
+  },
+  {
+    "account": {
+      "provider": "uis",
+      "external_id": "example-account",
+      "name": "UIS",
+      "observation": {
+        "source": "fixture",
+        "observed_at": "2026-11-18T07:30:00Z"
+      },
+      "balance": {
+        "money": {
+          "amount_minor": 240050,
+          "currency": "RUB"
+        },
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    },
+    "operations": [
+      {
+        "external_id": "example-001",
+        "money": {
+          "amount_minor": 250000,
+          "currency": "RUB"
+        },
+        "occurred_at": "2026-11-10T06:00:00Z",
+        "observation": {
+          "source": "fixture",
+          "observed_at": "2026-11-18T07:30:00Z"
+        }
+      }
+    ]
+  }
+]
