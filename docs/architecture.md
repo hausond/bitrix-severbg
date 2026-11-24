@@ -115,7 +115,8 @@
 
 Защиты в шлюзе: whitelist методов (как `allowedMethods` сейчас), политика вызывающего, общий лимит **2 запроса/с на портал** с очередью и таймаутом ожидания (`429 upstream_rate_limited` + `Retry-After`), маскирование вебхука, **тела запросов и ответов не логируются** (в письме с доступом — пароль жильца).
 
-Клиенты: `clients/go/bitrix-gateway` (для `video-access`), `clients/python/bitrix_gateway` (для `parking`), оба генерируются из `api/bitrix-gateway.v1.yaml`.
+Клиенты: `clients/go/bitrix-gateway` (для `video-access`), `clients/python/bitrix_gateway` (для `parking` и домофонии
+панели), оба генерируются из `api/bitrix-gateway.v1.yaml`.
 
 ### 3.2. `ipeye-gateway`
 
@@ -213,17 +214,29 @@
   запланированные операции в обоих режимах, хеши заявок и операций совпали; видео-эндпоинты панели `db` ↔ `api` —
   совпали по числу и составу записей (6 заявок, 24 записи журнала); отличия по контракту — порядок кодов причин (API —
   по алфавиту) и описания зависимостей в статусе.
+- **Домофония панели и `bitrix-gateway` (10.8b):** тот же переключатель `B24_TRANSPORT` (по умолчанию `direct` —
+  прямой вебхук панели). В режиме `gateway` домофония ходит через шлюз вызывающим `panel`
+  (`PANEL_BITRIX_GW_URL`, `PANEL_BITRIX_GW_TOKEN`; у шлюза — `BITRIX_GW_TOKEN_PANEL`): `listDeals`
+  (одна страница до 50, воронки 3 и 7), `getDeal`, `getContact` (ФИО, телефон, email), `listDealProductRows`
+  (услуга — своя или автомаршал), `downloadDealFile` (фото жильца — байты без подписанной ссылки), `updateDealStage`
+  (`C3:WON`/`C7:WON`) и `sendDealEmail` (код активации; отправитель и ответственный — из политики). Ключи
+  идемпотентности — `panel:deal:<id>:<действие>:<попытка>`; после `504 outcome_unknown` запись не повторяется, стадия
+  сверяется чтением сделки. Запись — в политике шлюза (`write_mode`, воронки, стадии, `deal_ids`), `B24_WRITE_WHITELIST`
+  в этом режиме не применяется. Вынос домофонии в отдельный сервис `intercom` — будущий шаг.
 #### Спецификация `parking` (`api/parking.v1.yaml`):
 - **Камеры и номера:** `GET /v1/cameras`, `GET /v1/cameras/{camera_id}/plates` — снимок номеров камеры.
 - **Заявки и операции:** `GET /v1/deals` — заявки автооткрытия паркингов, `GET /v1/operations` — журнал операций.
 - **Бэкапы:** `GET /v1/backups` — список резервных копий белых списков, `GET /v1/backups/{filename}` — скачивание, `POST /v1/backups` — создание бэкапа, `POST /v1/backups/{filename}/restore` — восстановление.
 - **Управление автодобавлением:** `GET /v1/sync/status`, `POST /v1/sync/trigger` — запуск/остановка фонового цикла.
 - **Ручные операции:** `POST /v1/actions/add`, `POST /v1/actions/remove`, `POST /v1/actions/change`.
+- **Обратная сверка:** `GET /v1/reconcile` — окно и последний отчёт, `POST /v1/reconcile` — прогон сейчас, `POST /v1/reconcile-set` — смена окна в днях. Сравнивает номера камер с заявками `C1:WON` за окно (по дате подачи) и только показывает расхождения (теневой режим).
 - **Отчеты:** `GET /v1/reports/sales` (через bitrix-gateway), `GET /v1/diagnostics` (через bitrix-gateway).
 - **Служебные:** `/healthz`, `/readyz`, `/metrics`.
 - **Авторизация:** Bearer `PARKING_TOKEN_PANEL`.
 
-- **Остаётся вне шлюзов (шаг 10.7b):** домофония (`intercom/` в `services/panel`, воронки 3 и 7, перевод в `C3:WON`/`C7:WON`) — оставлена со своим доступом к порталу (будущий отдельный шаг).
+- **Остаётся вне шлюзов:** вынос домофонии (`intercom/` в `services/panel`) в отдельный сервис — будущий шаг.
+  В Битрикс24 домофония уже ходит через `bitrix-gateway` при `B24_TRANSPORT=gateway` (вызывающий `panel`, воронки 3 и 7,
+  перевод в `C3:WON`/`C7:WON`, письмо с кодом и фото жильца).
 
 **Учётные записи панели (шаг 10.12b).** Помимо встроенных `admin`, `operator`, `pc_admin` из окружения, пользователи
 регистрируются сами (`POST /api/v1/auth/register`: ФИО, логин, пароль) и получают доступ только после назначения роли

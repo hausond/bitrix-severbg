@@ -237,11 +237,13 @@ class Store:
             phone = d.get("phone") or (existing["phone"] if existing else "") or ""
 
             self.db.execute(
-                "INSERT INTO deals(deal_id,ts,stage_id,category_id,op,plate,"
+                "INSERT INTO deals(deal_id,ts,created_at,stage_id,category_id,op,plate,"
                 "new_plate,place,park,camera_id,plates_n,removed_n,title,status,note,"
                 "queued,moved_won,fio,phone) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(deal_id) DO UPDATE SET ts=excluded.ts, stage_id=excluded.stage_id, "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(deal_id) DO UPDATE SET ts=excluded.ts, "
+                "created_at=COALESCE(NULLIF(excluded.created_at,0), deals.created_at), "
+                "stage_id=excluded.stage_id, "
                 "category_id=excluded.category_id, op=excluded.op, plate=excluded.plate, "
                 "new_plate=excluded.new_plate, place=excluded.place, park=excluded.park, "
                 "camera_id=excluded.camera_id, plates_n=excluded.plates_n, "
@@ -251,6 +253,7 @@ class Store:
                 (
                     d["deal_id"],
                     int(time.time()),
+                    int(d.get("created_at") or 0),
                     stage,
                     d.get("category_id", 0),
                     d.get("op", ""),
@@ -337,6 +340,59 @@ class Store:
     def deals_total(self) -> int:
         row = self._one("SELECT COUNT(*) n FROM deals")
         return int(row["n"]) if row else 0
+
+    # ---------- обратная сверка (reconcile) ----------
+    def save_reconcile_run(self, summary: dict[str, Any], findings: list[dict[str, Any]]) -> int:
+        """Сохраняет прогон сверки и его расхождения. Возвращает id прогона."""
+        with self._lock:
+            cur = self.db.execute(
+                "INSERT INTO reconcile_run(ts,days,cameras_ok,cameras_err,missing,extra,"
+                "stale_owner,color,total,error) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    int(summary.get("ts") or time.time()),
+                    int(summary.get("days") or 0),
+                    int(summary.get("cameras_ok") or 0),
+                    int(summary.get("cameras_err") or 0),
+                    int(summary.get("missing") or 0),
+                    int(summary.get("extra") or 0),
+                    int(summary.get("stale_owner") or 0),
+                    int(summary.get("color") or 0),
+                    int(summary.get("total") or 0),
+                    str(summary.get("error") or ""),
+                ),
+            )
+            run_id = int(cur.lastrowid or 0)
+            self.db.executemany(
+                "INSERT INTO reconcile_report(run_id,camera_id,kind,plate,deal_id,place,detail) "
+                "VALUES(?,?,?,?,?,?,?)",
+                [
+                    (
+                        run_id,
+                        f.get("camera_id", ""),
+                        f.get("kind", ""),
+                        f.get("plate", ""),
+                        f.get("deal_id"),
+                        f.get("place", ""),
+                        f.get("detail", ""),
+                    )
+                    for f in findings
+                ],
+            )
+        return run_id
+
+    def last_reconcile_run(self) -> dict[str, Any] | None:
+        """Последний прогон сверки с его расхождениями (без строк — None)."""
+        row = self._one("SELECT * FROM reconcile_run ORDER BY ts DESC, id DESC LIMIT 1")
+        if not row:
+            return None
+        run = dict(row)
+        items = self._all(
+            "SELECT camera_id,kind,plate,deal_id,place,detail FROM reconcile_report "
+            "WHERE run_id=? ORDER BY kind, camera_id, plate",
+            (row["id"],),
+        )
+        run["items"] = [dict(r) for r in items]
+        return run
 
     # ---------- настройки ----------
     def set_setting(self, key: str, value: str) -> None:

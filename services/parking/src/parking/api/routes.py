@@ -79,6 +79,15 @@ class RestoreRequest(_Body):
     dry_run: bool = True
 
 
+class ReconcileRequest(_Body):
+    days: int | None = Field(default=None, ge=1, le=365)
+    camera_id: str | None = Field(default=None, max_length=64)
+
+
+class ReconcileSettings(_Body):
+    days: int = Field(ge=1, le=365)
+
+
 def _camera(cam_id: str) -> dict[str, Any]:
     for c in CAMERAS:
         if c["id"] == cam_id:
@@ -275,6 +284,28 @@ def run_autosync_once(
 @router.post("/autosync/reads")
 def read_all_deals(_: Caller, service: Service) -> dict[str, Any]:
     return service.autosync_read_all()
+
+
+# ---------- обратная сверка ----------
+@router.get("/reconcile")
+def get_reconcile(_: Caller, service: Service) -> dict[str, Any]:
+    """Настройки и последний отчёт обратной сверки (камера ↔ заявки)."""
+    return service.reconcile_state()
+
+
+@router.post("/reconcile")
+def run_reconcile(caller: Caller, service: Service, key: IdemKey, body: ReconcileRequest | None = None) -> JSONResponse:
+    """Запускает обратную сверку (только отчёт; в камерах ничего не меняется)."""
+    req = body or ReconcileRequest()
+    body_dump = req.model_dump()
+    return _idempotent(service, caller, key, body_dump, lambda: service.run_reconcile(
+        days=req.days, camera_id=req.camera_id))
+
+
+@router.post("/reconcile-set")
+def set_reconcile(_: Caller, service: Service, body: ReconcileSettings) -> dict[str, Any]:
+    """Задаёт окно сверки в днях."""
+    return service.reconcile_set_days(body.days)
 
 
 # ---------- ручные операции ----------

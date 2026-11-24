@@ -1,7 +1,9 @@
 """intercom_service.py — обёртка подсистемы домофонии (Beward DKS20211) для One Dashboard.
 
-Все модули домофонии лежат в services/panel/intercom/. В 10.7b домофония перенесена как есть,
-со своим доступом к Битрикс24 (B24_WEBHOOK_URL в .env панели). Перевод на bitrix-gateway — отдельный шаг.
+Все модули домофонии лежат в services/panel/intercom/. В 10.7b домофония перенесена как есть
+со своим доступом к Битрикс24. Транспорт выбирается переменной B24_TRANSPORT: direct (по
+умолчанию) — прямой вебхук портала (B24_WEBHOOK_URL); gateway — через bitrix-gateway
+(клиент clients/python/bitrix_gateway, токен BITRIX_GW_TOKEN_PANEL).
 """
 
 from __future__ import annotations
@@ -23,7 +25,9 @@ if INTERCOM_DIR.is_dir() and str(INTERCOM_DIR) not in sys.path:
 
 try:
     import autoadd as ic_autoadd  # type: ignore[import-not-found]
+    import b24_client as ic_b24_client  # type: ignore[import-not-found]
     import client as ic_client  # type: ignore[import-not-found]
+    import codeadd as ic_codeadd  # type: ignore[import-not-found]
     import devices as ic_devices  # type: ignore[import-not-found]
     import faces as ic_faces  # type: ignore[import-not-found]
     import ktotam as ic_ktotam  # type: ignore[import-not-found]
@@ -32,8 +36,23 @@ try:
     import srvcodes as ic_srvcodes  # type: ignore[import-not-found]
     INTERCOM_OK = True
 except Exception:
-    ic_autoadd = ic_client = ic_devices = ic_faces = ic_logs = ic_srvcodes = ic_mifare = ic_ktotam = None  # type: ignore[assignment]
+    ic_autoadd = ic_b24_client = ic_client = ic_codeadd = ic_devices = ic_faces = ic_logs = ic_srvcodes = ic_mifare = ic_ktotam = None  # type: ignore[assignment]
     INTERCOM_OK = False
+
+
+def check_transport(probe: bool = False) -> tuple[list[str], list[str]]:
+    """(ошибки, предупреждения) настройки транспорта Битрикс24 домофонии при старте.
+
+    Для режима gateway проверяются адрес, токен и зависимости клиента, а при
+    probe=True — что шлюз принимает токен панели. Домофонию трогаем, только когда она
+    включена (INTERCOM_ENABLED=true): в теневом стеке панель в Битрикс24 не ходит.
+    """
+    if not INTERCOM_OK or ic_b24_client is None:
+        return [], []
+    try:
+        return ic_b24_client.check_transport(probe=probe)
+    except Exception as exc:  # noqa: BLE001
+        return [f"домофония: проверка транспорта Битрикс24 не удалась: {exc}"], []
 
 
 class IntercomService:
@@ -43,7 +62,8 @@ class IntercomService:
         self.logs_dir = logs_dir or (HERE.parents[1] / "intercom-logs")
         self.enabled = enabled
         self._ic_engine: Any = None
-        self._ktotam = ktotam  # KtoTamClient | None (раздел «КТО-ТАМ», только чтение)
+        self._ic_code_engine: Any = None
+        self._ktotam = ktotam  # KtoTamClient | None (раздел «КТО-ТАМ»)
         # Фоновый монитор панелей: раз в monitor_interval проверяет все устройства.
         self._mon_lock = threading.Lock()
         self._mon_thread: threading.Thread | None = None
@@ -143,7 +163,7 @@ class IntercomService:
             out: list[dict[str, Any]] = []
             seen: set[str] = set()
             for d in devices:
-                did = d.get("device_idi") or d.get("device_id")
+                did = d.get("device_idi")
                 if not did:
                     continue
                 house = f"{d.get('street','')} д.{d.get('house','')} {d.get('entrance','')}".strip()
@@ -166,7 +186,13 @@ class IntercomService:
     def ktotam_update_resident(self, *, apartment_id: str, user_id: str, apartment_number: str,
                                lastname: str = "", firstname: str = "", patronymic: str = "",
                                phone: str = "") -> dict[str, Any]:
-        """Правка ФИО/телефона собственника в КТО-ТАМ (как кнопка «Сохранить»)."""
+        """Правка ФИО/телефона собственника в КТО-ТАМ (как кнопка «Сохранить»).
+
+        ВНИМАНИЕ: запись идёт в внешнюю платформу КТО-ТАМ и НЕ подчиняется теневому
+        гейту INTERCOM_ENABLED (тот заперты только записи в панели Beward). Пока
+        КТО-ТАМ явно вынесен за теневой стек — это осознанное решение (см.
+        services/panel/README.md, раздел «КТО-ТАМ и теневой режим»).
+        """
         if not self.ktotam_available():
             return {"ok": False, "error": "КТО-ТАМ не настроен"}
         try:
@@ -180,7 +206,11 @@ class IntercomService:
             return {"ok": False, "error": str(exc)}
 
     def ktotam_deactivate_apartment(self, *, apartment_id: str) -> dict[str, Any]:
-        """Удаление собственника (деактивация квартиры) в КТО-ТАМ."""
+        """Удаление собственника (деактивация квартиры) в КТО-ТАМ.
+
+        ВНИМАНИЕ: запись идёт в внешнюю платформу КТО-ТАМ и НЕ подчиняется теневому
+        гейту INTERCOM_ENABLED — см. ktotam_update_resident и README панели.
+        """
         if not self.ktotam_available():
             return {"ok": False, "error": "КТО-ТАМ не настроен"}
         try:
@@ -262,17 +292,59 @@ class IntercomService:
         self.store.log("info", "intercom", "мониторинг панелей остановлен")
         return {"ok": True, "running": False}
 
+    def mifare_poll_state(self) -> dict[str, Any]:
+        """Настройки автосбора меток Mifare (в фоне, с записью в БД)."""
+        return {
+            "on": self.store.get_setting("ic_mifare_poll_on", "1") == "1",
+            "interval": max(300, int(self.store.get_setting("ic_mifare_poll_interval", "3600") or "3600")),
+        }
+
+    def mifare_poll_set(self, on: bool | None = None, interval: int | None = None) -> dict[str, Any]:
+        """Включает/выключает автосбор меток и задаёт его интервал. Работает в
+        составе фонового мониторинга панелей (monitor_start)."""
+        if on is not None:
+            self.store.set_setting("ic_mifare_poll_on", "1" if on else "0")
+        if interval is not None:
+            self.store.set_setting("ic_mifare_poll_interval", str(max(300, int(interval))))
+        self.store.log("info", "intercom", f"автосбор меток: {self.mifare_poll_state()}")
+        return self.mifare_poll_state()
+
+    def events_poll_state(self) -> dict[str, Any]:
+        """Настройки автосбора событий домофонии (в фоне, с записью в БД)."""
+        return {
+            "on": self.store.get_setting("ic_events_poll_on", "1") == "1",
+            "interval": max(300, int(self.store.get_setting("ic_events_poll_interval", "900") or "900")),
+        }
+
+    def events_poll_set(self, on: bool | None = None, interval: int | None = None) -> dict[str, Any]:
+        """Включает/выключает автосбор событий и задаёт интервал (в составе монитора панелей)."""
+        if on is not None:
+            self.store.set_setting("ic_events_poll_on", "1" if on else "0")
+        if interval is not None:
+            self.store.set_setting("ic_events_poll_interval", str(max(300, int(interval))))
+        self.store.log("info", "intercom", f"автосбор событий: {self.events_poll_state()}")
+        return self.events_poll_state()
+
     def monitor_status(self) -> dict[str, Any]:
         alive = bool(self._mon_thread and self._mon_thread.is_alive())
         return {
             "running": alive,
             "interval": self.monitor_interval,
             "last": self._mon_last,
-            "on": self.store.get_setting("ic_monitor_on", "0") == "1",
+            "on": self.store.get_setting("ic_monitor_on", "1") == "1",
+            "mifare": self.mifare_poll_state(),
+            "events": self.events_poll_state(),
         }
 
     def _monitor_loop(self) -> None:
-        """Цикл опроса: сразу и далее каждые monitor_interval секунд."""
+        """Цикл опроса: сразу и далее каждые monitor_interval секунд.
+
+        Дополнительно ведёт автосбор меток Mifare и событий домофонии с записью
+        в БД (как автоопрос микротиков): свои интервалы и выключатели, отдельные
+        от проверки связи.
+        """
+        last_mifare = 0.0
+        last_events = 0.0
         while not self._mon_stop.is_set():
             try:
                 res = self.check(None)  # список по всем панелям
@@ -286,6 +358,32 @@ class IntercomService:
             except Exception as exc:  # noqa: BLE001
                 self._mon_last = {"ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
                                   "error": type(exc).__name__}
+            # Автосбор меток Mifare → БД (реже, своим интервалом).
+            try:
+                if self.store.get_setting("ic_mifare_poll_on", "1") == "1":
+                    iv_mif = max(300, int(self.store.get_setting("ic_mifare_poll_interval", "3600") or "3600"))
+                    if time.time() - last_mifare >= iv_mif:
+                        coll = self.mifare_collect()
+                        if coll.get("ok"):
+                            self.mifare_save(coll.get("items") or [], updated_by="автоопрос")
+                        last_mifare = time.time()
+                        self._mon_last = {**(self._mon_last or {}),
+                                          "mifare_ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                                          "mifare_cards": coll.get("cards", 0)}
+            except Exception as exc:  # noqa: BLE001
+                self.store.log("warn", "intercom", f"автосбор меток не удался: {type(exc).__name__}")
+            # Автосбор событий домофонии → БД (своим интервалом).
+            try:
+                if self.store.get_setting("ic_events_poll_on", "1") == "1":
+                    iv_ev = max(300, int(self.store.get_setting("ic_events_poll_interval", "900") or "900"))
+                    if time.time() - last_events >= iv_ev:
+                        res = self.events_collect()
+                        last_events = time.time()
+                        self._mon_last = {**(self._mon_last or {}),
+                                          "events_ts": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                                          "events_added": res.get("added", 0)}
+            except Exception as exc:  # noqa: BLE001
+                self.store.log("warn", "intercom", f"автосбор событий не удался: {type(exc).__name__}")
             self._mon_stop.wait(self.monitor_interval)
 
     def monitor_autostart(self) -> None:
@@ -302,10 +400,19 @@ class IntercomService:
     def is_enabled(self) -> bool:
         return self.enabled and INTERCOM_OK
 
+    @staticmethod
+    def _public_device(dev: dict[str, Any]) -> dict[str, Any]:
+        """Публичное представление панели: без пароля (и логина-секрета) панели.
+
+        Пароль нужен только для внутренних вызовов CGI (creds); наружу через API он
+        не отдаётся — как в check()/device_firmware(), где поля собираются явно.
+        """
+        return {k: v for k, v in dev.items() if k not in ("password",)}
+
     def devices(self) -> list[dict[str, Any]]:
         if not INTERCOM_OK or ic_devices is None:
             return []
-        return list(ic_devices.all_devices())
+        return [self._public_device(d) for d in ic_devices.all_devices()]
 
     # ---------- бэкап панелей домофонов ----------
     def backup_make(self) -> dict[str, Any]:
@@ -441,13 +548,14 @@ class IntercomService:
         if not dev:
             return {"error": "панель не найдена", "rows": []}
         if not self.enabled:
-            return {"device": dev, "rows": [], "error": "чтение логов с панели выключено в теневом стеке"}
+            return {"device": self._public_device(dev), "rows": [],
+                    "error": "чтение логов с панели выключено в теневом стеке"}
         try:
             rows = ic_logs.read_device_log(dev)
         except Exception as exc:
             return {"error": str(exc), "rows": []}
         self.store.log("info", "intercom", f"лог домофона {dev_id}: {len(rows)} записей")
-        return {"device": dev, "rows": rows[-limit:]}
+        return {"device": self._public_device(dev), "rows": rows[-limit:]}
 
     def logs_txt(self, dev_id: str) -> tuple[str, str]:
         if not INTERCOM_OK or ic_devices is None:
@@ -501,11 +609,12 @@ class IntercomService:
         if not dev:
             return {"error": "панель не найдена", "faces": []}
         if not self.enabled:
-            return {"device": dev, "faces": [], "error": "просмотр лиц выключен в теневом стеке"}
+            return {"device": self._public_device(dev), "faces": [],
+                    "error": "просмотр лиц выключен в теневом стеке"}
         user, pwd = ic_devices.creds(dev)
         faces = ic_faces.list_faces(dev["host"], user, pwd)
         self.store.log("info", "intercom", f"список лиц @ {dev_id}: {len(faces)}")
-        return {"device": dev, "faces": faces}
+        return {"device": self._public_device(dev), "faces": faces}
 
     def faces_search(self, query: str) -> dict[str, Any]:
         if not INTERCOM_OK or ic_devices is None:
@@ -615,7 +724,11 @@ class IntercomService:
 
     # ---------- метки Mifare панелей (Настройки → Метки Mifare → Основные) ----------
     def mifare_collect(self, dev_id: str = "") -> dict[str, Any]:
-        """Читает метки с панелей (одной или всех). UID/Cipher в лог не пишем."""
+        """Читает метки с панелей (одной или всех). UID/Cipher в лог не пишем.
+
+        У каждой панели есть признак ok: при недоступной панели ok=False, метки не
+        читаются — сохранять такой результат в БД нельзя (затрёт резерв ключей).
+        """
         if not INTERCOM_OK or ic_mifare is None or ic_devices is None:
             return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
         if not self.enabled:
@@ -625,16 +738,28 @@ class IntercomService:
             items = [ic_mifare.read_one(dev_id)] if dev else []
         else:
             items = ic_mifare.read_for_devices()
+        read_ok = sum(1 for it in items if it.get("ok"))
         total_cards = sum(int(it.get("count") or 0) for it in items)
-        self.store.log("info", "intercom", f"сбор меток Mifare: панелей {len(items)}, меток {total_cards}")
-        return {"ok": True, "total": len(items), "cards": total_cards, "items": items}
+        self.store.log("info", "intercom",
+                       f"сбор меток Mifare: панелей {read_ok}/{len(items)}, меток {total_cards}")
+        return {"ok": len(items) > 0 and read_ok > 0, "total": len(items),
+                "read_ok": read_ok, "cards": total_cards,
+                "errors": len(items) - read_ok, "items": items}
 
     def mifare_save(self, items: list[dict[str, Any]], updated_by: str = "") -> dict[str, Any]:
-        """Сохраняет прочитанные метки в БД панели (без записи в устройства)."""
+        """Сохраняет прочитанные метки в БД панели (без записи в устройства).
+
+        Панели с ok=False (не ответили на чтение) пропускаются: их прежняя запись в БД
+        остаётся нетронутой — иначе пустой список стёр бы сохранённый резерв ключей.
+        """
         if not INTERCOM_OK or ic_mifare is None:
             return {"ok": False, "error": "модуль домофонии недоступен"}
         saved = 0
+        skipped = 0
         for it in items or []:
+            if not it.get("ok", True):
+                skipped += 1
+                continue
             panel_id = str(it.get("panel_id") or it.get("id") or "")
             cards = it.get("cards") or []
             if not panel_id:
@@ -645,8 +770,19 @@ class IntercomService:
                 cards=cards, source=str(it.get("source") or "panel"), updated_by=updated_by,
             )
             saved += 1
-        self.store.log("info", "intercom", f"метки Mifare сохранены в БД: {saved} панелей")
-        return {"ok": True, "saved": saved}
+        # Убираем записи панелей с прежними адресами (после смены IP по DHCP), чтобы
+        # в списке не оставались дубли с 0 меток. Только для успешно прочитанных панелей.
+        keep = [str(it.get("panel_id") or it.get("id") or "") for it in (items or [])
+                if it.get("ok", True)]
+        if any(keep) and hasattr(self.store, "prune_mifare_cards"):
+            removed = self.store.prune_mifare_cards(keep)
+            if removed:
+                self.store.log("info", "intercom",
+                               f"метки Mifare: удалены устаревшие записи панелей: {removed}")
+        self.store.log("info", "intercom",
+                       f"метки Mifare сохранены в БД: {saved} панелей" +
+                       (f", пропущено (нет связи): {skipped}" if skipped else ""))
+        return {"ok": True, "saved": saved, "skipped": skipped}
 
     def mifare_list(self) -> list[dict[str, Any]]:
         return self.store.list_mifare_cards()
@@ -679,6 +815,132 @@ class IntercomService:
             return {"ok": False, "error": "панель не найдена"}
         user, pwd = ic_devices.creds(dev)
         return ic_mifare.scan_status(dev["host"], user, pwd)
+
+    # ---------- события домофонии (сводная лента логов со всех панелей) ----------
+    def events_collect(self, dev_id: str = "") -> dict[str, Any]:
+        """Собирает логи панелей (одной или всех) и сохраняет события в БД."""
+        if not INTERCOM_OK or ic_logs is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        if not self.enabled:
+            return {"ok": False, "error": "сбор событий выключен", "items": []}
+        devs = [ic_devices.by_id(dev_id)] if dev_id else ic_devices.all_devices()
+        events: list[dict[str, Any]] = []
+        panels_ok = 0
+        for d in devs:
+            if not d:
+                continue
+            user, pwd = ic_devices.creds(d)
+            rows = ic_logs.read_device_log(d, skip_sip=False, skip_own=True)
+            if rows:
+                panels_ok += 1
+            pid = d.get("id") or ic_devices.device_id(d)
+            for r in rows:
+                events.append({
+                    "panel_id": pid, "site": d.get("site", ""), "entrance": d.get("entrance", ""),
+                    "host": d.get("host", ""), "ts": r.get("ts", ""), "level": r.get("level", ""),
+                    "category": r.get("category", "other"), "text": r.get("text", ""),
+                })
+        added = self.store.upsert_ic_events(events) if hasattr(self.store, "upsert_ic_events") else 0
+        self.store.log("info", "intercom",
+                       f"сбор событий: панелей {panels_ok}/{len(devs)}, событий {len(events)}, новых {added}")
+        return {"ok": True, "panels": len(devs), "panels_ok": panels_ok,
+                "events": len(events), "added": added}
+
+    def events_list(self, **filters: Any) -> dict[str, Any]:
+        """Список событий из БД с фильтрами + KPI."""
+        if not INTERCOM_OK:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        items = self.store.list_ic_events(**filters) if hasattr(self.store, "list_ic_events") else []
+        counts = self.store.count_ic_events() if hasattr(self.store, "count_ic_events") else {}
+        return {"ok": True, "items": items, "counts": counts}
+
+    def events_csv(self, **filters: Any) -> str:
+        """CSV событий с учётом фильтров (для выгрузки)."""
+        items = self.store.list_ic_events(**{**filters, "limit": 20000}) if hasattr(self.store, "list_ic_events") else []
+        head = ["ts", "site", "entrance", "host", "level", "category", "text", "ack"]
+        lines = ["\t".join(head)]
+        for e in items:
+            lines.append("\t".join(str(e.get(k, "")).replace("\t", " ") for k in head))
+        return "\n".join(lines) + "\n"
+
+    def events_ack(self, ids: list[int], who: str = "") -> dict[str, Any]:
+        """Подтверждает события по id."""
+        n = self.store.ack_ic_events(ids, who) if hasattr(self.store, "ack_ic_events") else 0
+        return {"ok": True, "acked": n}
+
+    # ---------- время панелей (диагностика и синхронизация) ----------
+    def panels_time(self, dev_id: str = "") -> dict[str, Any]:
+        """Читает время панелей и показывает расхождение с нашим (секунды).
+
+        Наше время берётся по Екатеринбургу (UTC+5) — панели живут в местном времени.
+        """
+        if not INTERCOM_OK or ic_logs is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен", "items": []}
+        now_local = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(hours=5)
+        devs = [ic_devices.by_id(dev_id)] if dev_id else ic_devices.all_devices()
+        items: list[dict[str, Any]] = []
+        for d in devs:
+            if not d:
+                continue
+            user, pwd = ic_devices.creds(d)
+            t = ic_logs.read_panel_time(d["host"], user, pwd)
+            item = {"id": d.get("id"), "site": d.get("site"), "entrance": d.get("entrance"),
+                    "host": d.get("host"), "ok": bool(t.get("ok"))}
+            if t.get("ok"):
+                try:
+                    pt = datetime.datetime(int(t["year"]), int(t["month"]), int(t["day"]),
+                                           int(t["hour"]), int(t["minute"]), int(t["second"]))
+                    item["panel_time"] = pt.isoformat(sep=" ", timespec="seconds")
+                    item["diff_seconds"] = int((pt - now_local).total_seconds())
+                    item["ntp"] = t.get("ntpEnable", "")
+                    item["tz"] = t.get("timezone", "")
+                except Exception:  # noqa: BLE001
+                    item["ok"] = False
+            items.append(item)
+        bad = [x for x in items if x.get("ok") and abs(int(x.get("diff_seconds") or 0)) > 60]
+        return {"ok": True, "our_time": now_local.isoformat(sep=" ", timespec="seconds"),
+                "items": items, "total": len(items), "bad": len(bad)}
+
+    def panels_time_sync(self, dev_id: str = "") -> dict[str, Any]:
+        """Устанавливает на панелях наше текущее время (Екб). Пишет в реальные панели.
+
+        Важно: пишем с timezone=Екб (PANEL_TZ_EKB) и включаем NTP — иначе панель с
+        timezone=21, синхронизируясь по NTP, уходит на московское время (-2ч).
+        Результат подтверждаем повторным чтением (diff после записи).
+        """
+        if not self.is_enabled():
+            return {"ok": False, "error": "запись выключена: домофония выключена"}
+        if not INTERCOM_OK or ic_logs is None or ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(hours=5)
+        devs = [ic_devices.by_id(dev_id)] if dev_id else ic_devices.all_devices()
+        done = fail = 0
+        results = []
+        for d in devs:
+            if not d:
+                continue
+            user, pwd = ic_devices.creds(d)
+            r = ic_logs.set_panel_time(d["host"], user, pwd, year=now.year, month=now.month,
+                                       day=now.day, hour=now.hour, minute=now.minute, second=now.second,
+                                       timezone=ic_logs.PANEL_TZ_EKB, enable_ntp=True)
+            after = ic_logs.read_panel_time(d["host"], user, pwd)
+            diff = None
+            if after.get("ok"):
+                try:
+                    pt = datetime.datetime(int(after["year"]), int(after["month"]), int(after["day"]),
+                                           int(after["hour"]), int(after["minute"]), int(after["second"]))
+                    diff = int((pt - now).total_seconds())
+                except Exception:  # noqa: BLE001
+                    diff = None
+            ok = bool(r.get("ok")) and (diff is None or abs(diff) <= 5)
+            results.append({"id": d.get("id"), "site": d.get("site"), "entrance": d.get("entrance"),
+                            "host": d.get("host"), "ok": ok, "diff_seconds": diff})
+            if ok:
+                done += 1
+            else:
+                fail += 1
+        self.store.log("info", "intercom", f"синхронизация времени панелей: успешно {done}/{done + fail}")
+        return {"ok": True, "done": done, "fail": fail, "results": results}
 
     def mifare_export_csv(self, panel_id: str) -> dict[str, Any]:
         """Экспорт CSV меток из панели (чтение)."""
@@ -955,3 +1217,67 @@ class IntercomService:
         elif action == "stop":
             eng.pause("через панель")
         return self.ic_state()
+
+    # ---------- проведение заявок по кодам КТО-ТАМ (движок codeadd) ----------
+    def ic_code_engine(self) -> Any:
+        if not self.is_enabled() or ic_codeadd is None:
+            return None
+        if self._ic_code_engine is None:
+            try:
+                dry = self.store.get_setting("ic_code_autoadd_dry_run", "1") == "1"
+                iv = int(self.store.get_setting("ic_code_autoadd_interval", "300"))
+                self._ic_code_engine = ic_codeadd.IntercomCodeAdd(
+                    self.store, ktotam=self._ktotam, dry_run=dry, interval=iv)
+            except Exception as exc:  # noqa: BLE001
+                self.store.log("error", "intercom", f"движок кодов не запущен: {exc}")
+                return None
+        return self._ic_code_engine
+
+    def ic_code_state(self) -> dict[str, Any]:
+        counts = self.store.count_ic_deals() if hasattr(self.store, "count_ic_deals") else {}
+        if not INTERCOM_OK or not self.enabled:
+            return {"running": False, "dry_run": True, "interval": 300,
+                    "available": self.ktotam_available(), "counts": counts, "disabled": True}
+        eng = self._ic_code_engine
+        return {
+            "running": bool(eng and eng.is_running()),
+            "dry_run": self.store.get_setting("ic_code_autoadd_dry_run", "1") == "1",
+            "interval": int(self.store.get_setting("ic_code_autoadd_interval", "300")),
+            "available": self.ktotam_available(),
+            "halt": self.store.halt_info(),
+            "counts": counts,
+            "disabled": False,
+        }
+
+    def ic_code_run_once(self, live: bool = False, limit: int = 20) -> dict[str, Any]:
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
+        if not self.ktotam_available():
+            return {"ok": False, "error": "КТО-ТАМ не настроен (нет логина/пароля)"}
+        eng = self.ic_code_engine()
+        if not eng:
+            return {"ok": False, "error": "движок недоступен"}
+        eng.dry_run = not live
+        self.store.set_setting("ic_code_autoadd_dry_run", "0" if live else "1")
+        res = eng.run_once(limit=limit)
+        res["ok"] = True
+        return dict(res)
+
+    def ic_code_set(self, action: str, dry_run: bool | None = None,
+                    interval: int | None = None) -> dict[str, Any]:
+        if not self.is_enabled():
+            return {"ok": False, "error": "действие заблокировано: домофония выключена в теневом стеке"}
+        eng = self.ic_code_engine()
+        if not eng:
+            return {"ok": False, "error": "движок недоступен (проверьте КТО-ТАМ)"}
+        if dry_run is not None:
+            eng.dry_run = dry_run
+            self.store.set_setting("ic_code_autoadd_dry_run", "1" if dry_run else "0")
+        if interval is not None:
+            eng.interval = max(30, interval)
+            self.store.set_setting("ic_code_autoadd_interval", str(eng.interval))
+        if action == "start":
+            eng.start()
+        elif action == "stop":
+            eng.pause("через панель")
+        return self.ic_code_state()

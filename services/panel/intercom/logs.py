@@ -49,20 +49,21 @@ def http_get(host: str, path: str, user: str, pwd: str, timeout: float = 15.0) -
 _LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+<(\w+)\s*>\s*(.*)$")
 
 # Служебные записи — это НАШИ СОБСТВЕННЫЕ запросы к панели (CGI-опрос для
-# мониторинга). В логе жильцов они не нужны, поэтому скрываются.
+# мониторинга и чтение лога). В логе жильцов они не нужны, поэтому скрываются.
 _OWN_RE = re.compile(
-    r"^\s*Request:\s*/?(?:cgi-bin|webs|ISAPI)/", re.IGNORECASE)
+    r"^\s*Request:\s*/?(?:cgi-bin|webs|ISAPI|log0\.asp)", re.IGNORECASE)
 
 LOG_PATH = "/log0.asp"
 
 # Категории событий (по тексту). Порядок важен: SIP проверяется ПЕРВЫМ,
 # чтобы SIP-строки (в т.ч. «SIP registration failed») не попадали в error.
 CATEGORIES = [
-    ("sip", ("sip registration", "sip ", " sip", "invite", "register")),  # скрывается
+    ("sip", ("sip registration", "sip ", " sip", "invite", "register")),  # отдельная категория
     ("door", ("opening door", "door opened", "open door", "unlock",
-              "door opened by")),
+              "door opened by", "door button", "door open", "door opened")),
     ("call", ("call", "dial", "ring", "visit", "calling apartment")),
-    ("error", ("error", "fail", "warning", "denied", "invalid", "refuse")),
+    ("error", ("error", "fail", "warning", "denied", "invalid", "refuse",
+               "timeout", "unable")),
 ]
 
 
@@ -115,6 +116,57 @@ def read_device_log(dev: dict, skip_sip: bool = False,
                     skip_own: bool = True) -> list[dict[str, Any]]:
     user, pwd = creds(dev)
     return read_log(dev["host"], user, pwd, skip_sip=skip_sip, skip_own=skip_own)
+
+
+def read_panel_time(host: str, user: str, pwd: str) -> dict[str, Any]:
+    """Читает время панели (date_cgi): год..секунда, часовой пояс, NTP."""
+    st, body, _ = http_get(host, "/cgi-bin/date_cgi?action=get", user, pwd, timeout=15.0)
+    if st != 200 or not body:
+        return {"ok": False, "status": st}
+    out: dict[str, Any] = {"ok": True}
+    for key in ("year", "month", "day", "hour", "minute", "second", "timezone",
+                "ntpEnable", "ntpHost"):
+        m = re.search(rf"^{key}=(.+)$", body, re.M)
+        if m:
+            out[key] = m.group(1).strip()
+    return out
+
+
+# Индекс часового пояса Екатеринбурга (UTC+5) в CGI BEWARD.
+# ВАЖНО: значение `timezone` влияет только на режим NTP — панель синхронизирует
+# часы как UTC + смещение(timezone). При timezone=21 NTP выставляет московское
+# время (UTC+3) => -2ч от Екб; при timezone=25 — корректное Екб (UTC+5).
+# Ручная запись времени (action=set с hour/minute/...) сохраняет значения как есть,
+# независимо от timezone.
+PANEL_TZ_EKB = "25"
+
+
+def set_panel_time(host: str, user: str, pwd: str, *, year: int, month: int, day: int,
+                   hour: int, minute: int, second: int, timezone: str = PANEL_TZ_EKB,
+                   enable_ntp: bool = False) -> dict[str, Any]:
+    """Записывает время в панель (кнопка «Синхронизировать время»).
+
+    Формат: date_cgi?action=set&year=..&month=..&day=..&hour=..&minute=..&second=..
+    timezone по умолчанию — PANEL_TZ_EKB (Екатеринбург). Если enable_ntp=True,
+    после установки времени включается NTP (с прежним/дефолтным ntpHost) — тогда
+    часы держатся сами и не «уезжают». Прежние настройки NTP читаются заранее.
+    """
+    before = read_panel_time(host, user, pwd)
+    q = (f"/cgi-bin/date_cgi?action=set&year={year}&month={month}&day={day}"
+         f"&hour={hour}&minute={minute}&second={second}")
+    if timezone:
+        q += f"&timezone={timezone}"
+    st, body, _ = http_get(host, q, user, pwd, timeout=15.0)
+    text = (body or "").strip()
+    ok = st == 200 and "error" not in text.lower()
+    # Включаем NTP: либо по запросу (enable_ntp), либо если он был включён до записи.
+    want_ntp = bool(ok and (enable_ntp or str(before.get("ntpEnable", "")).lower() == "open"))
+    if want_ntp:
+        host_ntp = str(before.get("ntpHost", "")).strip() or "time.nist.gov"
+        ntp_q = f"/cgi-bin/date_cgi?action=set&ntpEnable=open&ntpHost={host_ntp}"
+        http_get(host, ntp_q, user, pwd, timeout=15.0)
+    return {"ok": ok, "status": st, "resp": text[:200], "timezone": timezone,
+            "ntp_enabled": want_ntp}
 
 
 def rows_to_txt(dev: dict, rows: list[dict[str, Any]]) -> str:

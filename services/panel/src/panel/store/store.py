@@ -504,6 +504,97 @@ class Store:
         self.db.commit()
         return cur.rowcount > 0
 
+    def prune_mifare_cards(self, keep_panel_ids: list[str]) -> int:
+        """Удаляет записи панелей, которых нет в keep_panel_ids (устаревшие адреса
+        после смены IP по DHCP сменили panel_id). Возвращает число удалённых."""
+        keep = [str(x) for x in (keep_panel_ids or []) if str(x)]
+        if not keep:
+            return 0
+        marks = ",".join("?" for _ in keep)
+        cur = self.db.execute(
+            f"DELETE FROM mifare_cards WHERE panel_id NOT IN ({marks})", tuple(keep))
+        self.db.commit()
+        return cur.rowcount or 0
+
+    # ---------- события домофонии (логи панелей Beward) ----------
+    def upsert_ic_events(self, events: list[dict[str, Any]]) -> int:
+        """Сохраняет события панелей, игнорируя дубли (panel_id, ts, text).
+
+        Возвращает число реально добавленных записей.
+        """
+        if not events:
+            return 0
+        before = self.db.execute("SELECT COUNT(*) FROM ic_events").fetchone()[0]
+        now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        self.db.executemany(
+            "INSERT OR IGNORE INTO ic_events"
+            "(panel_id,site,entrance,host,ts,level,category,text,loaded_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            [
+                (e.get("panel_id", ""), e.get("site", ""), e.get("entrance", ""), e.get("host", ""),
+                 str(e.get("ts", "")), e.get("level", ""), e.get("category", "other"),
+                 e.get("text", ""), now)
+                for e in events
+            ],
+        )
+        self.db.commit()
+        after = self.db.execute("SELECT COUNT(*) FROM ic_events").fetchone()[0]
+        return after - before
+
+    def list_ic_events(self, *, panel_id: str = "", category: str = "",
+                       site: str = "", entrance: str = "", date_from: str = "",
+                       date_to: str = "", query: str = "", ack: str = "",
+                       limit: int = 500) -> list[dict[str, Any]]:
+        """События с фильтрами (объект, подъезд, категория, период, поиск, подтверждение)."""
+        conds: list[str] = []
+        args: list[Any] = []
+        if panel_id:
+            conds.append("panel_id=?"); args.append(panel_id)
+        if site:
+            conds.append("site=?"); args.append(site)
+        if entrance:
+            conds.append("entrance=?"); args.append(entrance)
+        if category:
+            conds.append("category=?"); args.append(category)
+        if date_from:
+            conds.append("ts>=?"); args.append(date_from)
+        if date_to:
+            conds.append("ts<=?"); args.append(date_to)
+        if query:
+            conds.append("text LIKE ?"); args.append(f"%{query}%")
+        if ack == "no":
+            conds.append("COALESCE(ack,0)=0")
+        elif ack == "yes":
+            conds.append("COALESCE(ack,0)=1")
+        where = ("WHERE " + " AND ".join(conds)) if conds else ""
+        args.append(int(limit))
+        rows = self.db.execute(
+            f"SELECT * FROM ic_events {where} ORDER BY ts DESC LIMIT ?", tuple(args)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_ic_events(self) -> dict[str, int]:
+        """Число событий по категориям + всего (для KPI)."""
+        rows = self.db.execute(
+            "SELECT category, COUNT(*) n FROM ic_events GROUP BY category"
+        ).fetchall()
+        out = {r["category"]: r["n"] for r in rows}
+        out["total"] = sum(out.values())
+        return out
+
+    def ack_ic_events(self, ids: list[int], who: str = "") -> int:
+        """Подтверждает события по id."""
+        if not ids:
+            return 0
+        now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        marks = ",".join("?" for _ in ids)
+        cur = self.db.execute(
+            f"UPDATE ic_events SET ack=1, ack_by=?, ack_at=? WHERE id IN ({marks})",
+            (who, now, *ids),
+        )
+        self.db.commit()
+        return cur.rowcount or 0
+
     # ---------- заявки домофонии (автодобавление лиц) ----------
     def upsert_ic_deal(self, d: dict[str, Any]) -> None:
         """Сохраняет/обновляет заявку домофонии (не затирает итоговый статус)."""
@@ -575,10 +666,19 @@ class Store:
         self.db.commit()
 
     def ic_deal_flags(self, deal_id: int) -> dict[str, int]:
-        row = self.db.execute("SELECT moved_won, face_added FROM ic_deals WHERE deal_id=?", (deal_id,)).fetchone()
+        try:
+            row = self.db.execute(
+                "SELECT moved_won, face_added, code_sent FROM ic_deals WHERE deal_id=?",
+                (deal_id,),
+            ).fetchone()
+        except Exception:
+            row = self.db.execute(
+                "SELECT moved_won, face_added FROM ic_deals WHERE deal_id=?", (deal_id,)
+            ).fetchone()
         return {
             "moved_won": int(row["moved_won"] or 0) if row else 0,
             "face_added": int(row["face_added"] or 0) if row else 0,
+            "code_sent": (int(row["code_sent"] or 0) if row and "code_sent" in row.keys() else 0),
         }
 
     def set_ic_deal_status(self, deal_id: int, status: str) -> None:
@@ -591,7 +691,8 @@ class Store:
         self.db.commit()
 
     def set_ic_deal_processed(
-        self, deal_id: int, status: str, moved_won: bool | None = None, face_added: bool | None = None
+        self, deal_id: int, status: str, moved_won: bool | None = None,
+        face_added: bool | None = None, code_sent: bool | None = None,
     ) -> None:
         sets = ["status=?", "queued=0"]
         vals: list[Any] = [status]
@@ -601,6 +702,9 @@ class Store:
         if face_added is not None:
             sets.append("face_added=?")
             vals.append(1 if face_added else 0)
+        if code_sent is not None:
+            sets.append("code_sent=?")
+            vals.append(1 if code_sent else 0)
         vals.append(deal_id)
         cur = self.db.execute(f"UPDATE ic_deals SET {', '.join(sets)} WHERE deal_id=?", tuple(vals))
         if cur.rowcount == 0:

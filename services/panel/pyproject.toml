@@ -1,6 +1,6 @@
 [project]
 name = "panel"
-version = "1.7"
+version = "1.9"
 description = "Единая панель управления (One Dashboard): веб-интерфейс, вход, роли, аудит, интеграция с парковками, видеонаблюдением и домофонией"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -12,6 +12,8 @@ dependencies = [
     "python-multipart>=0.0.18",
     "parking",
     "video-access",
+    # Сгенерированный клиент шлюза (B24_TRANSPORT=gateway); ему нужны httpx и attrs.
+    "bitrix-gateway",
     "httpx>=0.23.1,<0.29.0",
     "attrs>=22.2.0",
 ]
@@ -19,6 +21,7 @@ dependencies = [
 [tool.uv.sources]
 parking = { path = "../../clients/python/parking" }
 video-access = { path = "../../clients/python/video_access" }
+bitrix-gateway = { path = "../../clients/python/bitrix_gateway" }
 
 [dependency-groups]
 dev = [
@@ -66,11 +69,11 @@ strict = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["panel.auth", "panel.jsonlog", "panel.intercom_service", "intercom.*", "devices", "client", "logs", "faces", "autoadd", "b24_client"]
+module = ["panel.auth", "panel.jsonlog", "panel.intercom_service", "intercom.*", "devices", "client", "logs", "faces", "autoadd", "b24_client", "b24_gateway"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-module = ["parking_client.*", "video_access.*"]
+module = ["parking_client.*", "video_access.*", "bitrix_gateway.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

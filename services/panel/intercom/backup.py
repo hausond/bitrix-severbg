@@ -118,7 +118,7 @@ def make_backup(out_dir: str | None = None, import_dir: str | None = None) -> di
         entry: dict[str, Any] = {
             "panel_id": pid, "site": d.get("site", ""), "entrance": d.get("entrance", ""),
             "host": d.get("host", ""), "ok": False, "error": "",
-            "config": {}, "mifare": [], "mifare_count": 0, "srvcodes": {}, "faces_count": 0,
+            "config": {}, "mifare": [], "mifare_ok": False, "mifare_count": 0, "srvcodes": {}, "faces_count": 0,
         }
         try:
             entry["config"] = panel_config(d["host"], user, pwd)
@@ -128,10 +128,11 @@ def make_backup(out_dir: str | None = None, import_dir: str | None = None) -> di
                 entry["srvcodes"] = {k: _mask(k, v) for k, v in _parse_kv(body).items()}
             # метки Mifare
             if ic_mifare is not None:
-                cards = ic_mifare.list_cards(d["host"], user, pwd)
+                cards_ok, cards = ic_mifare.list_cards_checked(d["host"], user, pwd)
+                entry["mifare_ok"] = cards_ok
                 entry["mifare"] = cards
                 entry["mifare_count"] = len(cards)
-                if cards:
+                if cards_ok and cards:
                     csv_bytes = _mifare_cards_csv(cards)
                     fname = f"mifare-{pid}-{stamp}.csv"
                     with open(os.path.join(import_dir, fname), "wb") as fh:

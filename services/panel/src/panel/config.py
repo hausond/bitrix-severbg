@@ -83,7 +83,6 @@ class Settings(BaseSettings):
 
     # Каталоги домофонии
     intercom_enabled: bool = Field(default=False, alias="INTERCOM_ENABLED")
-    intercom_photos_dir: Path = Field(default=SERVICE_ROOT / "intercom-photos", alias="PANEL_INTERCOM_PHOTOS_DIR")
     intercom_logs_dir: Path = Field(default=SERVICE_ROOT / "intercom-logs", alias="PANEL_INTERCOM_LOGS_DIR")
 
     log_level: str = Field(default="info", alias="PANEL_LOG_LEVEL")

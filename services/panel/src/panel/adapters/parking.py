@@ -185,6 +185,25 @@ class ParkingAdapter:
         """Читает все заявки воронки в историю (кнопка «Прочитать старые заявки»)."""
         return dict(self._request("POST", "/v1/autosync/reads", "read_all_deals"))
 
+    # ---------- Обратная сверка (камера ↔ заявки) ----------
+    def get_reconcile(self) -> dict[str, Any]:
+        return dict(self._request("GET", "/v1/reconcile", "get_reconcile"))
+
+    def run_reconcile(
+        self, days: int | None = None, camera_id: str | None = None, idempotency_key: str | None = None
+    ) -> dict[str, Any]:
+        """Запускает обратную сверку (только отчёт; камеры не меняются)."""
+        key = idempotency_key or f"panel:reconcile:run:{uuid.uuid4().hex}"
+        body: dict[str, Any] = {}
+        if days is not None:
+            body["days"] = days
+        if camera_id:
+            body["camera_id"] = camera_id
+        return dict(self._request("POST", "/v1/reconcile", "run_reconcile", json_body=body, idempotency_key=key))
+
+    def set_reconcile_days(self, days: int) -> dict[str, Any]:
+        return dict(self._request("POST", "/v1/reconcile-set", "set_reconcile_days", json_body={"days": days}))
+
     # ---------- Ручные операции с номерами ----------
     def apply_plate_op(
         self,

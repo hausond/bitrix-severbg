@@ -1,7 +1,7 @@
 # bitrix-gateway
 
-Единственный шлюз к порталу Битрикс24 для сервисов `video-access` и `parking` (контракт —
-`api/bitrix-gateway.v1.yaml`, решения — `docs/architecture.md`, раздел 3.1). Вебхук портала есть только у шлюза.
+Единственный шлюз к порталу Битрикс24 для сервисов `video-access`, `parking` и домофонии панели (вызывающий `panel`)
+(контракт — `api/bitrix-gateway.v1.yaml`, решения — `docs/architecture.md`, раздел 3.1). Вебхук портала есть только у шлюза.
 
 Что делает шлюз:
 
@@ -54,7 +54,7 @@ docker build -f services/bitrix-gateway/Dockerfile -t bitrix-gateway .
 | Переменная | По умолчанию | Что |
 |---|---|---|
 | `BITRIX_GW_WEBHOOK_URL` | — (обязательна) | входящий вебхук (права `crm`, `user_basic`) — **секрет** |
-| `BITRIX_GW_TOKEN_<CALLER>` | — (хотя бы один) | токен вызывающего: `VIDEO_ACCESS` → `video-access`, `PARKING` → `parking` — **секрет** |
+| `BITRIX_GW_TOKEN_<CALLER>` | — (хотя бы один) | токен вызывающего: `VIDEO_ACCESS` → `video-access`, `PARKING` → `parking`, `PANEL` → `panel` (домофония) — **секрет** |
 | `BITRIX_GW_ADDR` | `127.0.0.1:8083` | адрес HTTP API (в образе — `0.0.0.0:8080`, `ENV` в Dockerfile) |
 | `BITRIX_GW_DB_PATH` | `/data/bitrix-gateway.db` | база шлюза (каталог создаётся) |
 | `BITRIX_GW_POLICY_FILE` | `/etc/bitrix-gateway/policy.yaml` | файл политик |
@@ -103,6 +103,12 @@ docker build -f services/bitrix-gateway/Dockerfile -t bitrix-gateway .
 Для `video-access` (`policy.example.yaml`): воронка 5, стадии `C5:UC_10SFAP` и `C5:FINAL_INVOICE`,
 пример отправителя `УК Северный берег <sender@example.com>` (настоящий адрес задаётся в локальном `policy.yaml`),
 ответственный 89 (как `service.mail_*` в `config.yaml` video-access), запись выключена.
+
+Для `panel` (домофония): воронки 7 («ДОМОФОНИЯ-регистрация») и 3 («ДОМОФОНИЯ БЕСПЛ.»), целевые стадии
+`C7:WON`/`C3:WON`, эндпоинты чтения заявок, контакта, товарных позиций и файла поля сделки (фото жильца),
+`updateDealStage` и `sendDealEmail`; отправитель письма с кодом активации — как у video-access, запись выключена.
+С 10.8b домофония панели ходит через шлюз при `B24_TRANSPORT=gateway` (`PANEL_BITRIX_GW_TOKEN`,
+`BITRIX_GW_TOKEN_PANEL`); вынос домофонии в отдельный сервис `intercom` — будущий шаг.
 
 ## Запись и идемпотентность
 

@@ -24,6 +24,7 @@ from panel.api.routes import router
 from panel.auth import AuthManager
 from panel.config import ConfigError, Settings, load_settings
 from panel.intercom_service import IntercomService
+from panel.intercom_service import check_transport as check_intercom_transport
 from panel.jsonlog import log_event, setup_logging
 from panel.store import Store
 
@@ -89,6 +90,13 @@ def check_startup(settings: Settings) -> list[str]:
     errs.extend(v_errs)
     for w in v_warns:
         log_event("WARN", w, subsystem="config")
+    # Транспорт домофонии проверяем, только когда она включена: в теневом стеке
+    # панель в Битрикс24 не ходит, и отсутствие токена шлюза — не ошибка старта.
+    if settings.intercom_enabled:
+        i_errs, i_warns = check_intercom_transport(probe=False)
+        errs.extend(i_errs)
+        for w in i_warns:
+            log_event("WARN", w, subsystem="config")
     return errs
 
 

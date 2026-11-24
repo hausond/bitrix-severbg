@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -399,7 +400,8 @@ def intercom_faces_report(
     headers = {"Content-Type": "text/html; charset=utf-8"}
     if download == "1":
         ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        headers["Content-Disposition"] = f'attachment; filename="faces-{id}-{ts}.html"'
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", id)[:40]
+        headers["Content-Disposition"] = f'attachment; filename="faces-{safe_id}-{ts}.html"'
     return Response(content=html, media_type="text/html", headers=headers)
 
 
@@ -509,8 +511,161 @@ def intercom_ic_set(
 
 
 # ===========================================================================
+# ПРОВЕДЕНИЕ ЗАЯВОК ПО КОДАМ КТО-ТАМ (движок codeadd, теневой/боевой)
+# ===========================================================================
+@router.get("/api/v1/intercom/ic-code-state")
+def intercom_ic_code_state(
+    _: Annotated[UserSession, Depends(require_operator)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+) -> dict[str, Any]:
+    return intercom.ic_code_state()
+
+
+@router.post("/api/v1/intercom/ic-code-run")
+def intercom_ic_code_run(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    live: str = "0",
+    limit: int = 20,
+) -> dict[str, Any]:
+    return intercom.ic_code_run_once(live=live == "1", limit=limit)
+
+
+@router.post("/api/v1/intercom/ic-code-set")
+def intercom_ic_code_set(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    action: str = "state",
+    dry_run: str | None = None,
+    interval: int | None = None,
+) -> dict[str, Any]:
+    dry_bool = dry_run == "1" if dry_run is not None else None
+    return intercom.ic_code_set(action=action, dry_run=dry_bool, interval=interval)
+
+
+# ===========================================================================
 # ПОСТОЯННЫЙ МОНИТОРИНГ ПАНЕЛЕЙ (фоновая проверка всех устройств)
 # ===========================================================================
+@router.post("/api/v1/intercom/mifare/poll-set")
+def intercom_mifare_poll_set(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    on: str | None = None,
+    interval: int | None = None,
+) -> dict[str, Any]:
+    """Автосбор меток Mifare: включение/выключение и интервал (в составе монитора панелей)."""
+    on_bool = (on == "1") if on is not None else None
+    return intercom.mifare_poll_set(on=on_bool, interval=interval)
+
+
+# ===========================================================================
+# СОБЫТИЯ ДОМОФОНИИ (сводная лента логов со всех панелей)
+# ===========================================================================
+@router.get("/api/v1/intercom/events")
+def intercom_events(
+    _: Annotated[UserSession, Depends(require_operator)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    panel_id: str = "",
+    site: str = "",
+    entrance: str = "",
+    category: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    query: str = "",
+    ack: str = "",
+    limit: int = 500,
+) -> dict[str, Any]:
+    """События домофонии с фильтрами (объект, подъезд, категория, период, поиск) + KPI."""
+    return intercom.events_list(panel_id=panel_id, site=site, entrance=entrance,
+                                category=category, date_from=date_from, date_to=date_to,
+                                query=query, ack=ack, limit=limit)
+
+
+@router.post("/api/v1/intercom/events/collect")
+def intercom_events_collect(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    id: str = "",
+) -> dict[str, Any]:
+    """Собирает логи панелей (одной или всех) и сохраняет события в БД."""
+    return intercom.events_collect(dev_id=id)
+
+
+@router.get("/api/v1/intercom/events/export")
+def intercom_events_export(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    panel_id: str = "",
+    site: str = "",
+    entrance: str = "",
+    category: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    query: str = "",
+    ack: str = "",
+) -> Response:
+    """Выгрузка событий в CSV с учётом фильтров."""
+    csv = intercom.events_csv(panel_id=panel_id, site=site, entrance=entrance,
+                              category=category, date_from=date_from, date_to=date_to,
+                              query=query, ack=ack)
+    return Response(content="\ufeff" + csv, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=intercom_events.csv"})
+
+
+@router.post("/api/v1/intercom/events/ack")
+def intercom_events_ack(
+    session: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    ids: list[int],
+) -> dict[str, Any]:
+    """Подтверждает выбранные события."""
+    return intercom.events_ack(ids, who=session.user_login)
+
+
+@router.post("/api/v1/intercom/events/poll-set")
+def intercom_events_poll_set(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    on: str | None = None,
+    interval: int | None = None,
+) -> dict[str, Any]:
+    """Автосбор событий домофонии: включение/выключение и интервал (в составе монитора панелей)."""
+    on_bool = (on == "1") if on is not None else None
+    return intercom.events_poll_set(on=on_bool, interval=interval)
+
+
+# ===========================================================================
+# ВРЕМЯ ПАНЕЛЕЙ (диагностика расхождения и синхронизация)
+# ===========================================================================
+@router.get("/api/v1/intercom/panels-time")
+def intercom_panels_time(
+    _: Annotated[UserSession, Depends(require_operator)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    id: str = "",
+) -> dict[str, Any]:
+    """Время панелей и расхождение с нашим (Екб). id= — одна панель."""
+    return intercom.panels_time(dev_id=id)
+
+
+@router.post("/api/v1/intercom/panels-time/sync")
+def intercom_panels_time_sync(
+    session: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    req: Request,
+    store: Annotated[Store, Depends(store_dep)],
+    id: str = "",
+) -> dict[str, Any]:
+    """Устанавливает на панелях наше текущее время (Екб). id= — одна панель."""
+    res = intercom.panels_time_sync(dev_id=id)
+    store.add_audit(
+        session.user_login, session.role, get_client_ip(req),
+        "panels_time_sync", resource_id=(id or "all"),
+        details=f"успешно {res.get('done')} из {int(res.get('done', 0)) + int(res.get('fail', 0))}",
+        request_id=get_current_request_id(),
+    )
+    return res
+
+
 @router.get("/api/v1/intercom/monitor")
 def intercom_monitor_status(
     _: Annotated[UserSession, Depends(require_operator)],

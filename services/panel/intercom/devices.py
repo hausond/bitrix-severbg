@@ -103,9 +103,6 @@ def load_devices() -> list[dict]:
     return [d for h, d in merged.items() if h]
 
 
-DEVICES: list[dict] = load_devices()
-
-
 def device_id(d: dict) -> str:
     """Стабильный id устройства: host без точек."""
     host = d.get("host", "")

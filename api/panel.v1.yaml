@@ -34,6 +34,8 @@ tags:
     description: Управление движком автодобавления номеров из воронки 1 CRM Битрикс24
   - name: Parking Backups
     description: Резервное копирование номеров, восстановление и генерация CSV-шаблонов
+  - name: Parking Reconcile
+    description: Обратная сверка — что должно быть в камерах (по заявкам CRM) ↔ что реально есть
   - name: Video
     description: Интеграция с сервисом видеонаблюдения IPEYE (воронка 5)
   - name: Intercom
@@ -666,6 +668,10 @@ paths:
                     deal_id:
                       type: integer
                       example: 8671
+                    created_at:
+                      type: integer
+                      description: Дата подачи заявки — время создания сделки в Битрикс24 (unix, с; 0 — неизвестна).
+                      example: 1750000000
                     stage:
                       type: string
                       example: "C1:NEW"
@@ -696,6 +702,75 @@ paths:
                   type: object
         '401':
           $ref: '#/components/responses/Unauthorized'
+
+  /parking/reconcile:
+    get:
+      tags: [Parking Reconcile]
+      summary: Настройки и последний отчёт обратной сверки
+      responses:
+        '200':
+          description: Окно сверки и последний отчёт (или пусто, если сверок не было)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Parking Reconcile]
+      summary: Выполнить обратную сверку сейчас
+      description: Требует роль admin. Только читает камеры и заявки, ничего не меняет (теневой режим).
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            example: 30
+        - name: camera_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Итог сверки с расхождениями
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /parking/reconcile-set:
+    post:
+      tags: [Parking Reconcile]
+      summary: Задать окно сверки в днях
+      description: Требует роль admin.
+      parameters:
+        - name: days
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            example: 30
+      responses:
+        '200':
+          description: Состояние сверки после изменения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /parking/autosync:
     get:
@@ -5811,6 +5886,71 @@ components:
           example: "start"
         state:
           $ref: '#/components/schemas/AutosyncState'
+
+    ReconcileFinding:
+      type: object
+      required: [kind, camera_id, plate, detail]
+      properties:
+        kind:
+          type: string
+          enum: [missing, extra, stale_owner, color]
+          description: |
+            `missing` — в заявке есть, в камере нет; `extra` — в камере есть, в свежих заявках нет;
+            `stale_owner` — ФИО/телефон не совпадают; `color` — цвет не «Прочее».
+        camera_id:
+          type: string
+        plate:
+          type: string
+        deal_id:
+          type: integer
+          nullable: true
+        place:
+          type: string
+        detail:
+          type: string
+
+    ReconcileResult:
+      type: object
+      required: [ts, days, cameras_ok, cameras_err, missing, extra, stale_owner, color, total, error, items]
+      properties:
+        ts:
+          type: integer
+          description: Когда выполнен прогон (unix, с).
+        days:
+          type: integer
+        cameras_ok:
+          type: integer
+        cameras_err:
+          type: integer
+        missing:
+          type: integer
+        extra:
+          type: integer
+        stale_owner:
+          type: integer
+        color:
+          type: integer
+        total:
+          type: integer
+        error:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconcileFinding'
+
+    ReconcileState:
+      type: object
+      required: [days]
+      properties:
+        days:
+          type: integer
+          example: 30
+        last:
+          allOf:
+            - $ref: '#/components/schemas/ReconcileResult'
+          nullable: true
+          description: Последний прогон с расхождениями; сверок ещё не было — пусто.
 
     BackupState:
       type: object

@@ -3,9 +3,9 @@
 """
 b24_client.py — клиент REST API Битрикс24 (облако) для домофонии, только stdlib.
 
-Копия прямого клиента прежних парковок (scripts/b24_client.py) без выбора транспорта:
-домофония пока ходит в портал по своему вебхуку (B24_WEBHOOK_URL в services/panel/.env);
-перевод на bitrix-gateway — отдельный шаг (README панели).
+Прямой клиент домофонии (в стиле прежних парковок). Транспорт выбирает make_client():
+B24_TRANSPORT=direct (по умолчанию) — этот клиент по своему вебхуку; B24_TRANSPORT=gateway —
+B24GatewayClient поверх clients/python/bitrix_gateway (bitrix-gateway).
 
 Вебхук берётся из переменной окружения B24_WEBHOOK_URL или из файла .env
 (строка B24_WEBHOOK_URL=...). Вебхук — секрет: не логируется и не печатается
@@ -269,10 +269,10 @@ class B24Client:
         return self.call("crm.contact.get", {"id": contact_id})
 
     def contact_info(self, contact_id: int) -> dict:
-        """ФИО и телефон контакта по его id.
+        """ФИО, телефон и email контакта по его id.
 
-        ФИО = «Фамилия Имя Отчество» (регистр нормализуется), телефон — первый
-        из мультиполя PHONE.
+        ФИО = «Фамилия Имя Отчество» (регистр нормализуется), телефон/email — первый
+        из соответствующих мультиполей.
         """
         c = self.get_contact(contact_id)
         ct = (c.get("result", {}) or {}) if isinstance(c, dict) else {}
@@ -283,7 +283,12 @@ class B24Client:
             if isinstance(p, dict) and p.get("VALUE"):
                 phone = str(p["VALUE"]).strip()
                 break
-        return {"fio": fio, "phone": phone, "contact_id": contact_id}
+        email = ""
+        for p in (ct.get("EMAIL") or []):
+            if isinstance(p, dict) and p.get("VALUE"):
+                email = str(p["VALUE"]).strip()
+                break
+        return {"fio": fio, "phone": phone, "email": email, "contact_id": contact_id}
 
     def deal_contact(self, deal_id: int) -> dict:
         """ФИО и телефон контакта, привязанного к сделке (contactId из сделки)."""
@@ -291,8 +296,48 @@ class B24Client:
         item = (d.get("result", {}) or {}).get("item", {}) or {}
         cid = _contact_id(item)
         if not cid:
-            return {"fio": "", "phone": "", "contact_id": None}
+            return {"fio": "", "phone": "", "email": "", "contact_id": None}
         return self.contact_info(cid)
+
+    def deal_product_rows(self, deal_id: int) -> list[dict]:
+        """Товарные позиции сделки: [{"productName", "price", "quantity"}].
+
+        Общий интерфейс с B24GatewayClient.deal_product_rows; ошибки портала/сети — B24Error.
+        """
+        res = self.call("crm.item.productrow.list",
+                        {"filter": {"=ownerType": "D", "=ownerId": deal_id}})
+        if res.get("error") or res.get("_conn_error") or res.get("_http"):
+            raise B24Error(
+                str(res.get("error") or res.get("_conn_error") or f"HTTP {res.get('_http')}"))
+        result = res.get("result", {}) or {}
+        rows = result.get("productRows") or result.get("items") or []
+        return [{"productName": str(r.get("productName") or "").strip(),
+                 "price": r.get("price"), "quantity": r.get("quantity")}
+                for r in rows]
+
+    def fetch_file(self, deal_id: int, field: str, field_value: Any) -> tuple[bytes, str]:
+        """Байты файла из поля-файла сделки и имя для сохранения.
+
+        field_value — значение поля сделки (список файлов с подписанным urlMachine/url).
+        Общий интерфейс с B24GatewayClient.fetch_file; ошибка — B24Error.
+        """
+        if not field_value:
+            raise B24Error(f"поле {field} пусто")
+        f = field_value[0] if isinstance(field_value, list) else field_value
+        if not isinstance(f, dict):
+            raise B24Error(f"поле {field}: ожидается файл")
+        url = f.get("urlMachine") or f.get("url") or ""
+        name = str(f.get("id") or "file")
+        if not url:
+            raise B24Error(f"поле {field}: нет ссылки на файл")
+        import urllib.request  # noqa: PLC0415
+
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "parking-integration"})
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                return resp.read(20_000_000), name
+        except (URLError, OSError, TimeoutError) as exc:
+            raise B24Error(f"файл не скачан: {exc}") from None
 
     # ---------- запись (нужны расширенные права вебхука) ----------
     def update_deal_stage(self, deal_id: int, stage: str, verify_idempotent: bool = True,
@@ -353,6 +398,82 @@ class B24Client:
         return self.call("crm.timeline.comment.add", {
             "fields": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal", "COMMENT": text},
         })
+
+    def add_email_activity(self, deal_id: int, subject: str, body: str, to: str = "",
+                           from_: str = "", contact_id: int | None = None,
+                           attempt: int = 1) -> dict:
+        """Добавляет письмо (email-активность) в таймлайн сделки.
+
+        crm.activity.add с TYPE_ID=4 (письмо), PROVIDER_ID=CRM_EMAIL —
+        как отправленные вручную письма домофонии. Возвращает ответ портала.
+
+        contact_id и attempt — общий интерфейс с B24GatewayClient.add_email_activity
+        (шлюзу нужен получатель и номер попытки для ключа идемпотентности); прямой
+        клиент адрес берёт из to, а эти параметры не использует.
+        """
+        fields: dict = {
+            "OWNER_TYPE_ID": 2,        # сделка
+            "OWNER_ID": deal_id,
+            "TYPE_ID": 4,              # письмо
+            "PROVIDER_ID": "CRM_EMAIL",
+            "SUBJECT": subject,
+            "DESCRIPTION": body,
+            "DESCRIPTION_TYPE": 3,     # HTML
+            "DIRECTION": 2,            # исходящее
+            "COMPLETED": "Y",
+        }
+        if to:
+            fields["SETTINGS"] = {"EMAIL": {"TO": [{"VALUE": to}]}}
+        if from_:
+            fields["SETTINGS"] = {**(fields.get("SETTINGS") or {}),
+                                  "EMAIL": {**((fields.get("SETTINGS") or {}).get("EMAIL") or {}),
+                                            "FROM": from_}}
+        return self.call("crm.activity.add", {"fields": fields})
+
+
+# ---------- выбор транспорта: напрямую или через bitrix-gateway ----------
+ENV_TRANSPORT = "B24_TRANSPORT"
+TRANSPORTS = ("direct", "gateway")
+
+
+def transport() -> str:
+    """B24_TRANSPORT: direct (по умолчанию) или gateway."""
+    value = os.environ.get(ENV_TRANSPORT, "").strip().lower() or "direct"
+    if value not in TRANSPORTS:
+        raise ValueError(f"{ENV_TRANSPORT}: ожидается direct или gateway")
+    return value
+
+
+def make_client(env_path: str | None = None) -> Any:
+    """Клиент домофонии для текущего транспорта.
+
+    direct — B24Client с вебхуком (B24_WEBHOOK_URL); gateway — B24GatewayClient
+    (clients/python/bitrix_gateway). Интерфейс у обоих один: list_deal_items,
+    get_deal, contact_info, update_deal_stage, add_email_activity, deal_product_rows.
+    """
+    if transport() == "gateway":
+        from b24_gateway import shared_client  # noqa: E402
+        return shared_client()
+    return B24Client(load_webhook(env_path))
+
+
+def check_transport(probe: bool = True) -> tuple[list[str], list[str]]:
+    """(ошибки, предупреждения) настройки транспорта — для проверки при старте.
+
+    В режиме gateway проверяются адрес, токен и зависимости клиента, а при probe=True —
+    что шлюз принимает токен панели (одно чтение справочника воронок); недоступный
+    шлюз — предупреждение. В прямом режиме настройка не проверяется: без вебхука
+    домофония всё равно заперта теневым стеком (INTERCOM_ENABLED=false).
+    """
+    try:
+        mode = transport()
+    except ValueError as exc:
+        return [str(exc)], []
+    if mode == "direct":
+        return [], []
+    from b24_gateway import check_config  # noqa: E402
+
+    return check_config(probe=probe)
 
 
 def main() -> None:

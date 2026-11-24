@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -39,7 +40,9 @@ OP_IMPORT = "3"
 # Поля одной метки в ответе action=list.
 CARD_FIELDS = ["Key", "Type", "ProtectedMode", "CipherIndex", "Code", "Sector",
                "Apartment", "Owner", "AutoPersonalize", "Service", "Index"]
-MAX_CARDS = 177  # панель отдаёт до 177 меток
+# Верхняя граница на всякий случай (панель отдаёт переменное число меток,
+# ранее жёстко читались только Key1..177 — из-за этого счёт «залипал» на 177).
+MAX_CARDS = 2048
 
 
 def _basic(user: str, pwd: str) -> str:
@@ -74,27 +77,52 @@ def read_settings(host: str, user: str, pwd: str) -> dict[str, str]:
     return out
 
 
-def list_cards(host: str, user: str, pwd: str) -> list[dict[str, Any]]:
-    """Список меток панели (только непустые: с UID или Apartment)."""
+def list_cards_checked(host: str, user: str, pwd: str) -> tuple[bool, list[dict[str, Any]]]:
+    """Список меток панели с признаком успеха: (ok, cards).
+
+    ok=False — панель не ответила (нет сети, 401, таймаут): это НЕ значит «меток нет».
+    Разделяет «пусто» и «ошибка чтения» — вызывающий не должен затирать сохранённый
+    резерв ключей пустым списком при недоступной панели.
+    """
     st, raw = _get(host, f"{MIFARE_CGI}?action=list", user, pwd)
     if st != 200:
-        return []
+        return False, []
     kv: dict[str, str] = {}
+    max_n = 0
     for line in raw.decode("utf-8", "replace").replace("\r", "\n").split("\n"):
         line = line.strip()
         if "=" in line:
             k, _, v = line.partition("=")
-            kv[k.strip()] = v.strip()
+            k = k.strip()
+            kv[k] = v.strip()
+            m = re.fullmatch(r"Key(\d+)", k)
+            if m:
+                max_n = max(max_n, int(m.group(1)))
+    # Реальное число блоков — по данным панели (раньше был жёсткий предел 177,
+    # из-за чего счёт обрезался). MAX_CARDS — только верхняя страховка.
+    upper = min(max_n, MAX_CARDS)
     cards: list[dict[str, Any]] = []
-    for i in range(1, MAX_CARDS + 1):
+    for i in range(1, upper + 1):
         key = kv.get(f"Key{i}", "")
         apt = kv.get(f"Apartment{i}", "0")
-        if not key and apt in ("", "0"):
+        code = kv.get(f"Code{i}", "00000000")
+        cipher = kv.get(f"CipherIndex{i}", "0")
+        # метка непустая, если есть ключ (UID), квартира, код или свой шифр
+        if not key and apt in ("", "0") and code in ("", "00000000") and cipher in ("", "0"):
             continue
         item = {f.lower(): kv.get(f"{f}{i}", "") for f in CARD_FIELDS}
         item["index"] = kv.get(f"Index{i}", str(i))
         cards.append(item)
-    return cards
+    return True, cards
+
+
+def list_cards(host: str, user: str, pwd: str) -> list[dict[str, Any]]:
+    """Список меток панели (только непустые). Ошибка чтения — пустой список.
+
+    Для случаев, где нужно отличить «меток нет» от «панель недоступна», есть
+    list_cards_checked().
+    """
+    return list_cards_checked(host, user, pwd)[1]
 
 
 def _multi(fields: dict[str, str], filename: str = "", file_bytes: bytes = b"",
@@ -179,18 +207,22 @@ def scan_status(host: str, user: str, pwd: str) -> dict[str, Any]:
 
 
 def read_for_devices(devs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Читает метки со всех панелей (или указанных)."""
+    """Читает метки со всех панелей (или указанных).
+
+    ok=True только если панель ответила; при недоступной панели ok=False и cards
+    пусты — сохранённый резерв ключей затирать нельзя.
+    """
     result = []
     for dev in (devs if devs is not None else all_devices()):
         user, pwd = creds(dev)
-        cards = list_cards(dev["host"], user, pwd)
+        ok, cards = list_cards_checked(dev["host"], user, pwd)
         result.append({
             "id": dev.get("id"),
             "site": dev.get("site"),
             "entrance": dev.get("entrance"),
             "host": dev.get("host"),
-            "ok": True,
-            "count": len(cards),
+            "ok": ok,
+            "count": len(cards) if ok else 0,
             "cards": cards,
         })
     return result
@@ -202,7 +234,8 @@ def read_one(dev_id: str) -> dict[str, Any]:
     if not dev:
         return {"ok": False, "error": "панель не найдена", "cards": []}
     user, pwd = creds(dev)
-    cards = list_cards(dev["host"], user, pwd)
-    return {"ok": True, "id": dev.get("id"), "site": dev.get("site"),
+    ok, cards = list_cards_checked(dev["host"], user, pwd)
+    return {"ok": ok, "id": dev.get("id"), "site": dev.get("site"),
             "entrance": dev.get("entrance"), "host": dev.get("host"),
-            "count": len(cards), "cards": cards}
+            "count": len(cards) if ok else 0, "cards": cards,
+            "error": "" if ok else "панель не ответила на чтение меток"}

@@ -19,6 +19,7 @@ WORKDIR /workspace
 # Клиенты и сервис сохраняют структуру монорепозитория для путей ../../clients/python/...
 COPY clients/python/parking /workspace/clients/python/parking
 COPY clients/python/video_access /workspace/clients/python/video_access
+COPY clients/python/bitrix_gateway /workspace/clients/python/bitrix_gateway
 COPY services/panel/pyproject.toml services/panel/uv.lock services/panel/README.md services/panel/CHANGELOG.md /workspace/services/panel/
 
 WORKDIR /workspace/services/panel
@@ -38,6 +39,7 @@ ARG BUILD_DATE=
 ENV PATH=/app/.venv/bin:$PATH PYTHONPATH=/app/src:/app/intercom PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     PANEL_HOST=0.0.0.0 PANEL_PORT=8080 PANEL_DATA_DIR=/data \
     PANEL_DB_PATH=/data/panel.db PANEL_INTERCOM_LOGS_DIR=/intercom-logs \
+    INTERCOM_BACKUP_DIR=/intercom-backups INTERCOM_IMPORT_DIR=/intercom-import \
     PANEL_BUILD_VERSION=${BUILD_VERSION} PANEL_BUILD_DATE=${BUILD_DATE}
 
 COPY --from=builder /app/.venv /app/.venv
@@ -45,11 +47,11 @@ COPY --from=builder /workspace/services/panel/src /app/src
 COPY --from=builder /workspace/services/panel/intercom /app/intercom
 COPY --from=builder /workspace/services/panel/pyproject.toml /workspace/services/panel/README.md /workspace/services/panel/CHANGELOG.md ./
 
-RUN mkdir -p /data /intercom-logs && \
-    chown -R panel:panel /app /data /intercom-logs
+RUN mkdir -p /data /intercom-logs /intercom-backups /intercom-import && \
+    chown -R panel:panel /app /data /intercom-logs /intercom-backups /intercom-import
 
 USER panel
-VOLUME ["/data", "/intercom-logs"]
+VOLUME ["/data", "/intercom-logs", "/intercom-backups", "/intercom-import"]
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

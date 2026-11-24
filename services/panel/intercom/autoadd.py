@@ -211,23 +211,21 @@ class IntercomAutoAdd:
 
     # --- Битрикс ---
     def _client(self):
-        from b24_client import B24Client, load_webhook  # noqa: E402
+        from b24_client import make_client  # noqa: E402
         env = os.path.abspath(os.path.join(HERE, "..", ".env"))
-        return B24Client(load_webhook(env))
+        return make_client(env)
 
     def read_deals(self, categories: list[int], stages: list[str] | None,
                    limit: int) -> list[dict]:
         cli = self._client()
         out: list[dict] = []
         for cat in categories:
-            filter_: dict = {"categoryId": cat}
-            if stages:
-                filter_["@stageId"] = stages
-            res = cli.call("crm.item.list", {
-                "entityTypeId": 2, "select": ["*"], "filter": filter_,
-                "order": {"id": "DESC"}, "useOriginalUfNames": "Y",
-            })
-            items = (res.get("result", {}) or {}).get("items", []) or []
+            try:
+                items = cli.list_deal_items(cat, stages, 0)
+            except Exception as exc:  # noqa: BLE001
+                self.store.log("warn", "intercom",
+                               f"заявки домофонии не прочитаны (воронка {cat}): {exc}")
+                break
             for it in items:
                 p = parse_deal(it)
                 p["status"] = status_for_stage(p.get("stage_id", ""), cat)
@@ -258,30 +256,19 @@ class IntercomAutoAdd:
         return fio, phone
 
     # --- фото ---
-    def _field_file(self, field_val) -> tuple[str, str]:
-        """(url, имя) первого файла из поля-файла сделки."""
-        if not field_val:
-            return "", ""
-        f = field_val[0] if isinstance(field_val, list) else field_val
-        if not isinstance(f, dict):
-            return "", ""
-        return (f.get("urlMachine") or f.get("url") or ""), str(f.get("id") or "photo")
-
     def download_photo(self, d: dict) -> tuple[str, str]:
-        """Скачивает «Фото в анфас». Возвращает (путь, ошибка)."""
-        url, fid = self._field_file(d.get("photo"))
-        if not url:
+        """Скачивает «Фото в анфас» через текущий транспорт. Возвращает (путь, ошибка)."""
+        field_val = d.get("photo")
+        if not field_val:
             return "", "нет поля «Фото в анфас»"
-        import urllib.request  # noqa: E402
-        os.makedirs(PHOTO_DIR, exist_ok=True)
-        path = os.path.join(PHOTO_DIR, f"deal-{d['deal_id']}-{fid}.jpg")
+        cli = self._client()
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "parking-integration"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = r.read(20_000_000)
+            data, fid = cli.fetch_file(d["deal_id"], F["photo"], field_val)
         except Exception as exc:  # noqa: BLE001
             return "", f"фото не скачано: {exc}"
-        if not data[:3] == b"\xff\xd8\xff":
+        os.makedirs(PHOTO_DIR, exist_ok=True)
+        path = os.path.join(PHOTO_DIR, f"deal-{d['deal_id']}-{fid}.jpg")
+        if data[:3] != b"\xff\xd8\xff":
             return "", "файл не JPEG"
         with open(path, "wb") as fh:
             fh.write(data)
@@ -461,15 +448,15 @@ def main() -> None:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description="Автодобавление лиц (домофония).")
-    ap.add_argument("--db", default=os.path.join(HERE, "..", "dashboard", "data",
-                                                 "dashboard.db"))
+    ap.add_argument("--db", default=os.environ.get("PANEL_DB_PATH", "").strip()
+                    or os.path.join(os.getcwd(), "data", "panel.db"))
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--limit", type=int, default=10)
     args = ap.parse_args()
 
-    from store import Store  # noqa: E402
+    from panel.store import Store  # noqa: E402
     store = Store(os.path.abspath(args.db))
     eng = IntercomAutoAdd(store, dry_run=not args.live)
     if args.once:
