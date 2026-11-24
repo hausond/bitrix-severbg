@@ -1,0 +1,416 @@
+openapi: 3.1.0
+info:
+  title: max-gateway
+  version: 1.0.0
+  description: |
+    Шлюз мониторинга домофонов (панелей Beward) и оповещений в мессенджер MAX.
+
+    Сервис периодически проверяет доступность панелей домофонов (TCP-подключение к :80),
+    определяет переходы «доступна → недоступна» и «недоступна → доступна» с подтверждением
+    по порогу неудач/успехов подряд и отправляет уведомления ботом MAX в групповой чат
+    (одно сообщение на панель). Список панелей берётся из панели управления по REST.
+
+    Доменные данные — только адреса и подъезды панелей, персональных данных нет.
+    Отправка в MAX выключена по умолчанию (MAX_GW_ALERTS_ENABLED=false).
+
+servers:
+  - url: http://127.0.0.1:8085
+    description: Локальный запуск
+
+tags:
+  - name: service
+    description: Служебные эндпоинты
+  - name: monitoring
+    description: Состояние домофонов и циклы проверки
+  - name: alerts
+    description: Оповещения в MAX
+
+paths:
+  /healthz:
+    get:
+      tags: [service]
+      operationId: getHealthz
+      summary: Живость процесса (liveness)
+      security: []
+      responses:
+        "200":
+          description: Процесс жив
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      tags: [service]
+      operationId: getReadyz
+      summary: Готовность к работе (readiness)
+      description: Проверяет локальную базу, источник списка панелей и (при включённых оповещениях) настройки клиента MAX.
+      security: []
+      responses:
+        "200":
+          description: Готов
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+        "503":
+          description: Не готов
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+  /metrics:
+    get:
+      tags: [service]
+      operationId: getMetrics
+      summary: Метрики Prometheus
+      security: []
+      responses:
+        "200":
+          description: Метрики
+          content:
+            text/plain:
+              schema:
+                type: string
+  /v1/info:
+    get:
+      tags: [service]
+      operationId: getInfo
+      summary: Сведения о сервисе и настройках
+      responses:
+        "200":
+          description: Сведения
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Info"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/domophones:
+    get:
+      tags: [monitoring]
+      operationId: listDomophones
+      summary: Текущее состояние всех панелей
+      responses:
+        "200":
+          description: Список панелей
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomophoneList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/checks:
+    post:
+      tags: [monitoring]
+      operationId: runCheck
+      summary: Внеочередной цикл проверки
+      description: Выполняет один цикл немедленно и возвращает его итог. Занятый цикл — 409.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Итог цикла
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/checks/last:
+    get:
+      tags: [monitoring]
+      operationId: getLastCheck
+      summary: Итог последнего цикла
+      responses:
+        "200":
+          description: Итог (может быть пустым)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CycleResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: Журнал оповещений
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: Журнал
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      tags: [alerts]
+      operationId: updateAlerts
+      summary: Включить/выключить оповещения и пороги
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertSettings"
+      responses:
+        "200":
+          description: Новые настройки
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+  /v1/alerts/test:
+    post:
+      tags: [alerts]
+      operationId: testAlert
+      summary: Тестовое сообщение в чат MAX
+      responses:
+        "200":
+          description: Отправлено
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  responses:
+    Unauthorized:
+      description: Нет токена или он неверный
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: Конфликт состояния (цикл уже идёт)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ValidationFailed:
+      description: Запрос не прошёл проверку
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UpstreamUnavailable:
+      description: Внешняя система недоступна
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyCheck"
+    DependencyCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          enum: [db, panel, max]
+        ok:
+          type: boolean
+        detail:
+          type: string
+    Info:
+      type: object
+      required: [service, version, interval_seconds, alerts, thresholds, chat_id_set]
+      properties:
+        service:
+          type: string
+        version:
+          type: string
+        interval_seconds:
+          type: integer
+        alerts:
+          type: boolean
+        thresholds:
+          $ref: "#/components/schemas/Thresholds"
+        chat_id_set:
+          type: boolean
+        devices:
+          type: integer
+          description: Сколько панелей в последнем известном списке.
+    Thresholds:
+      type: object
+      required: [confirm_fail, confirm_ok]
+      properties:
+        confirm_fail:
+          type: integer
+          minimum: 1
+          maximum: 100
+        confirm_ok:
+          type: integer
+          minimum: 1
+          maximum: 100
+    Domophone:
+      type: object
+      required: [id, site, entrance, host, state, fail_count, ok_count]
+      properties:
+        id:
+          type: string
+        site:
+          type: string
+        entrance:
+          type: string
+        host:
+          type: string
+        state:
+          type: string
+          enum: [unknown, up, down]
+        fail_count:
+          type: integer
+        ok_count:
+          type: integer
+        last_error:
+          type: string
+        last_change_at:
+          type: string
+          format: date-time
+        last_ok_at:
+          type: string
+          format: date-time
+    DomophoneList:
+      type: object
+      required: [domophones]
+      properties:
+        domophones:
+          type: array
+          items:
+            $ref: "#/components/schemas/Domophone"
+    CycleResult:
+      type: object
+      properties:
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        total:
+          type: integer
+        up:
+          type: integer
+        down:
+          type: integer
+        events:
+          type: integer
+        sent:
+          type: integer
+        error:
+          type: string
+        running:
+          type: boolean
+    AlertSettings:
+      type: object
+      required: [enabled, confirm_fail, confirm_ok]
+      properties:
+        enabled:
+          type: boolean
+        confirm_fail:
+          type: integer
+        confirm_ok:
+          type: integer
+    AlertList:
+      type: object
+      required: [alerts]
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+    Alert:
+      type: object
+      required: [ts, device_id, kind]
+      properties:
+        ts:
+          type: string
+          format: date-time
+        device_id:
+          type: string
+        site:
+          type: string
+        entrance:
+          type: string
+        host:
+          type: string
+        kind:
+          type: string
+          enum: [down, up]
+        sent:
+          type: boolean
+    TestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+        message_id:
+          type: string
+        error:
+          type: string
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        request_id:
+          type: string
+
+security:
+  - bearerAuth: []

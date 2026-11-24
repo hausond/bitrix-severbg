@@ -1,0 +1,193 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"bitrix-auto/services/max-gateway/internal/domain"
+)
+
+// Statuses возвращает состояние всех известных панелей.
+func (s *Store) Statuses(ctx context.Context) (map[string]domain.Status, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, site, entrance, host, state, fail_count, ok_count,
+		last_error, changed_at, last_ok_at, notified_at FROM domophone_state`)
+	if err != nil {
+		return nil, fmt.Errorf("состояния панелей: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]domain.Status{}
+	for rows.Next() {
+		var (
+			st                            domain.Status
+			state                         string
+			changedAt, lastOK, notifiedAt string
+		)
+		if err := rows.Scan(&st.Panel.ID, &st.Panel.Site, &st.Panel.Entrance, &st.Panel.Host,
+			&state, &st.Fail, &st.OK, &st.LastErr, &changedAt, &lastOK, &notifiedAt); err != nil {
+			return nil, fmt.Errorf("состояния панелей: %w", err)
+		}
+		st.State = domain.State(state)
+		st.Changed = parseTime(changedAt)
+		st.LastOK = parseTime(lastOK)
+		st.Notified = parseTime(notifiedAt)
+		out[st.Panel.ID] = st
+	}
+	return out, rows.Err()
+}
+
+// SaveStatus сохраняет состояние панели (upsert по id).
+func (s *Store) SaveStatus(ctx context.Context, st domain.Status, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO domophone_state
+		(id, site, entrance, host, state, fail_count, ok_count, last_error, changed_at, last_ok_at, notified_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			site=excluded.site, entrance=excluded.entrance, host=excluded.host, state=excluded.state,
+			fail_count=excluded.fail_count, ok_count=excluded.ok_count, last_error=excluded.last_error,
+			changed_at=excluded.changed_at, last_ok_at=excluded.last_ok_at, notified_at=excluded.notified_at,
+			updated_at=excluded.updated_at`,
+		st.Panel.ID, st.Panel.Site, st.Panel.Entrance, st.Panel.Host, string(st.State), st.Fail, st.OK,
+		st.LastErr, formatTime(st.Changed), formatTime(st.LastOK), formatTime(st.Notified), formatTime(now))
+	if err != nil {
+		return fmt.Errorf("сохранение состояния %s: %w", st.Panel.ID, err)
+	}
+	return nil
+}
+
+// MarkNotified отмечает время последнего оповещения по панели.
+func (s *Store) MarkNotified(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE domophone_state SET notified_at = ? WHERE id = ?", formatTime(at), id)
+	if err != nil {
+		return fmt.Errorf("отметка оповещения %s: %w", id, err)
+	}
+	return nil
+}
+
+// DropMissing удаляет из состояния панели, которых больше нет в источнике.
+func (s *Store) DropMissing(ctx context.Context, keep []string) error {
+	if len(keep) == 0 {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM domophone_state")
+		if err != nil {
+			return fmt.Errorf("очистка состояний: %w", err)
+		}
+		return nil
+	}
+	placeholders := ""
+	args := make([]any, 0, len(keep))
+	for i, id := range keep {
+		if i > 0 {
+			placeholders += ","
+		}
+		placeholders += "?"
+		args = append(args, id)
+	}
+	_, err := s.db.ExecContext(ctx, "DELETE FROM domophone_state WHERE id NOT IN ("+placeholders+")", args...)
+	if err != nil {
+		return fmt.Errorf("очистка состояний: %w", err)
+	}
+	return nil
+}
+
+// AddAlert записывает оповещение в журнал.
+func (s *Store) AddAlert(ctx context.Context, a AlertRecord) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO alert_log
+		(ts, device_id, site, entrance, host, kind, sent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		formatTime(a.TS), a.DeviceID, a.Site, a.Entrance, a.Host, string(a.Kind), boolInt(a.Sent))
+	if err != nil {
+		return fmt.Errorf("запись оповещения: %w", err)
+	}
+	return nil
+}
+
+// Alerts возвращает последние оповещения (свежие сверху).
+func (s *Store) Alerts(ctx context.Context, limit int) ([]AlertRecord, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT ts, device_id, site, entrance, host, kind, sent
+		FROM alert_log ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("журнал оповещений: %w", err)
+	}
+	defer rows.Close()
+	var out []AlertRecord
+	for rows.Next() {
+		var (
+			a    AlertRecord
+			ts   string
+			kind string
+			sent int
+		)
+		if err := rows.Scan(&ts, &a.DeviceID, &a.Site, &a.Entrance, &a.Host, &kind, &sent); err != nil {
+			return nil, fmt.Errorf("журнал оповещений: %w", err)
+		}
+		a.TS = parseTime(ts)
+		a.Kind = domain.EventKind(kind)
+		a.Sent = sent != 0
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AddRun сохраняет итог цикла проверки.
+func (s *Store) AddRun(ctx context.Context, r RunRecord) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO check_runs
+		(started_at, finished_at, total, up, down, events, sent, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		formatTime(r.StartedAt), formatTime(r.FinishedAt), r.Total, r.Up, r.Down, r.Events, r.Sent, r.Error)
+	if err != nil {
+		return fmt.Errorf("запись цикла: %w", err)
+	}
+	return nil
+}
+
+// LastRun возвращает итог последнего цикла; ok=false — циклов ещё не было.
+func (s *Store) LastRun(ctx context.Context) (RunRecord, bool, error) {
+	var (
+		r                     RunRecord
+		startedAt, finishedAt string
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT started_at, finished_at, total, up, down, events, sent, error
+		FROM check_runs ORDER BY id DESC LIMIT 1`).Scan(&startedAt, &finishedAt, &r.Total, &r.Up, &r.Down,
+		&r.Events, &r.Sent, &r.Error)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return RunRecord{}, false, nil
+		}
+		return RunRecord{}, false, fmt.Errorf("последний цикл: %w", err)
+	}
+	r.StartedAt = parseTime(startedAt)
+	r.FinishedAt = parseTime(finishedAt)
+	return r, true, nil
+}
+
+// AlertRecord — запись журнала оповещений.
+type AlertRecord struct {
+	TS       time.Time
+	DeviceID string
+	Site     string
+	Entrance string
+	Host     string
+	Kind     domain.EventKind
+	Sent     bool
+}
+
+// RunRecord — итог цикла проверки.
+type RunRecord struct {
+	StartedAt  time.Time
+	FinishedAt time.Time
+	Total      int
+	Up         int
+	Down       int
+	Events     int
+	Sent       int
+	Error      string
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
