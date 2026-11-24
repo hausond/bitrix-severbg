@@ -6,6 +6,7 @@
 # - Принудительно теневой режим: значения ниже заданы в environment/command/volumes и важнее services/*/.env —
 #   запись в шлюзах выключена (REDLINE_GW_WRITE_MODE=off, policy.example.yaml с записью off для всех),
 #   парковки в dry-run (PARKING_DRY_RUN=true, автодобавление выключено), домофония выключена (INTERCOM_ENABLED=false),
+#   оповещения max-gateway в MAX выключены (MAX_GW_ALERTS_ENABLED=false),
 #   тестовые объекты и логины пусты, video-access запускается с --shadow.
 # - Файл роли машины не монтируется: в контейнерах роль dev.
 
@@ -85,6 +86,14 @@ services:
       DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
     ports:
       - "127.0.0.1:8187:8087"
+
+  max-gateway:
+    environment:
+      # Оповещения в MAX в черновике выключены: переходы только в журнал и /v1/alerts.
+      MAX_GW_ALERTS_ENABLED: "false"
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    ports:
+      - "127.0.0.1:8185:8080"
 
   nginx:
     ports:

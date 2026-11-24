@@ -4,7 +4,8 @@
 # - Единственный опубликованный порт стека управления — nginx на 8443. Порты panel, parking и
 #   redline-gateway наружу не публикуются (проксирование только через nginx).
 # - Принудительно теневой режим: запись в шлюзах выключена (REDLINE_GW_WRITE_MODE=off, policy.example.yaml
-#   с записью off для всех вызывающих), парковки в dry-run (PARKING_DRY_RUN=true), домофония выключена (INTERCOM_ENABLED=false).
+#   с записью off для всех вызывающих), парковки в dry-run (PARKING_DRY_RUN=true), домофония выключена (INTERCOM_ENABLED=false),
+#   оповещения max-gateway в MAX выключены (MAX_GW_ALERTS_ENABLED=false).
 # - Роль машины: файл монтируется только на чтение. release.ps1 передаёт DEPLOY_ROLE_HOST_FILE =
 #   %ProgramData%\bitrix-auto\deploy-role, если такой файл есть; иначе — deploy/deploy-role.dev (слово dev),
 #   поэтому в контейнер всегда попадает файл, а не созданный Docker каталог, и без файла роли сервисы видят dev.
@@ -89,6 +90,14 @@ services:
       PC_ADMIN_WRITE_MODE: "off"
     ports:
       - "127.0.0.1:8087:8087"
+
+  # Мониторинг домофонов и оповещения в MAX: на эталоне оповещения выключены (переходы только в журнал
+  # и /v1/alerts); порт наружу не публикуется. Список панелей — у panel по внутренней сети (compose.yaml).
+  max-gateway:
+    volumes:
+      - *role-file
+    environment:
+      MAX_GW_ALERTS_ENABLED: "false"
 
   nginx:
     ports:

@@ -1,4 +1,5 @@
-# Полный стек: bitrix-gateway, ipeye-gateway, documents, video-access, redline-gateway, parking, panel, pc-admin, nginx.
+# Полный стек: bitrix-gateway, ipeye-gateway, documents, video-access, redline-gateway, parking, panel, pc-admin,
+# max-gateway, nginx.
 # Отдельно не запускается — только с оверлеем машины (порты, режимы, Portainer):
 #   черновик: docker compose -p bitrix-auto-stage -f deploy/compose.yaml -f deploy/compose.dev.yaml up -d --build
 #   эталон:   deploy/release.ps1 <тег>  (compose.yaml + compose.ref.yaml, проект bitrix-auto-ref)
@@ -340,6 +341,40 @@ services:
     mem_limit: 128m
     cpus: 0.5
 
+  # Мониторинг домофонов (панелей Beward) и оповещения в мессенджер MAX. Список панелей читается у панели
+  # управления (MAX_GW_PANEL_URL), оповещения в MAX выключены (MAX_GW_ALERTS_ENABLED=false): переходы
+  # «доступна→недоступна» и обратно пишутся только в журнал и /v1/alerts. Токен бота MAX и id чата —
+  # в services/max-gateway/.env. Доверие к API MAX — встроенный корень НУЦ Минцифры (сертификаты в образе).
+  max-gateway:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: services/max-gateway/Dockerfile
+      args:
+        VERSION: ${BITRIX_AUTO_VERSION:-dev}
+    env_file:
+      - path: ../services/max-gateway/.env
+        required: true
+    environment:
+      MAX_GW_ADDR: 0.0.0.0:8080
+      MAX_GW_DB_PATH: /data/max-gateway.db
+      MAX_GW_PANEL_URL: http://panel:8080
+      MAX_GW_ALERTS_ENABLED: "false"
+      DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
+    volumes:
+      - max-gateway-data:/data
+    depends_on:
+      panel:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/max-gateway", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    mem_limit: 128m
+    cpus: 0.5
+
   nginx:
     image: nginx:1.27.4-alpine
     restart: unless-stopped
@@ -388,3 +423,4 @@ volumes:
   panel-data:
   panel-intercom-logs:
   pc-admin-data:
+  max-gateway-data:
