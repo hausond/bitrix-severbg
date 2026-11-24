@@ -1,0 +1,811 @@
+openapi: 3.1.0
+info:
+  title: Billing API
+  version: 1.0.0
+  description: Чтение биллинговых данных для вкладки «Сервисы».
+paths:
+  /api/v1/billing/accounts:
+    get:
+      operationId: listAccounts
+      summary: Список аккаунтов
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница аккаунтов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountPage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createManualAccount
+      summary: Создать ручной аккаунт IPEYE или Битрикс24
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualAccountCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/invoices:
+    get:
+      operationId: listInvoices
+      summary: Список счетов
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница счетов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoicePage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createManualInvoice
+      summary: Создать ручной счёт
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualInvoiceCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/operations:
+    get:
+      operationId: listOperations
+      summary: Список денежных операций
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница денежных операций
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationPage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createManualOperation
+      summary: Создать ручную денежную операцию
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualOperationCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/services:
+    get:
+      operationId: listServices
+      summary: Услуги Рег.ру из последних успешно полученных списков
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница услуг Рег.ру
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServicePage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/accounts/{account_id}/balance:
+    put:
+      operationId: setManualBalance
+      summary: Записать ручной баланс IPEYE
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: account_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualBalanceInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/subscriptions:
+    get:
+      operationId: listSubscriptions
+      summary: Список подписок Битрикс24
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createManualSubscription
+      summary: Создать подписку Битрикс24
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualSubscriptionCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/subscriptions/{subscription_id}:
+    put:
+      operationId: updateManualSubscription
+      summary: Исправить подписку
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: subscription_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualSubscriptionInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/invoices/{invoice_id}:
+    put:
+      operationId: updateManualInvoice
+      summary: Исправить ручной счёт
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: invoice_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualInvoiceInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /api/v1/billing/operations/{operation_id}:
+    put:
+      operationId: updateManualOperation
+      summary: Исправить ручную денежную операцию
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: operation_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualOperationInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+  /healthz:
+    get:
+      operationId: health
+      responses:
+        '200':
+          $ref: '#/components/responses/Healthy'
+  /readyz:
+    get:
+      operationId: ready
+      responses:
+        '200':
+          $ref: '#/components/responses/Healthy'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /metrics:
+    get:
+      operationId: metrics
+      responses:
+        '200':
+          description: Метрики Prometheus
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Ключ создания в пределах вызывающего. Повтор возвращает исходный результат.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._:-]{1,128}$'
+    Limit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    Cursor:
+      in: query
+      name: cursor
+      schema:
+        type: string
+        pattern: '^[1-9][0-9]{0,18}$'
+      description: Значение next_cursor из предыдущего ответа.
+  responses:
+    Healthy:
+      description: Проверка пройдена
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Health'
+    Problem:
+      description: Ошибка RFC 9457
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          enum: ['about:blank']
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        request_id:
+          type: string
+    Provider:
+      type: string
+      enum: [ipeye, bitrix24, regru, mango_office, uis]
+    ID:
+      type: integer
+      format: int64
+      minimum: 1
+    Date:
+      type: string
+      format: date
+      x-go-type: string
+      description: Календарная дата поставщика в формате YYYY-MM-DD.
+    Observation:
+      type: object
+      required: [source, observed_at]
+      properties:
+        source:
+          type: string
+          minLength: 1
+          description: Источник данных, например manual, provider_api или fixture.
+        observed_at:
+          type: string
+          format: date-time
+          description: Время получения этих данных в UTC.
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          pattern: '^-?[0-9]+(\.[0-9]+)?$'
+          description: Сумма в основных единицах. Число знаков после точки определяется валютой.
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: Код валюты ISO 4217.
+    Balance:
+      type: object
+      required: [observation]
+      properties:
+        money:
+          $ref: '#/components/schemas/Money'
+          description: Отсутствует, если сумма неизвестна.
+        observation:
+          $ref: '#/components/schemas/Observation'
+        effective_at:
+          type: string
+          format: date-time
+          description: Время актуальности баланса по данным поставщика или ручного ввода, в UTC.
+    Terms:
+      type: object
+      required: [observation]
+      properties:
+        paid_through_date:
+          $ref: '#/components/schemas/Date'
+          description: Последний оплаченный день включительно, если известен.
+        next_charge_date:
+          $ref: '#/components/schemas/Date'
+          description: Дата следующего списания, если известна.
+        observation:
+          $ref: '#/components/schemas/Observation'
+    Account:
+      type: object
+      required: [id, provider, external_id, name, observation]
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        provider:
+          $ref: '#/components/schemas/Provider'
+        external_id:
+          type: string
+        name:
+          type: string
+        observation:
+          $ref: '#/components/schemas/Observation'
+        balance:
+          $ref: '#/components/schemas/Balance'
+        terms:
+          $ref: '#/components/schemas/Terms'
+    Invoice:
+      type: object
+      required: [id, account_id, external_id, observation]
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        account_id:
+          $ref: '#/components/schemas/ID'
+        external_id:
+          type: string
+        money:
+          $ref: '#/components/schemas/Money'
+          description: Известная сумма счёта больше или равна нулю.
+        number:
+          type: string
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        issued_on:
+          $ref: '#/components/schemas/Date'
+        due_on:
+          $ref: '#/components/schemas/Date'
+        observation:
+          $ref: '#/components/schemas/Observation'
+    Operation:
+      type: object
+      required: [id, account_id, external_id, observation]
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        account_id:
+          $ref: '#/components/schemas/ID'
+        external_id:
+          type: string
+        money:
+          $ref: '#/components/schemas/Money'
+          description: Положительная сумма увеличивает баланс, отрицательная уменьшает.
+        kind:
+          $ref: '#/components/schemas/OperationKind'
+        invoice_id:
+          $ref: '#/components/schemas/ID'
+        occurred_at:
+          type: string
+          format: date-time
+        observation:
+          $ref: '#/components/schemas/Observation'
+    ManualAccountCreate:
+      type: object
+      required: [provider, name]
+      properties:
+        provider:
+          type: string
+          enum: [ipeye, bitrix24]
+          x-enum-varnames: [ManualIpeye, ManualBitrix24]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+    ManualBalanceInput:
+      type: object
+      properties:
+        money:
+          anyOf:
+            - $ref: '#/components/schemas/Money'
+            - type: 'null'
+          x-go-type: Money
+          description: При отсутствии или null баланс считается неизвестным.
+        effective_at:
+          type: string
+          format: date-time
+          description: Время, на которое вводится баланс, если известно.
+    ManualSubscriptionInput:
+      type: object
+      required: [name, paid_through_date]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        paid_through_date:
+          $ref: '#/components/schemas/Date'
+        next_charge_date:
+          $ref: '#/components/schemas/Date'
+    ManualInvoiceInput:
+      type: object
+      required: [number, money, status]
+      properties:
+        number:
+          type: string
+          minLength: 1
+          maxLength: 200
+        money:
+          $ref: '#/components/schemas/Money'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        issued_on:
+          $ref: '#/components/schemas/Date'
+        due_on:
+          $ref: '#/components/schemas/Date'
+    ManualOperationInput:
+      type: object
+      required: [kind, money]
+      properties:
+        kind:
+          $ref: '#/components/schemas/OperationKind'
+        money:
+          $ref: '#/components/schemas/Money'
+        occurred_at:
+          type: string
+          format: date-time
+        invoice_id:
+          $ref: '#/components/schemas/ID'
+          description: Локальный идентификатор счёта того же аккаунта.
+    ManualSubscriptionCreate:
+      allOf:
+        - $ref: '#/components/schemas/ManualSubscriptionInput'
+        - type: object
+          required: [account_id]
+          properties:
+            account_id:
+              $ref: '#/components/schemas/ID'
+    ManualInvoiceCreate:
+      allOf:
+        - $ref: '#/components/schemas/ManualInvoiceInput'
+        - type: object
+          required: [account_id]
+          properties:
+            account_id:
+              $ref: '#/components/schemas/ID'
+    ManualOperationCreate:
+      allOf:
+        - $ref: '#/components/schemas/ManualOperationInput'
+        - type: object
+          required: [account_id]
+          properties:
+            account_id:
+              $ref: '#/components/schemas/ID'
+    Subscription:
+      type: object
+      required: [id, account_id, name, paid_through_date, observation]
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        account_id:
+          $ref: '#/components/schemas/ID'
+        name:
+          type: string
+        paid_through_date:
+          $ref: '#/components/schemas/Date'
+        next_charge_date:
+          $ref: '#/components/schemas/Date'
+        observation:
+          $ref: '#/components/schemas/Observation'
+    SubscriptionPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subscription'
+        next_cursor:
+          type: string
+    InvoiceStatus:
+      type: string
+      enum: [draft, issued, paid, cancelled]
+    OperationKind:
+      type: string
+      enum: [payment, top_up, charge, refund]
+    Service:
+      type: object
+      required: [id, account_id, service_id, service_type, observation]
+      properties:
+        id:
+          $ref: '#/components/schemas/ID'
+        account_id:
+          $ref: '#/components/schemas/ID'
+        service_id:
+          type: string
+          description: Устойчивый идентификатор услуги в Рег.ру.
+        service_type:
+          type: string
+          description: Код вида услуги Рег.ру, например domain или srv_hosting_ispmgr.
+        domain_name:
+          type: string
+        expiration_date:
+          $ref: '#/components/schemas/Date'
+          description: Дата истечения оплаченного периода услуги по данным Рег.ру.
+        observation:
+          $ref: '#/components/schemas/Observation'
+    ServicePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Service'
+        next_cursor:
+          type: string
+          description: Курсор следующей страницы. Отсутствует на последней странице.
+    AccountPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        next_cursor:
+          type: string
+          description: Курсор следующей страницы. Отсутствует на последней странице.
+    InvoicePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invoice'
+        next_cursor:
+          type: string
+          description: Курсор следующей страницы. Отсутствует на последней странице.
+    OperationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Operation'
+        next_cursor:
+          type: string
+          description: Курсор следующей страницы. Отсутствует на последней странице.
