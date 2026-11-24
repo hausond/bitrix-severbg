@@ -384,6 +384,34 @@ services:
     mem_limit: 128m
     cpus: 0.5
 
+  billing:
+    <<: *hardening
+    profiles: [billing]
+    build:
+      context: ..
+      dockerfile: services/billing/Dockerfile
+    network_mode: service:nginx
+    # При совместном up пересоздание nginx должно заново подключить billing к его сети.
+    depends_on:
+      nginx:
+        condition: service_started
+        restart: true
+    env_file:
+      - path: ../services/billing/.env
+        required: false
+    environment:
+      BILLING_ADDR: 0.0.0.0:8088
+      BILLING_BROWSER_ADDR: 127.0.0.1:8089
+      BILLING_PANEL_AUTH_URL: http://127.0.0.1:8090/api/v1/auth/me
+      BILLING_DB_PATH: /data/billing.db
+      BILLING_REGRU_ENABLED: ${BILLING_DEPLOY_REGRU_ENABLED:-false}
+      BILLING_MANGO_ENABLED: ${BILLING_DEPLOY_MANGO_ENABLED:-false}
+      BILLING_UIS_ENABLED: ${BILLING_DEPLOY_UIS_ENABLED:-false}
+      BILLING_LOAD_FIXTURES: "false"
+      BILLING_WRITE_CALLERS: ${BILLING_DEPLOY_WRITE_CALLERS:-}
+    volumes:
+      - billing-data:/data
+
   nginx:
     image: nginx:1.27.4-alpine
     restart: unless-stopped
@@ -422,6 +450,7 @@ services:
     cpus: 0.25
 
 volumes:
+  billing-data:
   bitrix-gateway-data:
   ipeye-gateway-data:
   video-access-data:

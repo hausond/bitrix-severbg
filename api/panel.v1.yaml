@@ -44,6 +44,494 @@ tags:
     description: Администрирование ПК — реестр машин, состояние и характеристики по SSH, установка служебного ключа (сервис pc-admin, роли pc_admin и admin)
 
 paths:
+  /billing/accounts:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    get:
+      operationId: browserListAccounts
+      summary: Список аккаунтов
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: './billing.v1.yaml#/components/parameters/Limit'
+        - $ref: './billing.v1.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница аккаунтов
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/AccountPage'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+    post:
+      operationId: browserCreateManualAccount
+      summary: Создать ручной аккаунт IPEYE или Битрикс24
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - $ref: './billing.v1.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualAccountCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Account'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/invoices:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    get:
+      operationId: browserListInvoices
+      summary: Список счетов
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: './billing.v1.yaml#/components/parameters/Limit'
+        - $ref: './billing.v1.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница счетов
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/InvoicePage'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+    post:
+      operationId: browserCreateManualInvoice
+      summary: Создать ручной счёт
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - $ref: './billing.v1.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualInvoiceCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Invoice'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/operations:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    get:
+      operationId: browserListOperations
+      summary: Список денежных операций
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: './billing.v1.yaml#/components/parameters/Limit'
+        - $ref: './billing.v1.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница денежных операций
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/OperationPage'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+    post:
+      operationId: browserCreateManualOperation
+      summary: Создать ручную денежную операцию
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - $ref: './billing.v1.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualOperationCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Operation'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/services:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    get:
+      operationId: browserListServices
+      summary: Услуги Рег.ру из последних успешно полученных списков
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: './billing.v1.yaml#/components/parameters/Limit'
+        - $ref: './billing.v1.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Страница услуг Рег.ру
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/ServicePage'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/accounts/{account_id}/balance:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    put:
+      operationId: browserSetManualBalance
+      summary: Записать ручной баланс IPEYE
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - name: account_id
+          in: path
+          required: true
+          schema:
+            $ref: './billing.v1.yaml#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualBalanceInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Balance'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/subscriptions:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    get:
+      operationId: browserListSubscriptions
+      summary: Список подписок Битрикс24
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: './billing.v1.yaml#/components/parameters/Limit'
+        - $ref: './billing.v1.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/SubscriptionPage'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+    post:
+      operationId: browserCreateManualSubscription
+      summary: Создать подписку Битрикс24
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - $ref: './billing.v1.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualSubscriptionCreate'
+      responses:
+        '201':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Subscription'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/subscriptions/{subscription_id}:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    put:
+      operationId: browserUpdateManualSubscription
+      summary: Исправить подписку
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - name: subscription_id
+          in: path
+          required: true
+          schema:
+            $ref: './billing.v1.yaml#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualSubscriptionInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Subscription'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/invoices/{invoice_id}:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    put:
+      operationId: browserUpdateManualInvoice
+      summary: Исправить ручной счёт
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - name: invoice_id
+          in: path
+          required: true
+          schema:
+            $ref: './billing.v1.yaml#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualInvoiceInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Invoice'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+  /billing/operations/{operation_id}:
+    description: Подтверждённая сессия администратора панели. Ответы с Cache-Control no-store.
+    servers: [{url: /api/v1}]
+    put:
+      operationId: browserUpdateManualOperation
+      summary: Исправить ручную денежную операцию
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          schema: {type: string, format: uri}
+        - name: operation_id
+          in: path
+          required: true
+          schema:
+            $ref: './billing.v1.yaml#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './billing.v1.yaml#/components/schemas/ManualOperationInput'
+      responses:
+        '200':
+          description: Запись биллинга
+          content:
+            application/json:
+              schema:
+                $ref: './billing.v1.yaml#/components/schemas/Operation'
+        '400':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '401':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '403':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '404':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '409':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '413':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '500':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
+        '503':
+          $ref: './billing.v1.yaml#/components/responses/Problem'
   # ---------------------------------------------------------------------------
   # СЛУЖЕБНЫЕ ЭНДПОИНТЫ (Liveness, Readiness, Metrics, Contract)
   # ---------------------------------------------------------------------------

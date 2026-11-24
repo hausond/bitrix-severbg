@@ -325,6 +325,35 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 #faceBig{max-width:92vw;max-height:88vh;border-radius:12px;background:#fff;padding:6px;box-shadow:var(--shadow)}
 #pcModal{z-index:9000}
 
+/* ===================== сервисы и расчёты ===================== */
+#m-billing [hidden],.modtab[data-m="billing"][hidden]{display:none}
+#m-billing .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr))}
+#m-billing .card,#m-billing td{overflow-wrap:anywhere}
+#m-billing .card{min-width:0}
+.billing-account + .billing-account{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.billing-amount{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-block:4px}
+.billing-negative{color:var(--err)}
+.billing-meta{font-size:12px;color:var(--mut)}
+.billing-details{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.billing-details ul{list-style:none;margin:6px 0 0;padding:0}
+.billing-details li + li{margin-top:10px}
+.billing-feedback{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:10px}
+.billing-feedback:empty{display:none}
+#m-billing .tablebox{max-width:100%}
+#m-billing table{min-width:600px}
+.billing-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.billing-heading h2.sec,.billing-heading h3{margin:0}
+.billing-edit{margin-top:6px}
+#billingDialog{width:min(520px,calc(100% - 24px));max-height:calc(100% - 24px);margin:auto;color:var(--txt);overflow:auto}
+#billingDialog::backdrop{background:rgba(0,0,0,.55)}
+#billingDialog fieldset{border:0;padding:0;margin:0;min-width:0}
+#billingDialog select{width:100%;height:36px}
+#billingDialog .billing-check{display:flex;align-items:center;gap:8px}
+#billingDialog .billing-check input{width:15px;height:15px}
+#billingDialog .toolbar{margin:0;justify-content:flex-end}
+#billingDialog .alert:not([hidden]){display:block}
+#billingDialog [hidden]{display:none}
+
 /* ===================== узкие экраны ===================== */
 @media (max-width:1280px){
   .topbar{position:static;height:auto;min-height:var(--top);flex-wrap:wrap;padding-block:10px;row-gap:8px}
@@ -333,6 +362,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 }
 @media (max-width:960px){
   .app{grid-template-columns:1fr}
+  .app:has(#m-billing.active){grid-template-columns:minmax(0,1fr)}
   .sidebar{position:sticky;top:0;z-index:40;height:auto;flex-direction:row;align-items:center;gap:6px;
     padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
   .sb-brand{padding:0 6px 0 0}.sb-brand > div:last-child,.sb-label,.sb-spacer{display:none}
@@ -392,6 +422,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
     <button type="button" class="modtab" data-m="intercom" onclick="switchModule('intercom')"><svg class="i"><use href="#i-door"/></svg>Домофония Beward</button>
     <button type="button" class="modtab" data-m="basip" onclick="switchModule('basip')"><svg class="i"><use href="#i-door"/></svg>Домофония BasIP</button>
     <button type="button" class="modtab" data-m="sales" onclick="switchModule('sales')"><svg class="i"><use href="#i-chart"/></svg>Продажи</button>
+    <button type="button" class="modtab" data-m="billing" hidden onclick="switchModule('billing')"><svg class="i"><use href="#i-chart"/></svg>Сервисы</button>
     <button type="button" class="modtab" data-m="system" onclick="switchModule('system')"><svg class="i"><use href="#i-activity"/></svg>Система</button>
     <button type="button" class="modtab pcadmin-only" data-m="pcadmin" style="display:none" onclick="switchModule('pcadmin')"><svg class="i"><use href="#i-monitor"/></svg>Администрирование ПК</button>
   </div>
@@ -2036,6 +2067,45 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 </div>
 <!-- ===================== /МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
 
+<div class="module" id="m-billing" aria-label="Сервисы">
+  <div class="wrap">
+    <div class="panel" id="billingAccess" role="alert" hidden></div>
+    <div id="billingContent">
+      <section class="panel" aria-labelledby="billingAccountsTitle">
+        <h2 class="sec" id="billingAccountsTitle">Балансы и сроки оплаты</h2>
+        <div class="billing-feedback" id="billingAccountsStatus" role="status"></div>
+        <div class="cards" id="billingCards"></div>
+      </section>
+      <section class="panel" aria-labelledby="billingInvoicesTitle">
+        <div class="billing-heading">
+          <h2 class="sec" id="billingInvoicesTitle">Счета</h2>
+          <button type="button" class="sec sm" id="billingAddInvoice" onclick="billingOpenForm('invoices')" hidden>Добавить счёт</button>
+        </div>
+        <div class="tablebox" id="billingInvoicesTable" role="region" aria-labelledby="billingInvoicesTitle" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Аккаунт</th><th scope="col">Номер</th><th scope="col">Сумма</th>
+            <th scope="col">Статус</th><th scope="col">Выставлен</th><th scope="col">Оплатить до</th></tr></thead>
+            <tbody id="billingInvoicesRows"></tbody>
+          </table>
+        </div>
+        <div class="billing-feedback" id="billingInvoicesStatus" role="status"></div>
+      </section>
+      <section class="panel" aria-labelledby="billingOperationsTitle">
+        <div class="billing-heading">
+          <h2 class="sec" id="billingOperationsTitle">Денежные операции</h2>
+          <button type="button" class="sec sm" id="billingAddOperation" onclick="billingOpenForm('operations')" hidden>Добавить операцию</button>
+        </div>
+        <div class="tablebox" id="billingOperationsTable" role="region" aria-labelledby="billingOperationsTitle" tabindex="0" hidden>
+          <table><thead><tr><th scope="col">Аккаунт</th><th scope="col">Тип</th><th scope="col">Сумма</th>
+            <th scope="col">Дата</th><th scope="col">Связанный счёт</th></tr></thead>
+            <tbody id="billingOperationsRows"></tbody>
+          </table>
+        </div>
+        <div class="billing-feedback" id="billingOperationsStatus" role="status"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
 </div><!-- /.main -->
 </div><!-- /.app -->
 
@@ -2043,6 +2113,18 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 <div id="pcModal" class="overlay" style="display:none" onclick="if(event.target===this)pcCloseModal()">
   <div id="pcModalBox" class="modal"></div>
 </div>
+
+<dialog id="billingDialog" class="modal" aria-labelledby="billingFormTitle">
+  <div class="modal-h"><h2 class="sec" id="billingFormTitle"></h2></div>
+  <form id="billingForm" autocomplete="off">
+    <fieldset id="billingFields"></fieldset>
+    <p class="alert err" id="billingFormError" role="alert" hidden></p>
+    <div class="toolbar">
+      <button type="button" class="sec" id="billingCancel">Отмена</button>
+      <button type="submit" id="billingSave">Сохранить</button>
+    </div>
+  </form>
+</dialog>
 
 <!-- ОКНО ВХОДА -->
 <div id="loginModal" class="overlay" style="display:none">
@@ -2207,6 +2289,7 @@ async function btnLoad(btn, fn){
   }
 }
 async function j(u,opt){
+  const user = CURRENT_USER;
   const headers = (opt && opt.headers) || {};
   if (!headers['X-Request-ID']) {
     headers['X-Request-ID'] = 'ui-' + Math.random().toString(36).substring(2, 10);
@@ -2222,9 +2305,7 @@ async function j(u,opt){
     stopCreep();
   }
   if (resp.status === 401 && !u.includes('/auth/')) {
-    CURRENT_USER = null;
-    renderUserBadge();
-    showLoginModal('Сессия истекла или требуется авторизация');
+    if (user === CURRENT_USER) expireSession();
     throw new Error('Unauthorized');
   }
   if (resp.status === 403) {
@@ -2269,11 +2350,14 @@ function collapseHints(){
 }
 
 let CURRENT_USER = null;
+let billingUser = null;
 
 async function checkAuth(){
+  const user = CURRENT_USER;
   try {
-    const res = await fetch('/api/v1/auth/me');
+    const res = await fetch('/api/v1/auth/me', {cache: 'no-store'});
     const data = await res.json();
+    if (user !== CURRENT_USER) return false;
     if(data && data.authenticated){
       CURRENT_USER = data;
       renderUserBadge();
@@ -2281,11 +2365,31 @@ async function checkAuth(){
       return true;
     }
   } catch(e) {}
+  if (user !== CURRENT_USER) return false;
   showLoginModal();
   return false;
 }
 
+function expireSession(){
+  CURRENT_USER = null;
+  renderUserBadge();
+  showLoginModal('Сессия истекла или требуется авторизация');
+}
+
 function renderUserBadge(){
+  const isAdmin = billingIsAdmin();
+  const isPcAdmin = CURRENT_USER?.role === 'pc_admin';
+  const admin = isAdmin ? CURRENT_USER : null;
+  document.querySelector('.modtab[data-m="billing"]').hidden = !isAdmin;
+  document.querySelectorAll('.modtab:not(.pcadmin-only)').forEach(el => {
+    el.style.display = isPcAdmin ? 'none' : '';
+  });
+  if (billingUser !== admin) {
+    billingUser = admin;
+    billingAttemptKeys.clear();
+    if (MODULE === 'billing') switchModule(isPcAdmin ? 'pcadmin' : 'parking');
+    else billingClear();
+  }
   const b = document.getElementById('userBadge');
   if(!b) return;
   if(CURRENT_USER && CURRENT_USER.authenticated){
@@ -2293,11 +2397,10 @@ function renderUserBadge(){
     document.getElementById('userLoginText').textContent = CURRENT_USER.user;
     const roleLabel = USER_ROLE_LABELS.find(([value]) => value === (CURRENT_USER.role || ''));
     document.getElementById('userRoleText').textContent = roleLabel ? roleLabel[1] : (CURRENT_USER.role || '—');
-    const isAdmin = CURRENT_USER.role === 'admin';
     document.querySelectorAll('.admin-only').forEach(el => {
       el.style.display = isAdmin ? '' : 'none';
     });
-    const canPcAdmin = isAdmin || CURRENT_USER.role === 'pc_admin';
+    const canPcAdmin = isAdmin || isPcAdmin;
     document.querySelectorAll('.pcadmin-only').forEach(el => {
       el.style.display = canPcAdmin ? '' : 'none';
     });
@@ -2311,6 +2414,7 @@ function renderUserBadge(){
     b.style.display = 'none';
     usersClear();
   }
+  if (MODULE === 'pcadmin' && CURRENT_USER && !isAdmin && !isPcAdmin) switchModule('parking');
 }
 
 /* ---- вкладки окна входа: «Вход» / «Регистрация» ---- */
@@ -2531,8 +2635,9 @@ async function submitLogin(){
     });
     const data = await res.json();
     if(res.ok && data.ok){
-      CURRENT_USER = { authenticated: true, user: data.user, role: data.role, can_manage_users: data.can_manage_users === true };
+      CURRENT_USER = {...data, authenticated: true};
       renderUserBadge();
+      notifySessionChange();
       hideLoginModal();
       passwordInput.value = '';
       bootAfterAuth();
@@ -2550,12 +2655,17 @@ async function submitLogin(){
 }
 
 async function doLogout(){
+  CURRENT_USER = null;
+  renderUserBadge();
   try {
     await fetch('/api/v1/auth/logout', { method: 'POST' });
   } catch(e) {}
-  CURRENT_USER = null;
-  renderUserBadge();
+  notifySessionChange();
   showLoginModal('Вы вышли из системы');
+}
+
+function notifySessionChange(){
+  try { localStorage.setItem('panel-session-change', String(Date.now())); } catch(e) {}
 }
 function fmt(ts){return ts?new Date(ts*1000).toLocaleString('ru-RU'):'—'}
 /* esc — текст в HTML (содержимое и атрибуты в кавычках). */
@@ -2572,6 +2682,8 @@ function pill(id,cls,text){const el=document.getElementById(id);el.className='pi
 /* ---- переключение модулей (One Dashboard) ---- */
 let MODULE='parking';
 function switchModule(m){
+  if (m === 'billing' && !billingIsAdmin()) return;
+  if (MODULE === 'billing' && m !== 'billing') billingClear();
   MODULE=m;
   document.querySelectorAll('.modtab').forEach(e=>e.classList.toggle('active',e.dataset.m===m));
   document.querySelectorAll('.module').forEach(e=>e.classList.toggle('active',e.id==='m-'+m));
@@ -2581,6 +2693,7 @@ function switchModule(m){
     intercom: 'Домофония Beward',
     basip: 'Домофония BasIP',
     sales: 'Продажи услуг',
+    billing: 'Сервисы',
     system: 'Система',
     pcadmin: 'Администрирование ПК'
   };
@@ -2593,6 +2706,7 @@ function switchModule(m){
   if(m==='intercom'){ igo('doverview'); }
   if(m==='basip'){ /* модуль в разработке — данных нет */ }
   if(m==='sales'){ slLoad(); }
+  if(m==='billing'){ billingOpen(); }
 }
 /* ---- тема: тёмная по умолчанию, выбор хранится в браузере ---- */
 function toggleTheme(){
@@ -2606,6 +2720,680 @@ function themeIcon(){
   const use = document.querySelector('#themeToggle use');
   if (use) use.setAttribute('href', document.documentElement.dataset.theme === 'light' ? '#i-moon' : '#i-sun');
 }
+
+/* ---- сервисы и расчёты ---- */
+const BILLING_PROVIDERS = {
+  ipeye: 'IPEYE', bitrix24: 'Битрикс24', regru: 'Рег.ру', mango_office: 'MANGO OFFICE', uis: 'UIS'
+};
+const BILLING_INVOICE_STATUSES = {draft: 'Черновик', issued: 'Выставлен', paid: 'Оплачен', cancelled: 'Отменён'};
+const BILLING_OPERATION_KINDS = {payment: 'Платёж', top_up: 'Пополнение', charge: 'Списание', refund: 'Возврат'};
+const BILLING_LISTS = {
+  accounts:      {status: 'billingAccountsStatus', title: 'аккаунты', allPages: true},
+  subscriptions: {title: 'подписки', allPages: true},
+  services:      {title: 'услуги', allPages: true},
+  invoices:      {title: 'счета', empty: 'Счетов пока нет'},
+  operations:    {title: 'операции', empty: 'Операций пока нет'}
+};
+let billingView = null;
+
+function billingIsAdmin(){
+  return CURRENT_USER?.authenticated === true && CURRENT_USER.role === 'admin';
+}
+
+function billingClear(){
+  billingView?.controller.abort();
+  billingView = null;
+  billingCloseForm();
+  document.querySelectorAll('#m-billing .billing-feedback, #billingCards, #billingInvoicesRows, #billingOperationsRows, #billingAccess')
+    .forEach(el => el.replaceChildren());
+  document.getElementById('billingAccess').hidden = true;
+  document.getElementById('billingContent').hidden = false;
+  document.getElementById('billingInvoicesTable').hidden = true;
+  document.getElementById('billingOperationsTable').hidden = true;
+  document.getElementById('billingAddInvoice').hidden = true;
+  document.getElementById('billingAddOperation').hidden = true;
+}
+
+function billingOpen(){
+  if (billingView || !billingIsAdmin()) return;
+  const lists = Object.fromEntries(Object.keys(BILLING_LISTS).map(name => [name, {
+    items: [], saved: new Map(), cursor: '', loading: false, loaded: false, error: ''
+  }]));
+  const view = {controller: new AbortController(), user: CURRENT_USER, lists};
+  billingView = view;
+  Object.keys(lists).forEach(name => billingLoad(view, name));
+}
+
+function billingItems(list){
+  const byId = new Map(list.items.map(item => [item.id, item]));
+  // Загруженная параллельно страница может содержать состояние до сохранения.
+  list.saved.forEach((item, id) => byId.set(id, item));
+  return [...byId.values()];
+}
+
+function billingManual(item){
+  return item?.observation?.source === 'manual';
+}
+
+function billingIsCurrent(view){
+  return billingView === view && view.user === CURRENT_USER && MODULE === 'billing' && billingIsAdmin();
+}
+
+function billingDeny(){
+  billingClear();
+  const access = document.getElementById('billingAccess');
+  access.textContent = 'Доступ к финансовым данным ограничен';
+  access.hidden = false;
+  document.getElementById('billingContent').hidden = true;
+}
+
+function billingRequest(path, options){
+  return fetch('/api/v1/billing/' + path, {...options, credentials: 'same-origin', cache: 'no-store'});
+}
+
+async function billingLoad(view, name){
+  if (!billingIsCurrent(view)) return;
+  const list = view.lists[name];
+  const config = BILLING_LISTS[name];
+  if (list.loading) return;
+  list.error = '';
+  list.loading = true;
+  billingRender(view, name);
+  try {
+    do {
+      const query = new URLSearchParams();
+      if (list.cursor) query.set('cursor', list.cursor);
+      const suffix = query.size ? '?' + query.toString() : '';
+      const response = await billingRequest(name + suffix, {signal: view.controller.signal});
+      if (!billingIsCurrent(view)) return;
+      if (response.status === 401) {
+        expireSession();
+        return;
+      }
+      if (response.status === 403) {
+        billingDeny();
+        return;
+      }
+      if (response.status === 503) {
+        list.error = 'Финансовые данные временно недоступны';
+        return;
+      }
+      if (!response.ok) throw new Error('billing_response');
+      const page = await response.json();
+      if (!billingIsCurrent(view)) return;
+      if (!Array.isArray(page?.items)) throw new Error('billing_page');
+      list.items.push(...page.items);
+      list.cursor = page.next_cursor || '';
+      list.loaded = true;
+    } while (config.allPages && list.cursor);
+  } catch(e) {
+    list.error = 'Не удалось загрузить ' + config.title;
+  } finally {
+    if (billingIsCurrent(view)) {
+      list.loading = false;
+      billingRender(view, name);
+    }
+  }
+}
+
+function billingFeedback(el, view, name, empty){
+  const list = view.lists[name];
+  const message = list.loading ? 'Загрузка…' : list.error || (list.loaded && !list.items.length && !list.saved.size ? empty : '');
+  el.replaceChildren();
+  if (message) {
+    const text = document.createElement('span');
+    text.className = 'mut';
+    text.textContent = message;
+    el.append(text);
+  }
+  if (!list.loading && (list.error || list.cursor)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sec sm';
+    button.textContent = list.error ? 'Повторить' : 'Показать ещё';
+    button.addEventListener('click', () => billingLoad(view, name));
+    el.append(button);
+  }
+}
+
+function billingDate(value){
+  if (!value) return '—';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split('-').reverse().join('.');
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? '—' : date.toLocaleString('ru-RU');
+}
+
+function billingMoney(money, empty = '—'){
+  if (money?.amount == null) return empty;
+  const [whole, fraction] = money.amount.split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  return (fraction === undefined ? grouped : grouped + ',' + fraction) + '\u00a0' + money.currency;
+}
+
+function billingObservation(observation){
+  if (!observation) return '';
+  return '<div class="billing-meta">Источник: ' + esc(billingSource(observation))
+    + ' · Наблюдение: ' + esc(billingDate(observation.observed_at)) + '</div>';
+}
+
+function billingSource(observation){
+  const names = {manual: 'Ручной ввод', provider_api: 'API сервиса', fixture: 'Тестовые данные'};
+  const source = observation?.source;
+  return Object.hasOwn(names, source) ? names[source] : source || '—';
+}
+
+function billingCardAction(type, label, target){
+  return '<button type="button" class="sec sm" data-action="' + type + '" data-target="' + esc(target) + '">' + label + '</button>';
+}
+
+function billingRenderCards(view){
+  const {accounts, subscriptions, services} = view.lists;
+  const cards = document.getElementById('billingCards');
+  billingFeedback(document.getElementById(BILLING_LISTS.accounts.status), view, 'accounts', '');
+  cards.innerHTML = Object.entries(BILLING_PROVIDERS).map(([provider, title]) => {
+    const matching = billingItems(accounts).filter(account => account.provider === provider);
+    let content = accounts.loaded && !accounts.loading && !accounts.error
+      ? '<div class="mut">Данных пока нет</div>' : '';
+    if (matching.length) content = matching.map(account => {
+      const balance = account.balance;
+      const negative = /^-/.test(balance?.money?.amount) && /[1-9]/.test(balance.money.amount);
+      const actual = balance?.effective_at || balance?.observation?.observed_at;
+      let details = '';
+      if (provider === 'bitrix24') {
+        details = billingAccountDetails(subscriptions, account.id, 'Подписки', 'Подписок пока нет', item =>
+          '<strong>' + esc(item.name) + '</strong>'
+          + '<div>Оплачено до: ' + billingDate(item.paid_through_date) + '</div>'
+          + '<div>Следующее списание: ' + billingDate(item.next_charge_date) + '</div>'
+          + (billingManual(item) ? '<div class="billing-edit">' + billingCardAction('editSubscription', 'Изменить', item.id) + '</div>' : ''));
+        if (billingManual(account)) details += '<div class="billing-edit">'
+          + billingCardAction('addSubscription', 'Добавить подписку', account.id) + '</div>';
+      }
+      if (provider === 'regru') {
+        details = billingAccountDetails(services, account.id, 'Услуги', 'Услуг пока нет', item =>
+          '<strong>' + esc(item.domain_name || item.service_id) + '</strong>'
+          + '<div class="billing-meta">' + esc(item.service_type)
+          + (item.domain_name ? ' · ' + esc(item.service_id) : '') + '</div>'
+          + '<div>Оплаченный период истекает: ' + billingDate(item.expiration_date) + '</div>');
+      }
+      const amount = provider === 'bitrix24' && !balance?.money ? '' :
+        '<div class="billing-amount' + (negative ? ' billing-negative' : '') + '">'
+        + esc(billingMoney(balance?.money, 'Сумма неизвестна')) + '</div>';
+      const editBalance = provider === 'ipeye' && billingManual(account) ? '<div class="billing-edit">'
+        + billingCardAction('balance', balance ? 'Изменить баланс' : 'Ввести баланс', account.id) + '</div>' : '';
+      return '<div class="billing-account"><div>' + esc(account.name || account.external_id)
+        + '</div>' + amount
+        + (actual ? '<div class="billing-meta">Актуальность баланса: ' + billingDate(actual) + '</div>' : '')
+        + billingObservation(balance?.observation || account.observation) + editBalance + details + '</div>';
+    }).join('');
+    const detailList = {bitrix24: 'subscriptions', regru: 'services'}[provider];
+    const feedback = detailList && matching.length ? '<div class="billing-feedback" role="status" data-list="' + detailList + '"></div>' : '';
+    const addAccount = ['ipeye', 'bitrix24'].includes(provider) ? billingCardAction('accounts', 'Добавить аккаунт', provider) : '';
+    return '<article class="card"><div class="billing-heading"><h3>' + title + '</h3>'
+      + addAccount + '</div>' + content + feedback + '</article>';
+  }).join('');
+  cards.querySelectorAll('[data-list]').forEach(el => billingFeedback(el, view, el.dataset.list, ''));
+}
+
+function billingAccountDetails(list, accountId, title, empty, renderItem){
+  const matching = billingItems(list).filter(item => item.account_id === accountId);
+  const items = matching.map(item => '<li>' + renderItem(item) + billingObservation(item.observation) + '</li>');
+  if (!items.length && (!list.loaded || list.loading || list.error)) return '';
+  return '<div class="billing-details"><b>' + title + '</b>'
+    + (items.length ? '<ul>' + items.join('') + '</ul>' : '<div class="mut">' + empty + '</div>') + '</div>';
+}
+
+function billingRenderHistory(view, name){
+  const list = view.lists[name];
+  const accounts = new Map(billingItems(view.lists.accounts).map(account => [account.id, account]));
+  const invoices = new Map(billingItems(view.lists.invoices).map(invoice => [invoice.id, invoice]));
+  const isInvoice = name === 'invoices';
+  const prefix = isInvoice ? 'billingInvoices' : 'billingOperations';
+  document.getElementById(isInvoice ? 'billingAddInvoice' : 'billingAddOperation').hidden = !accounts.size;
+  const rows = billingItems(list).map(item => {
+    const account = accounts.get(item.account_id);
+    const accountLabel = account ? billingAccountLabel(account) : '№ ' + item.account_id;
+    const invoice = invoices.get(item.invoice_id);
+    const cells = isInvoice
+      ? [accountLabel, item.number, billingMoney(item.money), item.status ? BILLING_INVOICE_STATUSES[item.status] || item.status : null,
+         billingDate(item.issued_on), billingDate(item.due_on)]
+      : [accountLabel, item.kind ? BILLING_OPERATION_KINDS[item.kind] || item.kind : null, billingMoney(item.money), billingDate(item.occurred_at),
+         item.invoice_id == null ? null : invoice?.number || '№ ' + item.invoice_id];
+    const row = document.createElement('tr');
+    cells.forEach((value, index) => {
+      const cell = row.insertCell();
+      cell.textContent = value ?? '—';
+      if (index === 2) cell.className = 'num';
+    });
+    const source = document.createElement('div');
+    source.className = 'billing-meta';
+    source.textContent = billingSource(item.observation);
+    row.cells[0].append(source);
+    if (account && billingManual(item)) {
+      const actions = document.createElement('div');
+      actions.className = 'billing-edit';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'sec sm';
+      edit.textContent = 'Изменить';
+      edit.addEventListener('click', () => billingOpenForm(name, item));
+      actions.append(edit);
+      row.cells[0].append(actions);
+    }
+    return row;
+  });
+  document.getElementById(prefix + 'Rows').replaceChildren(...rows);
+  document.getElementById(prefix + 'Table').hidden = !rows.length;
+  billingFeedback(document.getElementById(prefix + 'Status'), view, name, BILLING_LISTS[name].empty);
+}
+
+function billingRender(view, name){
+  if (BILLING_LISTS[name].allPages) billingRenderCards(view);
+  if (name === 'accounts' || name === 'invoices') billingRenderHistory(view, 'invoices');
+  if (name === 'accounts' || name === 'invoices' || name === 'operations') billingRenderHistory(view, 'operations');
+}
+
+/* ---- ручной ввод ---- */
+const billingDialog = document.getElementById('billingDialog');
+const billingForm = document.getElementById('billingForm');
+const billingFields = document.getElementById('billingFields');
+const billingSave = document.getElementById('billingSave');
+const billingCancel = document.getElementById('billingCancel');
+const billingAttemptKeys = new Map();
+let billingDraft = null;
+
+function billingCloseForm(){
+  billingDraft?.controller.abort();
+  billingDraft = null;
+  if (billingDialog.open) billingDialog.close();
+  billingFields.replaceChildren();
+  billingSetFormError('');
+  document.getElementById('billingFormTitle').textContent = '';
+}
+
+function billingSetFormError(message){
+  const error = document.getElementById('billingFormError');
+  error.textContent = message;
+  error.hidden = !message;
+}
+
+function billingInput(name, label, value, attrs = ''){
+  return '<div class="field"><label for="bf-' + name + '">' + label + '</label><input id="bf-' + name
+    + '" name="' + name + '" value="' + esc(value) + '" ' + attrs + '></div>';
+}
+
+function billingSelect(name, label, entries, selected, placeholder, required = true){
+  return '<div class="field"><label for="bf-' + name + '">' + label + '</label><select id="bf-' + name
+    + '" name="' + name + '"' + (required ? ' required' : '') + '><option value="">' + placeholder + '</option>'
+    + entries.map(([value, text]) => '<option value="' + esc(value) + '"'
+      + (String(value) === String(selected) ? ' selected' : '') + '>' + esc(text) + '</option>').join('')
+    + '</select></div>';
+}
+
+function billingLocalTime(value){
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return '';
+  const local = new Date(date.valueOf() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 19);
+}
+
+function billingTimeField(name, label, value){
+  return billingInput(name, label + ' (местное время, необязательно)', billingLocalTime(value),
+    'type="datetime-local" step="1"');
+}
+
+function billingMoneyFields(money){
+  return billingInput('amount', 'Сумма', money?.amount, 'required inputmode="decimal" maxlength="100"')
+    + billingInput('currency', 'Код валюты', money?.currency || 'RUB', 'required maxlength="3" placeholder="RUB"');
+}
+
+function billingAccountLabel(account){
+  return [BILLING_PROVIDERS[account.provider], account.name || account.external_id].filter(Boolean).join(' · ');
+}
+
+function billingFormMarkup(draft, accounts){
+  const {type, record = {}, account, provider} = draft;
+  if (type === 'accounts') {
+    return '<div class="modal-meta">' + esc(BILLING_PROVIDERS[provider]) + '</div>'
+      + billingInput('name', 'Название аккаунта', '', 'required maxlength="200"');
+  }
+  let fields = account ? '<p class="modal-meta">' + esc(billingAccountLabel(account)) + '</p>'
+    : billingSelect('account_id', 'Аккаунт', accounts.map(a => [a.id, billingAccountLabel(a)]), '', 'Выберите аккаунт');
+  if (type === 'balance') {
+    const balance = account.balance;
+    return fields + '<div class="field"><label class="billing-check"><input type="checkbox" name="unknown"'
+      + (balance && !balance.money ? ' checked' : '') + '>Баланс неизвестен</label></div>'
+      + '<div id="billingMoneyFields">' + billingMoneyFields(balance?.money) + '</div>'
+      + billingTimeField('effective_at', 'Актуален на', balance?.effective_at);
+  }
+  if (type === 'subscriptions') {
+    return fields + billingInput('name', 'Название подписки', record.name, 'required maxlength="200"')
+      + billingInput('paid_through_date', 'Оплачено до', record.paid_through_date, 'type="date" required')
+      + billingInput('next_charge_date', 'Следующее списание (необязательно)', record.next_charge_date, 'type="date"');
+  }
+  if (type === 'invoices') {
+    return fields + billingInput('number', 'Номер счёта', record.number, 'required maxlength="200"')
+      + billingMoneyFields(record.money)
+      + billingSelect('status', 'Статус', Object.entries(BILLING_INVOICE_STATUSES), record.status, 'Выберите статус')
+      + billingInput('issued_on', 'Выставлен (необязательно)', record.issued_on, 'type="date"')
+      + billingInput('due_on', 'Оплатить до (необязательно)', record.due_on, 'type="date"');
+  }
+  return fields + billingSelect('kind', 'Тип операции', Object.entries(BILLING_OPERATION_KINDS), record.kind, 'Выберите тип')
+    + billingMoneyFields(record.money)
+    + '<p class="modal-meta">Положительная сумма увеличивает баланс, отрицательная уменьшает.</p>'
+    + billingTimeField('occurred_at', 'Дата операции', record.occurred_at)
+    + billingSelect('invoice_id', 'Связанный счёт (необязательно)', [], '', 'Без счёта', false)
+    + '<div class="billing-feedback" id="billingInvoiceOptionsStatus" role="status"></div>';
+}
+
+function billingOpenForm(type, record, target){
+  const view = billingView;
+  if (!view || !billingIsCurrent(view) || billingDraft) return;
+  const accounts = billingItems(view.lists.accounts);
+  const account = accounts.find(a => a.id === (record?.account_id ?? target));
+  if (record && (!billingManual(record) || !account)) return;
+  if (type === 'balance' && (account?.provider !== 'ipeye' || !billingManual(account))) return;
+  if (type === 'subscriptions' && !record && (account?.provider !== 'bitrix24' || !billingManual(account))) return;
+  if (type === 'accounts' && !['ipeye', 'bitrix24'].includes(target)) return;
+  const draft = {view, type, record, account, provider: target, controller: new AbortController()};
+  billingDraft = draft;
+  const titles = {
+    accounts: 'Добавить аккаунт', balance: account?.balance ? 'Изменить баланс' : 'Ввести баланс',
+    subscriptions: record ? 'Изменить подписку' : 'Добавить подписку',
+    invoices: record ? 'Изменить счёт' : 'Добавить счёт',
+    operations: record ? 'Изменить операцию' : 'Добавить операцию'
+  };
+  document.getElementById('billingFormTitle').textContent = titles[type];
+  billingFields.innerHTML = billingFormMarkup(draft, accounts);
+  billingSetFormBusy(draft, false);
+  if (type === 'balance') billingToggleBalance();
+  billingDialog.showModal();
+  if (type === 'operations') {
+    draft.invoiceOptions = new Map();
+    draft.invoiceCursor = '';
+    draft.selectedInvoice = String(record?.invoice_id ?? '');
+    billingForm.elements.namedItem('account_id')?.addEventListener('change', () => {
+      draft.selectedInvoice = '';
+      billingRenderInvoiceOptions(draft);
+      billingLoadInvoiceOptions(draft);
+    });
+    billingForm.elements.namedItem('invoice_id').addEventListener('change', event => {
+      draft.selectedInvoice = event.target.value;
+    });
+    billingRenderInvoiceOptions(draft);
+    billingLoadInvoiceOptions(draft);
+  }
+}
+
+function billingToggleBalance(){
+  const unknown = billingForm.elements.namedItem('unknown').checked;
+  document.getElementById('billingMoneyFields').hidden = unknown;
+  billingForm.elements.namedItem('amount').disabled = unknown;
+  billingForm.elements.namedItem('currency').disabled = unknown;
+}
+
+function billingDraftCurrent(draft){
+  return billingDraft === draft && billingIsCurrent(draft.view);
+}
+
+function billingSelectedAccount(draft){
+  const selected = billingForm.elements.namedItem('account_id')?.value;
+  return draft.account || billingItems(draft.view.lists.accounts).find(account => String(account.id) === selected);
+}
+
+function billingOptionsForAccount(draft){
+  const account = billingSelectedAccount(draft);
+  const invoices = new Map(draft.invoiceOptions);
+  billingItems(draft.view.lists.invoices).forEach(invoice => invoices.set(invoice.id, invoice));
+  return account ? [...invoices.values()].filter(invoice => invoice.account_id === account.id) : [];
+}
+
+function billingRenderInvoiceOptions(draft){
+  const select = billingForm.elements.namedItem('invoice_id');
+  const options = billingOptionsForAccount(draft);
+  select.replaceChildren(new Option('Без счёта', ''), ...options.map(invoice =>
+    new Option(invoice.number || 'Счёт № ' + invoice.id, invoice.id)));
+  // Сохранённая связь подтверждена API, даже пока её счёт ещё не загружен.
+  if (draft.selectedInvoice && draft.selectedInvoice === String(draft.record?.invoice_id)
+      && !options.some(invoice => String(invoice.id) === draft.selectedInvoice)) {
+    select.add(new Option('Счёт № ' + draft.selectedInvoice, draft.selectedInvoice));
+  }
+  select.value = draft.selectedInvoice;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+  select.disabled = !billingSelectedAccount(draft);
+}
+
+async function billingLoadInvoiceOptions(draft){
+  if (!billingDraftCurrent(draft) || !billingSelectedAccount(draft) || draft.loadingInvoices || draft.allInvoices) return;
+  const status = document.getElementById('billingInvoiceOptionsStatus');
+  const list = draft.view.lists.invoices;
+  if (list.loaded && !list.cursor) return;
+  draft.loadingInvoices = true;
+  status.textContent = 'Загрузка счетов…';
+  try {
+    do {
+      const query = new URLSearchParams();
+      if (draft.invoiceCursor) query.set('cursor', draft.invoiceCursor);
+      const response = await billingRequest('invoices' + (query.size ? '?' + query.toString() : ''), {
+        signal: draft.controller.signal
+      });
+      if (!billingDraftCurrent(draft)) return;
+      if (response.status === 401) return expireSession();
+      if (response.status === 403) return billingDeny();
+      if (!response.ok) throw new Error('billing_invoices');
+      const page = await response.json();
+      if (!billingDraftCurrent(draft)) return;
+      if (!Array.isArray(page?.items)) throw new Error('billing_invoices');
+      page.items.forEach(invoice => draft.invoiceOptions.set(invoice.id, invoice));
+      draft.invoiceCursor = page.next_cursor || '';
+      billingRenderInvoiceOptions(draft);
+    } while (draft.invoiceCursor);
+    draft.allInvoices = true;
+    status.textContent = '';
+  } catch(e) {
+    if (!billingDraftCurrent(draft)) return;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'sec sm';
+    retry.textContent = 'Повторить';
+    retry.addEventListener('click', () => billingLoadInvoiceOptions(draft));
+    status.replaceChildren('Не удалось загрузить счета', retry);
+  } finally {
+    draft.loadingInvoices = false;
+  }
+}
+
+function billingFormPayload(draft){
+  const input = new FormData(billingForm);
+  const data = {};
+  const label = name => {
+    const value = input.get(name).trim();
+    if (!value) throw new Error('Заполните название или номер.');
+    return value;
+  };
+  const optional = (...names) => names.forEach(name => {
+    const value = input.get(name);
+    if (value) data[name] = value;
+  });
+  const timestamp = (name, existing) => {
+    const value = input.get(name);
+    if (!value) return;
+    const date = new Date(value);
+    if (Number.isNaN(date.valueOf()) || billingLocalTime(date.toISOString()).slice(0, value.length) !== value) {
+      throw new Error('Укажите корректное местное время.');
+    }
+    const initial = billingLocalTime(existing);
+    data[name] = initial === value || initial === value + ':00' ? existing : date.toISOString();
+  };
+  const money = (nonnegative = false) => {
+    const amount = input.get('amount').trim().replace(',', '.');
+    const currency = input.get('currency').trim().toUpperCase();
+    if (!/^-?\d+(\.\d+)?$/.test(amount)) throw new Error('Укажите сумму в десятичном формате, например 1200,50.');
+    if (nonnegative && /^-/.test(amount) && /[1-9]/.test(amount)) throw new Error('Сумма счёта должна быть неотрицательной.');
+    if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Укажите трёхбуквенный код валюты, например RUB.');
+    return {amount, currency};
+  };
+  const account = billingSelectedAccount(draft);
+  if (draft.type === 'accounts') return {provider: draft.provider, name: label('name')};
+  if (!account) throw new Error('Выберите аккаунт.');
+  if (!draft.record && draft.type !== 'balance') data.account_id = account.id;
+  if (draft.type === 'balance') {
+    data.money = input.has('unknown') ? null : money();
+    timestamp('effective_at', account.balance?.effective_at);
+  } else if (draft.type === 'subscriptions') {
+    data.name = label('name');
+    data.paid_through_date = input.get('paid_through_date');
+    optional('next_charge_date');
+  } else if (draft.type === 'invoices') {
+    data.number = label('number');
+    data.money = money(true);
+    data.status = input.get('status');
+    optional('issued_on', 'due_on');
+    if (data.issued_on && data.due_on && data.due_on < data.issued_on) {
+      throw new Error('Срок оплаты не может быть раньше даты выставления.');
+    }
+  } else {
+    data.kind = input.get('kind');
+    data.money = money();
+    timestamp('occurred_at', draft.record?.occurred_at);
+    const selected = input.get('invoice_id');
+    if (selected) {
+      const invoice = billingOptionsForAccount(draft).find(item => String(item.id) === selected);
+      if (!invoice && selected !== String(draft.record?.invoice_id)) throw new Error('Выберите счёт этого аккаунта.');
+      data.invoice_id = invoice?.id ?? draft.record.invoice_id;
+    }
+  }
+  return data;
+}
+
+function billingSetFormBusy(draft, busy){
+  draft.busy = busy;
+  billingFields.disabled = busy;
+  billingSave.disabled = busy;
+  billingCancel.disabled = busy;
+  billingSave.textContent = busy ? 'Сохранение…' : 'Сохранить';
+}
+
+async function billingSubmit(event){
+  event.preventDefault();
+  const draft = billingDraft;
+  if (!draft || !billingDraftCurrent(draft) || draft.busy) return;
+  billingSetFormError('');
+  let body;
+  try {
+    body = JSON.stringify(billingFormPayload(draft));
+  } catch(e) {
+    billingSetFormError(e.message);
+    return;
+  }
+  const {type, account, record} = draft;
+  const path = type === 'balance' ? 'accounts/' + account.id + '/balance' : type + (record ? '/' + record.id : '');
+  const method = record || type === 'balance' ? 'PUT' : 'POST';
+  const headers = {'Content-Type': 'application/json'};
+  const attempt = path + '\n' + body;
+  if (method === 'POST') {
+    if (!billingAttemptKeys.has(attempt)) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+      billingAttemptKeys.set(attempt, key);
+    }
+    headers['Idempotency-Key'] = billingAttemptKeys.get(attempt);
+  }
+  billingSetFormBusy(draft, true);
+  try {
+    const response = await billingRequest(path, {method, headers, body, signal: draft.controller.signal});
+    if (!billingDraftCurrent(draft)) return;
+    if (response.status === 401) return expireSession();
+    const result = await response.json().catch(() => null);
+    if (!billingDraftCurrent(draft)) return;
+    if (response.status === 403) {
+      billingSetFormError('Запись запрещена. ' + (result?.detail || 'Проверьте разрешение ручного ввода.'));
+      if (result?.detail === 'Доступ запрещён панелью') billingCheckSession();
+      return;
+    }
+    if ([400, 404, 409, 413, 422].includes(response.status)) {
+      const message = response.status === 409 ? 'Конфликт записи.' : 'Запись отклонена.';
+      billingSetFormError(message + (result?.detail ? ' ' + result.detail : ' Проверьте данные формы.'));
+      return;
+    }
+    if (response.status !== (method === 'POST' ? 201 : 200) || !result?.observation || (type !== 'balance' && !result.id)) {
+      throw new Error('billing_write_unconfirmed');
+    }
+    if (method === 'POST') billingAttemptKeys.delete(attempt);
+    // Ответ записи доступен сразу, даже если её ID ещё не попал в загруженные страницы.
+    const list = type === 'balance' ? 'accounts' : type;
+    const saved = type === 'balance' ? {...account, balance: result} : result;
+    draft.view.lists[list].saved.set(saved.id, saved);
+    billingCloseForm();
+    billingRender(draft.view, list);
+  } catch(e) {
+    if (billingDraftCurrent(draft)) {
+      billingSetFormError('Сервер не подтвердил сохранение. Данные оставлены в форме. Повторите с теми же данными.');
+    }
+  } finally {
+    if (billingDraftCurrent(draft)) billingSetFormBusy(draft, false);
+  }
+}
+
+billingForm.addEventListener('submit', billingSubmit);
+billingForm.addEventListener('change', event => {
+  if (event.target.name === 'unknown') billingToggleBalance();
+});
+billingDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  if (!billingDraft?.busy) billingCloseForm();
+});
+billingCancel.addEventListener('click', billingCloseForm);
+document.getElementById('billingCards').addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button || !billingView) return;
+  const {action, target} = button.dataset;
+  if (action === 'accounts') billingOpenForm(action, undefined, target);
+  if (action === 'balance') billingOpenForm(action, undefined, Number(target));
+  if (action === 'addSubscription') billingOpenForm('subscriptions', undefined, Number(target));
+  if (action === 'editSubscription') {
+    const record = billingItems(billingView.lists.subscriptions).find(item => String(item.id) === target);
+    if (record) billingOpenForm('subscriptions', record);
+  }
+});
+
+/* Сессия может истечь или измениться, пока вкладка открыта. */
+let billingSessionCheck = null;
+async function billingCheckSession(){
+  if (MODULE !== 'billing' || !billingIsAdmin() || document.hidden) return;
+  const user = CURRENT_USER;
+  if (billingSessionCheck === user) return;
+  billingSessionCheck = user;
+  try {
+    const response = await fetch('/api/v1/auth/me', {cache: 'no-store'});
+    if (user !== CURRENT_USER || MODULE !== 'billing') return;
+    if (response.status === 401) return expireSession();
+    if (response.status === 403) return billingDeny();
+    if (!response.ok) return;
+    const result = await response.json();
+    if (user !== CURRENT_USER || MODULE !== 'billing') return;
+    if (!result.authenticated) return expireSession();
+    if (result.user !== user.user || result.role !== user.role || result.expires_at !== user.expires_at) {
+      CURRENT_USER = result;
+      renderUserBadge();
+      if (result.role === 'pc_admin' && MODULE !== 'pcadmin') switchModule('pcadmin');
+    }
+  } catch(e) {
+    // Ошибку получения финансовых данных показывает соответствующий список.
+  } finally {
+    if (billingSessionCheck === user) billingSessionCheck = null;
+  }
+}
+
+document.addEventListener('visibilitychange', billingCheckSession);
+window.addEventListener('pagehide', () => {
+  if (MODULE === 'billing') switchModule('parking');
+});
+window.addEventListener('storage', e => {
+  if (e.key !== 'panel-session-change' || !billingIsAdmin()) return;
+  CURRENT_USER = null;
+  renderUserBadge();
+  checkAuth().then(ok => { if (ok) bootAfterAuth(); });
+});
 
 /* ---- продажи ---- */
 function money(v){return (Number(v)||0).toLocaleString('ru-RU')+' ₽'}
@@ -8701,7 +9489,6 @@ async function loadVersion(){
 function bootAfterAuth(){
   loadVersion();
   if (CURRENT_USER && CURRENT_USER.role === 'pc_admin') {
-    document.querySelectorAll('.modtab:not(.pcadmin-only)').forEach(el => { el.style.display = 'none'; });
     document.getElementById('pills').style.display = 'none';
     switchModule('pcadmin');
     return;
@@ -8713,6 +9500,8 @@ checkAuth().then(ok => {
 });
 setInterval(()=>{
   if (!CURRENT_USER || !CURRENT_USER.authenticated) return;
+  billingCheckSession();
+  if (CURRENT_USER.role === 'pc_admin') return;
   loadHeader();loadQueue();loadStatus();
 },15000);
 setInterval(()=>{
