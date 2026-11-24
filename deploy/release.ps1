@@ -6,18 +6,22 @@
     1. git fetch --tags --force origin;
     2. checkout detached tag;
     3. verify required local files from deploy/local-files.txt;
-    4. docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml [-f deploy/compose.prod.yaml] up -d --build --wait;
+    4. docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml [-f deploy/compose.prod.yaml] [--profile billing] up -d --build --wait;
     5. container table and GET /v1/status video-access.
   Tag format: ref-YYYYMMDD-N or ref-YYYYMMDD-prod-N or 40-char commit hash.
   -Prod: apply production overlay compose.prod.yaml (only allowed if deploy-role is reference).
+  -Billing: enable the billing profile (requires services/billing/.env).
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File deploy/release.ps1 ref-20261103-prod-1 -Prod
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File deploy/release.ps1 ref-20261123-prod-1 -Prod -Billing
 #>
 param(
     [Parameter(Mandatory, Position = 0)] [string] $Ref,
     [switch] $Prod,
     [string] $RemoteHost,
-    [string] $RepoUrl = 'ssh://github.com/hausond/bitrix-severbg.git'
+    [string] $RepoUrl = 'ssh://github.com/hausond/bitrix-severbg.git',
+    [switch] $Billing
 )
 . (Join-Path $PSScriptRoot 'remote.ps1')
 if (-not $RemoteHost) { $RemoteHost = $DefaultRemoteHost }
@@ -36,6 +40,7 @@ $prologue = @"
 
 Write-Host "== 1-2. git: $Ref"
 $refLabel = if ($Prod) { "$Ref (prod)" } else { "$Ref" }
+if ($Billing) { $refLabel += ' (billing)' }
 Invoke-Remote -RemoteHost $RemoteHost -Script ($prologue + "`n" + @"
 `$fresh = -not (Test-Path (Join-Path `$base '.git'))
 if (`$fresh) {
@@ -61,7 +66,9 @@ Add-Content -Encoding UTF8 -Path (Join-Path `$pd 'releases.log') -Value ("{0:s} 
 "@)
 
 Write-Host '== 3. local files'
-$required = (Read-LocalFileList (Get-RepoRoot) | Where-Object { -not $_.Optional } | ForEach-Object { ConvertTo-PsLiteral $_.Path }) -join ','
+$requiredPaths = @(Read-LocalFileList (Get-RepoRoot) | Where-Object { -not $_.Optional } | ForEach-Object { $_.Path })
+if ($Billing) { $requiredPaths += 'services/billing/.env' }
+$required = ($requiredPaths | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ','
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 `$base = Join-Path `$env:USERPROFILE $folder
 `$miss = @($required) | Where-Object { -not (Test-Path -LiteralPath (Join-Path `$base `$_) -PathType Leaf) }
@@ -70,7 +77,11 @@ if (`$miss) { throw ("missing files (deploy/sync-local-files.ps1 -Target ref): "
 "@
 
 $isProdParam = if ($Prod) { '$true' } else { '$false' }
-Write-Host "== 4. docker compose up (prod: $Prod)"
+$composeArgs = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
+if ($Prod) { $composeArgs += @('-f', 'deploy/compose.prod.yaml') }
+if ($Billing) { $composeArgs += @('--profile', 'billing') }
+$composeArgsLiteral = ($composeArgs | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ', '
+Write-Host "== 4. docker compose up (prod: $Prod, billing: $Billing)"
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 `$base = Join-Path `$env:USERPROFILE $folder
 Set-Location `$base
@@ -91,12 +102,10 @@ if (Test-Path -LiteralPath `$keyf -PathType Leaf) { `$env:PC_ADMIN_KEY_HOST_FILE
 `$secf = Join-Path `$env:ProgramData 'bitrix-auto\pc-admin\secret_key'
 if (Test-Path -LiteralPath `$secf -PathType Leaf) { `$env:PC_ADMIN_SECRET_HOST_FILE = `$secf; 'pc-admin encryption key: file' } else { 'pc-admin encryption key: no file' }
 
-`$composeFiles = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
 if ($isProdParam) {
     if (`$roleContent -ne 'reference') {
         throw "prod overlay compose.prod.yaml requires reference role (currently '`$roleContent' in `$role)"
     }
-    `$composeFiles += @('-f', 'deploy/compose.prod.yaml')
     'mode: prod (compose.prod.yaml)'
 } else {
     'mode: shadow (without prod overlay)'
@@ -105,16 +114,16 @@ if ($isProdParam) {
 `$policy = Join-Path `$base 'services\bitrix-gateway\policy.yaml'
 if (Test-Path -LiteralPath `$policy -PathType Leaf) { `$env:BITRIX_GW_POLICY_HOST_FILE = `$policy; 'policy: policy.yaml' } else { 'policy: policy.example.yaml' }
 `$env:BITRIX_AUTO_VERSION = $(ConvertTo-PsLiteral $Ref)
-docker compose --progress plain -p bitrix-auto-ref `$composeFiles up -d --build --remove-orphans --wait --wait-timeout 900
+`$composeArgs = @($composeArgsLiteral)
+docker compose --progress plain -p bitrix-auto-ref `$composeArgs up -d --build --remove-orphans --wait --wait-timeout 900
 if (`$LASTEXITCODE) { throw 'docker compose up: not all containers healthy' }
 "@
 
 Write-Host '== 5. status'
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 Set-Location (Join-Path `$env:USERPROFILE $folder)
-`$composeFiles = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
-if ($isProdParam) { `$composeFiles += @('-f', 'deploy/compose.prod.yaml') }
-docker compose -p bitrix-auto-ref `$composeFiles ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
+`$composeArgs = @($composeArgsLiteral)
+docker compose -p bitrix-auto-ref `$composeArgs ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
 # Query status internally
-docker compose -p bitrix-auto-ref `$composeFiles exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
+docker compose -p bitrix-auto-ref `$composeArgs exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
 "@

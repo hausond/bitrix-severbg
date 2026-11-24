@@ -262,7 +262,7 @@ wheels = [
 
 [[package]]
 name = "panel"
-version = "1.7"
+version = "1.8"
 source = { editable = "." }
 dependencies = [
     { name = "attrs" },

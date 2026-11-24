@@ -17,3 +17,4 @@ deploy/cert.pem                    # сертификат SSL для nginx
 deploy/key.pem                     # закрытый ключ SSL для nginx
 ? services/bitrix-gateway/policy.yaml  # политика шлюза с настоящим отправителем писем; нет — policy.example.yaml (запись off)
 ? deploy/.env                      # переменные подстановки compose (без секретов); нет — значения по умолчанию
+? services/billing/.env            # секрет браузерного API, HTTPS Origin и учётные данные выбранных адаптеров billing

@@ -1,0 +1,49 @@
+# Отдельный локальный стенд. TLS-файлы передаются через окружение.
+services:
+  panel:
+    build:
+      context: ..
+      dockerfile: services/panel/Dockerfile
+    environment:
+      PANEL_HOST: 0.0.0.0
+      PANEL_PORT: "8080"
+      PANEL_DB_PATH: /data/panel.db
+      PANEL_DATA_DIR: /data
+      PANEL_ADMIN_LOGIN: test-admin
+      PANEL_ADMIN_PASSWORD: example-panel-test-password
+      PANEL_OPERATOR_PASSWORD: example-operator-test-password
+      PANEL_PARKING_TOKEN: example-parking
+      PANEL_VIDEO_ACCESS_TOKEN: example-video
+      VIDEO_ACCESS_URL: http://127.0.0.1:8082
+      VIDEO_DATA_SOURCE: api
+      INTERCOM_ENABLED: "false"
+      ALLOWED_IPS: ${BILLING_TEST_ALLOWED_IPS:-192.0.2.1}
+    volumes:
+      - panel-test:/data
+  nginx:
+    image: nginx:1.27.4-alpine
+    ports:
+      - "127.0.0.1:18543:8443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${BILLING_TEST_CERT:?test certificate required}:/etc/nginx/certs/cert.pem:ro
+      - ${BILLING_TEST_KEY:?test key required}:/etc/nginx/certs/key.pem:ro
+  billing:
+    build:
+      context: ..
+      dockerfile: services/billing/Dockerfile
+    network_mode: service:nginx
+    depends_on:
+      nginx:
+        condition: service_started
+        restart: true
+    environment:
+      BILLING_BROWSER_ADDR: 127.0.0.1:8089
+      BILLING_TOKEN_PANEL_BROWSER: example-panel-browser
+      BILLING_PANEL_ORIGINS: https://localhost:18543
+      BILLING_WRITE_CALLERS: ${BILLING_TEST_WRITE_CALLERS:-}
+    volumes:
+      - billing-test:/data
+volumes:
+  panel-test:
+  billing-test:

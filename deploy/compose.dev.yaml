@@ -12,6 +12,9 @@
 name: bitrix-auto-stage
 
 services:
+  billing:
+    environment:
+      BILLING_WRITE_CALLERS: ${BILLING_DEV_WRITE_CALLERS:-}
   bitrix-gateway:
     environment:
       BITRIX_GW_TEST_OBJECTS: "off"
