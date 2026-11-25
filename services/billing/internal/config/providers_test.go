@@ -48,6 +48,19 @@ func TestLoad_ProviderDefaultsAndValidation(t *testing.T) {
 	t.Setenv("BILLING_UIS_CURRENCY", "RUB")
 	t.Setenv("BILLING_UIS_URL", "https://dataapi.uiscom.ru/v2.0?secret=example-url-token")
 	checkLoadError(t, "BILLING_UIS_URL")
+
+	t.Setenv("BILLING_UIS_MODE", "snapshot")
+	t.Setenv("BILLING_UIS_TOKEN", "")
+	t.Setenv("BILLING_UIS_SNAPSHOT_DIR", "relative")
+	checkLoadError(t, "BILLING_UIS_SNAPSHOT_DIR")
+	dir := t.TempDir()
+	t.Setenv("BILLING_UIS_SNAPSHOT_DIR", dir)
+	cfg, err = Load()
+	if err != nil || cfg.Sync.UIS == nil || cfg.Sync.UIS.SnapshotDir != dir || cfg.Sync.UIS.Token != "" || cfg.Sync.UIS.URL != "" {
+		t.Fatalf("настройки снимка UIS: %v", err)
+	}
+	t.Setenv("BILLING_UIS_CURRENCY", "USD")
+	checkLoadError(t, "BILLING_UIS_CURRENCY")
 }
 
 func checkLoadError(t *testing.T, key string) {
