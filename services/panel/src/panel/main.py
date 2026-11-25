@@ -12,12 +12,14 @@ from fastapi import FastAPI
 
 from panel import __version__
 from panel.accounts import AccountService
+from panel.adapters.bot import BotAdapter
 from panel.adapters.parking import ParkingAdapter
 from panel.adapters.pc_admin import PcAdminAdapter
 from panel.adapters.video_source import VideoApiConfig, VideoApiSource
 from panel.adapters.video_source import check_config as check_video_config
 from panel.api import errors
 from panel.api.accounts import router as accounts_router
+from panel.api.bot import router as bot_router
 from panel.api.middleware import RequestContext
 from panel.api.pcadmin import router as pc_admin_router
 from panel.api.routes import router
@@ -38,6 +40,7 @@ def create_app(
     intercom: IntercomService,
     pc_admin: PcAdminAdapter | None = None,
     accounts: AccountService | None = None,
+    bot: BotAdapter | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -72,11 +75,13 @@ def create_app(
         base_url=settings.pc_admin_url, token="", timeout=settings.pc_admin_timeout
     )
     app.state.accounts = accounts or AccountService(store, auth)
+    app.state.bot = bot or BotAdapter(base_url=settings.bot_url, token="", timeout=settings.bot_timeout)
 
     errors.install(app)
     app.include_router(router)
     app.include_router(accounts_router)
     app.include_router(pc_admin_router)
+    app.include_router(bot_router)
     app.add_middleware(RequestContext)
     return app
 
@@ -161,7 +166,15 @@ def main() -> None:
     if not pc_admin.configured:
         log_event("WARN", "не задан PANEL_PC_ADMIN_TOKEN: раздел «Администрирование ПК» недоступен", subsystem="config")
 
-    app = create_app(settings, store, auth, parking, video, intercom, pc_admin)
+    bot = BotAdapter(
+        base_url=settings.bot_url,
+        token=settings.bot_token,
+        timeout=settings.bot_timeout,
+    )
+    if not bot.configured:
+        log_event("WARN", "не задан PANEL_BOT_TOKEN: раздел «Bot» недоступен", subsystem="config")
+
+    app = create_app(settings, store, auth, parking, video, intercom, pc_admin, bot=bot)
     log_event(
         "INFO",
         "панель слушает",

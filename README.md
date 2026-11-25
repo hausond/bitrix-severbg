@@ -123,6 +123,7 @@ flowchart TD
 | [`redline-gateway`](services/redline-gateway/README.md) | **Python 3.12** | Шлюз к камерам Redline: Digest-авторизация, персональные мьютексы, защита от блокировки | `:8086` | `redline_gateway.db` (идемпотентность) |
 | [`panel`](services/panel/README.md) | **Python / JS** | Единая веб-панель управления оператора: UI, аудит, ручные операции, мониторинг | `:8080` | `panel.db` (сессии, журнал аудита) |
 | [`pc-admin`](services/pc-admin/README.md) | **Go 1.22+** | Администрирование ПК: реестр машин, состояние и ПО по SSH, порты и брандмауэр, автоопрос, контроль версий 1С по SMB | `:8087` | `pc-admin.db` (реестр, снимки, аудит) |
+| [`max-gateway`](services/max-gateway/README.md) | **Go 1.22+** | Мониторинг домофонов (TCP-проверка панелей) и оповещения о падениях в мессенджер МАКС ботом | `:8085` | `max-gateway.db` (состояние, журнал оповещений) |
 
 ### Общие модули монорепозитория
 - **`libs/go/`**: базовые системные пакеты для Go-сервисов (`problem`, `reqid`, `bearer`, `accesslog`, `deployrole`).

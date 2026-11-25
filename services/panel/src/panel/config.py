@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     # Опрос одной машины по SSH занимает до срока соединения и команды (по умолчанию 5 + 30 с).
     pc_admin_timeout: float = Field(default=60.0, alias="PANEL_PC_ADMIN_TIMEOUT", ge=1.0, le=300.0)
 
+    # Сервис бота (max-gateway): состояние домофонов, оповещения в MAX. Токен пуст — раздел «Bot» отвечает 503.
+    bot_url: str = Field(default="http://127.0.0.1:8085", alias="PANEL_BOT_URL")
+    bot_token: str = Field(default="", alias="PANEL_BOT_TOKEN")
+    bot_timeout: float = Field(default=30.0, alias="PANEL_BOT_TIMEOUT", ge=1.0, le=300.0)
+
     # Доступ и пользователи
     allowed_ips: str = Field(default="", alias="ALLOWED_IPS")
     admin_login: str = Field(default="admin", alias="PANEL_ADMIN_LOGIN")

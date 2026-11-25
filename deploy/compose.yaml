@@ -290,6 +290,7 @@ services:
       PANEL_PARKING_URL: http://parking:8081
       VIDEO_ACCESS_URL: http://video-access:8082
       PANEL_PC_ADMIN_URL: http://pc-admin:8087
+      PANEL_BOT_URL: http://max-gateway:8080
       VIDEO_DATA_SOURCE: api
       B24_TRANSPORT: gateway
       PANEL_BITRIX_GW_URL: http://bitrix-gateway:8080
@@ -311,6 +312,8 @@ services:
       parking:
         condition: service_healthy
       video-access:
+        condition: service_healthy
+      max-gateway:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]

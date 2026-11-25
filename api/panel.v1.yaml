@@ -23,7 +23,7 @@ tags:
   - name: Auth
     description: Сессионная аутентификация и управление правами доступа (RBAC)
   - name: Accounts
-    description: Самостоятельная регистрация пользователей и управление учётными записями (только роль admin: встроенная из окружения или назначенная из таблицы)
+    description: Самостоятельная регистрация пользователей и управление учётными записями (только роль admin — встроенная из окружения или назначенная из таблицы)
   - name: System
     description: Liveness/Readiness пробы, сбор метрик Prometheus и сквозной аудит
   - name: Parking Cameras
@@ -42,6 +42,8 @@ tags:
     description: Мониторинг вызывных панелей Beward и автосбор журналов доступа
   - name: PcAdmin
     description: Администрирование ПК — реестр машин, состояние и характеристики по SSH, установка служебного ключа (сервис pc-admin, роли pc_admin и admin)
+  - name: Bot
+    description: Бот уведомлений в МАКС — мониторинг домофонов и оповещения (сервис max-gateway, роли operator и admin)
 
 paths:
   /billing/accounts:
@@ -5443,6 +5445,180 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  # ---------------------------------------------------------------------------
+  # БОТ УВЕДОМЛЕНИЙ В МАКС (прокси к сервису max-gateway, api/max-gateway.v1.yaml)
+  # Доступ — роли operator и admin. Ошибки сервиса (400 validation_failed, 409 conflict,
+  # 502 upstream_unavailable) пробрасываются как есть.
+  # ---------------------------------------------------------------------------
+  /bot/status:
+    get:
+      tags: [Bot]
+      summary: "Состояние бота: настроен ли, доступен ли сервис, сведения и готовность"
+      responses:
+        '200':
+          description: >
+            Всегда 200. `configured` — задан ли токен панели к сервису бота; `available` — отвечает ли
+            сервис; `info` — ответ max-gateway GET /v1/info (режим, пороги, chat_id_set, версия);
+            `ready` — ответ GET /readyz (проверки db/panel/max) или null; `error` — текст ошибки, если недоступен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, available]
+                properties:
+                  configured:
+                    type: boolean
+                  available:
+                    type: boolean
+                  info:
+                    type: object
+                    nullable: true
+                  ready:
+                    type: object
+                    nullable: true
+                  error:
+                    type: string
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /bot/stats:
+    get:
+      tags: [Bot]
+      summary: Статистика отправленных сообщений (агрегаты по журналу оповещений)
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            default: 30
+      responses:
+        '200':
+          description: Проксирует GET /v1/alerts/stats (total/down/up/sent/failed, последние времена)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/domophones:
+    get:
+      tags: [Bot]
+      summary: Текущее состояние домофонов (прокси GET /v1/domophones)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/alerts:
+    get:
+      tags: [Bot]
+      summary: Журнал оповещений (прокси GET /v1/alerts)
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+    put:
+      tags: [Bot]
+      summary: Включить или выключить отправку оповещений и задать пороги (прокси PUT /v1/alerts)
+      description: >
+        Доступно только роли admin. В аудит панели пишется `bot_alerts_update` (on/off).
+        Изменяющий запрос шлётся в сервис с заголовком Idempotency-Key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotAlertsRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '400':
+          $ref: '#/components/responses/BotProblem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/check:
+    post:
+      tags: [Bot]
+      summary: Внеочередной цикл проверки домофонов (прокси POST /v1/checks)
+      responses:
+        '200':
+          description: Итог цикла (total/up/down/events/sent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/BotProblem'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/test:
+    post:
+      tags: [Bot]
+      summary: Тестовое сообщение в чат МАКС (прокси POST /v1/alerts/test)
+      description: Доступно только роли admin. В аудит панели пишется `bot_test`.
+      responses:
+        '200':
+          description: Отправлено (message_id) или ошибка отправки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
 components:
   headers:
     X-Request-ID:
@@ -5558,6 +5734,24 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    BotObject:
+      description: Ответ сервиса бота как есть (по api/max-gateway.v1.yaml)
+      content:
+        application/json:
+          schema:
+            type: object
+    BotProblem:
+      description: Ошибка сервиса бота проброшена как есть (400 validation_failed, 409 conflict)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    BotUnavailable:
+      description: Сервис бота не подключён (bot_not_configured) или недоступен (upstream_unavailable, bot_auth_failed)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     Unauthorized:
       description: Сессия отсутствует или недействительна (HTTP 401)
       headers:
@@ -5593,6 +5787,25 @@ components:
             request_id: "0192c3a4-7b12-789a-bcde-0123456789ab"
 
   schemas:
+    BotAlertsRequest:
+      type: object
+      description: Включение/выключение оповещений и пороги подтверждения (прокси PUT /v1/alerts сервиса max-gateway)
+      additionalProperties: false
+      required: [enabled, confirm_fail, confirm_ok]
+      properties:
+        enabled:
+          type: boolean
+          description: Отправлять ли оповещения в МАКС
+        confirm_fail:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Сколько неудач подряд подтверждают недоступность домофона
+        confirm_ok:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Сколько удач подряд подтверждают возврат домофона
     PcRouterCreateRequest:
       type: object
       description: >
@@ -6140,7 +6353,7 @@ components:
           example: 1730016000
         can_manage_users:
           type: boolean
-          description: Можно ли управлять учётными записями (true у роли admin: встроенной и назначенной из таблицы)
+          description: Можно ли управлять учётными записями (true у роли admin — встроенной и назначенной из таблицы)
           example: true
 
     UserSession:

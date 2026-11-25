@@ -424,6 +424,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
     <button type="button" class="modtab" data-m="sales" onclick="switchModule('sales')"><svg class="i"><use href="#i-chart"/></svg>Продажи</button>
     <button type="button" class="modtab" data-m="billing" hidden onclick="switchModule('billing')"><svg class="i"><use href="#i-chart"/></svg>Сервисы</button>
     <button type="button" class="modtab" data-m="system" onclick="switchModule('system')"><svg class="i"><use href="#i-activity"/></svg>Система</button>
+    <button type="button" class="modtab" data-m="bot" onclick="switchModule('bot')"><svg class="i"><use href="#i-pulse"/></svg>Бот</button>
     <button type="button" class="modtab pcadmin-only" data-m="pcadmin" style="display:none" onclick="switchModule('pcadmin')"><svg class="i"><use href="#i-monitor"/></svg>Администрирование ПК</button>
   </div>
   <div class="sb-spacer"></div>
@@ -1557,6 +1558,86 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 <!-- ===================== МОДУЛЬ: АДМИНИСТРИРОВАНИЕ ПК ===================== -->
 <!-- Реестр машин, состояние и характеристики по SSH, установка служебного ключа, журнал
      (сервис pc-admin: docs/adr/0002-pc-admin.md). Роли pc_admin и admin видят этот модуль, остальные — нет. -->
+<div class="module" id="m-bot">
+
+<nav>
+  <button type="button" class="navb active" data-bv="boverview" onclick="bgo('boverview')">Обзор</button>
+  <button type="button" class="navb" data-bv="bdomophones" onclick="bgo('bdomophones')">Домофоны</button>
+  <button type="button" class="navb" data-bv="balerts" onclick="bgo('balerts')">Оповещения</button>
+</nav>
+
+<div class="wrap">
+  <section id="v-boverview" class="view active">
+    <div class="toolbar">
+      <button class="sec sm" onclick="btnLoad(this,()=>botLoad())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+      <span class="sp"></span>
+      <span class="mut" id="botStatusTime"></span>
+    </div>
+    <div id="botStatusCard"></div>
+    <div class="panel" style="margin-top:14px">
+      <h2 class="sec">Статистика отправленных сообщений</h2>
+      <div class="toolbar">
+        <label class="mut">Период, дней:
+          <input id="botDays" type="number" min="1" max="365" value="30" style="width:80px" onchange="botLoadStats()">
+        </label>
+        <button class="sec sm" onclick="btnLoad(this,()=>botLoadStats())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+      </div>
+      <div class="kpi" id="botStats"></div>
+    </div>
+    <div class="panel admin-only" style="margin-top:14px">
+      <h2 class="sec">Управление ботом <span class="hint" data-no-collapse="1" style="display:none"></span></h2>
+      <div class="switch">
+        <label class="mut"><input type="checkbox" id="botEnabled" onchange="botToggle(this)"> Оповещения в МАКС включены</label>
+        <span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>botTest())"><svg class="i"><use href="#i-play"/></svg>Тестовое сообщение</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>botCheck())"><svg class="i"><use href="#i-pulse"/></svg>Проверить домофоны</button>
+      </div>
+      <div class="toolbar" style="margin-top:8px">
+        <label class="mut">Порог «недоступен»: <input id="botFail" type="number" min="1" max="100" value="3" style="width:70px"></label>
+        <label class="mut">Порог «на связи»: <input id="botOk" type="number" min="1" max="100" value="2" style="width:70px"></label>
+        <button class="sec sm" onclick="btnLoad(this,()=>botSaveThresholds())">Сохранить пороги</button>
+      </div>
+      <div class="hint" data-no-collapse="1">Оповещения по умолчанию выключены. Включение — осознанное решение владельца: сообщения уйдут в чат МАКС при подтверждённом падении домофона.</div>
+    </div>
+  </section>
+
+  <section id="v-bdomophones" class="view">
+    <div class="panel">
+      <h2 class="sec">Домофоны</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>botLoadDomophones())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="botDomInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:600px">
+        <table>
+          <thead><tr><th>Объект</th><th style="width:150px">Подъезд</th><th style="width:140px">IP</th><th style="width:110px">Состояние</th><th style="width:90px">Сбоев</th><th style="width:90px">Успехов</th><th>Ошибка</th></tr></thead>
+          <tbody id="botDevRows"><tr><td colspan="7" class="empty">Загружаю...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-balerts" class="view">
+    <div class="panel">
+      <h2 class="sec">Журнал оповещений</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>botLoadAlerts())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="botAlertsInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:600px">
+        <table>
+          <thead><tr><th style="width:170px">Время</th><th>Объект</th><th style="width:150px">Подъезд</th><th style="width:140px">IP</th><th style="width:110px">Событие</th><th style="width:110px">Отправлено</th></tr></thead>
+          <tbody id="botAlertRows"><tr><td colspan="6" class="empty">Загружаю...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+</div>
+<!-- ===================== /РАЗДЕЛ: БОТ УВЕДОМЛЕНИЙ ===================== -->
+
 <div class="module" id="m-pcadmin">
 
 <nav>
@@ -2695,6 +2776,7 @@ function switchModule(m){
     sales: 'Продажи услуг',
     billing: 'Сервисы',
     system: 'Система',
+    bot: 'Бот уведомлений',
     pcadmin: 'Администрирование ПК'
   };
   document.getElementById('brand').textContent = titles[m] || '—';
@@ -2702,6 +2784,7 @@ function switchModule(m){
   document.getElementById('pills').style.display = (m==='parking'?'':'none');
   if(m==='video'){ vgo('voverview'); }
   if(m==='system'){ sgo('soverview'); }
+  if(m==='bot'){ bgo('boverview'); }
   if(m==='pcadmin'){ pgo('pmachines'); }
   if(m==='intercom'){ igo('doverview'); }
   if(m==='basip'){ /* модуль в разработке — данных нет */ }
@@ -3502,6 +3585,152 @@ const PC_ERR_SHORT={
   host_key_mismatch:'ключ хоста сменился',
   command_timeout:'таймаут'
 };
+
+/* ===================== БОТ УВЕДОМЛЕНИЙ: мониторинг домофонов и оповещения в МАКС (шаг: раздел Bot) ===================== */
+let BOT_STATUS=null, BOT_STATS=null;
+
+function bgo(v){
+  switchView('bot','bv',v);
+  if(v==='boverview')botLoad();
+  if(v==='bdomophones')botLoadDomophones();
+  if(v==='balerts')botLoadAlerts();
+}
+
+function botDot(ok,text){return `<span class="dot ${ok?'d-ok':'d-err'}"></span> ${esc(text||'')}`}
+
+function botRenderStatus(){
+  const el=document.getElementById('botStatusCard');
+  if(!el)return;
+  if(!BOT_STATUS){ el.innerHTML='<div class="panel"><div class="hint">Нет данных</div></div>'; return; }
+  const s=BOT_STATUS;
+  const info=s.info||{}; const ready=s.ready||{};
+  const checks=Array.isArray(ready.checks)?ready.checks:[];
+  const chatOk=!!info.chat_id_set;
+  const alerts=!!info.alerts;
+  const cards=[
+    {t:'Сервис бота', ok:!!s.available, body:s.error?`<div class="row"><span class="mut">Ошибка:</span><span>${esc(s.error)}</span></div>`
+        :`<div class="row"><span class="mut">Подключение:</span><b>${s.configured?'настроено':'не задано'}</b></div>`},
+    {t:'Оповещения', ok:alerts, body:`<div class="row"><span class="mut">Отправка в МАКС:</span><span class="badge ${alerts?'b-ok':'b-mut'}">${alerts?'включена':'выключена'}</span></div>
+        <div class="row"><span class="mut">Чат задан:</span><span class="badge ${chatOk?'b-ok':'b-err'}">${chatOk?'да':'нет'}</span></div>`},
+    {t:'Проверка домофонов', ok:!!info.interval_seconds, body:`<div class="row"><span class="mut">Интервал, с:</span><b>${info.interval_seconds||'—'}</b></div>
+        <div class="row"><span class="mut">Пороги:</span><b>${(info.thresholds&&info.thresholds.confirm_fail)||'—'} / ${(info.thresholds&&info.thresholds.confirm_ok)||'—'}</b></div>
+        <div class="row"><span class="mut">Домофонов:</span><b>${info.devices!=null?info.devices:'—'}</b></div>`},
+    {t:'Готовность (readyz)', ok:checks.length?checks.every(c=>c.ok):(!!ready.status), body:checks.length?checks.map(c=>`<div class="row"><span class="mut">${esc(c.name)}:</span>${botDot(c.ok,c.ok?'ок':'нет')}</div>`).join(''):'<div class="hint">нет данных</div>'}
+  ];
+  el.innerHTML='<div class="cards">'+cards.map(c=>`<div class="card"><h3>${botDot(c.ok,c.t)}</h3>${c.body}</div>`).join('')+'</div>';
+  if(info.thresholds){
+    const f=document.getElementById('botFail'), o=document.getElementById('botOk');
+    if(f&&document.activeElement!==f)f.value=info.thresholds.confirm_fail;
+    if(o&&document.activeElement!==o)o.value=info.thresholds.confirm_ok;
+  }
+  const en=document.getElementById('botEnabled');
+  if(en&&document.activeElement!==en)en.checked=alerts;
+}
+
+async function botLoad(){
+  const timeEl=document.getElementById('botStatusTime');
+  BOT_STATUS=await j('/api/v1/bot/status').catch(e=>({configured:false,available:false,error:String(e&&e.message||e)}));
+  if(timeEl)timeEl.textContent='Обновлено: '+new Date().toLocaleTimeString('ru-RU');
+  botRenderStatus();
+  botLoadStats();
+}
+
+async function botLoadStats(){
+  const el=document.getElementById('botStats');
+  if(!el)return;
+  const days=parseInt((document.getElementById('botDays')||{}).value||'30',10)||30;
+  let st;
+  try{ st=await j('/api/v1/bot/stats?days='+encodeURIComponent(days)); }
+  catch(e){ el.innerHTML='<div class="hint">Статистика недоступна</div>'; return; }
+  BOT_STATS=st;
+  const box=(v,l,err)=>`<div class="box"><div class="v${err?' err':''}">${v}</div><div class="l">${esc(l)}</div></div>`;
+  el.innerHTML=[
+    box(st.total!=null?st.total:'—','Событий всего'),
+    box(st.down!=null?st.down:'—','Падений'),
+    box(st.up!=null?st.up:'—','Возвратов'),
+    box(st.sent!=null?st.sent:'—','Отправлено в МАКС'),
+    box(st.failed!=null?st.failed:'—','Не отправлено', (st.failed||0)>0),
+    box(fmtBotTime(st.last_alert_at),'Последнее событие'),
+    box(fmtBotTime(st.last_sent_at),'Последняя отправка')
+  ].join('');
+}
+
+function fmtBotTime(iso){
+  if(!iso)return '—';
+  const d=new Date(iso);
+  return isNaN(d)?'—':d.toLocaleString('ru-RU');
+}
+
+async function botToggle(cb){
+  const enabled=!!cb.checked;
+  const fail=parseInt((document.getElementById('botFail')||{}).value||'3',10)||3;
+  const ok=parseInt((document.getElementById('botOk')||{}).value||'2',10)||2;
+  try{
+    await btnLoad(cb,()=>j('/api/v1/bot/alerts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,confirm_fail:fail,confirm_ok:ok})}));
+  }catch(e){ cb.checked=!enabled; return; }
+  botLoad();
+}
+
+async function botSaveThresholds(){
+  const enabled=!!(document.getElementById('botEnabled')||{}).checked;
+  const fail=parseInt((document.getElementById('botFail')||{}).value||'3',10)||3;
+  const ok=parseInt((document.getElementById('botOk')||{}).value||'2',10)||2;
+  await j('/api/v1/bot/alerts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,confirm_fail:fail,confirm_ok:ok})});
+  botLoad();
+}
+
+async function botTest(){
+  const res=await j('/api/v1/bot/test',{method:'POST'});
+  alert((res&&res.ok)?('Тестовое сообщение отправлено'+(res.message_id?(' (id '+res.message_id+')'):'')):('Не отправлено: '+((res&&res.error)||'неизвестно')));
+}
+
+async function botCheck(){
+  try{
+    const res=await j('/api/v1/bot/check',{method:'POST'});
+    alert('Цикл проверки выполнен: всего '+(res.total??'—')+', доступно '+(res.up??'—')+', недоступно '+(res.down??'—')+', событий '+(res.events??'—'));
+  }catch(e){
+    const m=String(e&&e.message||e);
+    alert(m.includes('409')?'Цикл проверки уже идёт.':('Ошибка: '+m));
+  }
+  botLoad();
+}
+
+async function botLoadDomophones(){
+  const tb=document.getElementById('botDevRows');
+  const info=document.getElementById('botDomInfo');
+  if(!tb)return;
+  let data;
+  try{ data=await j('/api/v1/bot/domophones'); }
+  catch(e){ tb.innerHTML='<tr><td colspan="7" class="empty">Недоступно</td></tr>'; if(info)info.textContent=String(e&&e.message||e); return; }
+  const list=(data&&data.domophones)||[];
+  if(info)info.textContent='Всего: '+list.length;
+  if(!list.length){ tb.innerHTML='<tr><td colspan="7" class="empty">Нет данных</td></tr>'; return; }
+  const st={up:['b-ok','доступен'],down:['b-err','недоступен'],unknown:['b-mut','неизвестно']};
+  tb.innerHTML=list.map(d=>{
+    const m=st[d.state]||st.unknown;
+    return `<tr><td>${esc(d.site||'')}</td><td>${esc(d.entrance||'')}</td><td class="num">${esc(d.host||'')}</td>
+      <td><span class="badge ${m[0]}">${m[1]}</span></td><td class="num">${d.fail_count??''}</td><td class="num">${d.ok_count??''}</td>
+      <td class="mut">${esc(d.last_error||'')}</td></tr>`;
+  }).join('');
+}
+
+async function botLoadAlerts(){
+  const tb=document.getElementById('botAlertRows');
+  const info=document.getElementById('botAlertsInfo');
+  if(!tb)return;
+  let data;
+  try{ data=await j('/api/v1/bot/alerts?limit=200'); }
+  catch(e){ tb.innerHTML='<tr><td colspan="6" class="empty">Недоступно</td></tr>'; if(info)info.textContent=String(e&&e.message||e); return; }
+  const list=(data&&data.alerts)||[];
+  if(info)info.textContent='Показано: '+list.length;
+  if(!list.length){ tb.innerHTML='<tr><td colspan="6" class="empty">Записей нет</td></tr>'; return; }
+  tb.innerHTML=list.map(a=>{
+    const kind=a.kind==='down'?'<span class="badge b-err">недоступен</span>':(a.kind==='up'?'<span class="badge b-ok">на связи</span>':esc(a.kind||''));
+    const sent=a.sent?'<span class="badge b-ok">да</span>':'<span class="badge b-mut">нет</span>';
+    return `<tr><td class="num">${fmtBotTime(a.ts)}</td><td>${esc(a.site||'')}</td><td>${esc(a.entrance||'')}</td>
+      <td class="num">${esc(a.host||'')}</td><td>${kind}</td><td>${sent}</td></tr>`;
+  }).join('');
+}
 
 function pgo(v){
   switchView('pcadmin','pv',v);
