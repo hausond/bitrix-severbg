@@ -38,9 +38,13 @@ func integrations(cfg config.Sync, client *http.Client) []integration {
 	}
 	if c := cfg.UIS; c != nil {
 		api := provider.UIS{HTTP: client, URL: c.URL, Token: c.Token, AccountID: c.ID, Currency: c.Currency}
+		fetch := api.FetchBalance
+		if c.SnapshotDir != "" {
+			fetch = (provider.UISSnapshot{Dir: c.SnapshotDir, AccountID: c.ID}).FetchBalance
+		}
 		result = append(result, integration{
 			account: domain.Account{Provider: "uis", ExternalID: c.ID, Name: "UIS"},
-			balance: api.FetchBalance,
+			balance: fetch,
 		})
 	}
 	return result
@@ -96,7 +100,11 @@ func (p integration) refreshBalance(ctx context.Context, db *store.Store) error 
 		return err
 	}
 	account := p.observedAccount()
-	balance.Observation = account.Observation
+	if balance.Observation.ObservedAt.IsZero() {
+		balance.Observation = account.Observation
+	} else {
+		account.Observation = balance.Observation
+	}
 	account.Balance = &balance
 	return db.Save(ctx, []store.AccountData{{Account: account}})
 }

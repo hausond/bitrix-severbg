@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -47,8 +48,9 @@ type Mango struct {
 
 type UIS struct {
 	Account
-	Token    string
-	Currency string
+	Token       string
+	Currency    string
+	SnapshotDir string
 }
 
 func loadSync() (Sync, error) {
@@ -69,31 +71,47 @@ func loadSync() (Sync, error) {
 	if err != nil {
 		return Sync{}, err
 	}
-	s.UIS, err = loadProvider("BILLING_UIS", "https://dataapi.uiscom.ru/v2.0", loadUIS)
+	s.UIS, err = loadUIS()
 	return s, err
 }
 
 var accountIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func loadProvider[T any](prefix, defaultURL string, load func(string, Account) (*T, error)) (*T, error) {
+	account, err := loadAccount(prefix)
+	if err != nil || account.ID == "" {
+		return nil, err
+	}
+	account.URL, err = loadEndpoint(prefix, defaultURL)
+	if err != nil {
+		return nil, err
+	}
+	return load(prefix, account)
+}
+
+func loadAccount(prefix string) (Account, error) {
 	enabled, err := strconv.ParseBool(env(prefix+"_ENABLED", "false"))
 	if err != nil {
-		return nil, fmt.Errorf("%s_ENABLED: ожидается true или false", prefix)
+		return Account{}, fmt.Errorf("%s_ENABLED: ожидается true или false", prefix)
 	}
 	if !enabled {
-		return nil, nil
+		return Account{}, nil
 	}
 
 	id := strings.TrimSpace(env(prefix+"_ACCOUNT_ID", ""))
 	if !accountIDPattern.MatchString(id) {
-		return nil, fmt.Errorf("%s_ACCOUNT_ID: ожидается устойчивый идентификатор аккаунта", prefix)
+		return Account{}, fmt.Errorf("%s_ACCOUNT_ID: ожидается устойчивый идентификатор аккаунта", prefix)
 	}
+	return Account{ID: id}, nil
+}
+
+func loadEndpoint(prefix, defaultURL string) (string, error) {
 	endpoint := env(prefix+"_URL", defaultURL)
 	u, err := url.Parse(endpoint)
 	if err != nil || !validEndpoint(u) {
-		return nil, fmt.Errorf("%s_URL: ожидается URL HTTPS или локальный URL HTTP", prefix)
+		return "", fmt.Errorf("%s_URL: ожидается URL HTTPS или локальный URL HTTP", prefix)
 	}
-	return load(prefix, Account{ID: id, URL: endpoint})
+	return endpoint, nil
 }
 
 func validEndpoint(u *url.URL) bool {
@@ -127,12 +145,35 @@ func loadMango(prefix string, account Account) (*Mango, error) {
 	return cfg, nil
 }
 
-func loadUIS(prefix string, account Account) (*UIS, error) {
+func loadUIS() (*UIS, error) {
+	const prefix = "BILLING_UIS"
+	account, err := loadAccount(prefix)
+	if err != nil || account.ID == "" {
+		return nil, err
+	}
 	id, err := strconv.ParseUint(account.ID, 10, 64)
 	if err != nil || id == 0 || strconv.FormatUint(id, 10) != account.ID {
 		return nil, fmt.Errorf("%s_ACCOUNT_ID: ожидается числовой app_id", prefix)
 	}
 	cfg := &UIS{Account: account, Currency: env(prefix+"_CURRENCY", "")}
+	switch env(prefix+"_MODE", "data_api") {
+	case "snapshot":
+		if cfg.Currency != "RUB" {
+			return nil, errors.New("BILLING_UIS_CURRENCY: для снимка ожидается RUB")
+		}
+		cfg.SnapshotDir = env(prefix+"_SNAPSHOT_DIR", "")
+		if !filepath.IsAbs(cfg.SnapshotDir) {
+			return nil, errors.New("BILLING_UIS_SNAPSHOT_DIR: ожидается абсолютный путь")
+		}
+		return cfg, nil
+	case "data_api":
+		cfg.URL, err = loadEndpoint(prefix, "https://dataapi.uiscom.ru/v2.0")
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errors.New("BILLING_UIS_MODE: ожидается data_api или snapshot")
+	}
 	if _, err := domain.ParseMoney("0", cfg.Currency); err != nil {
 		return nil, fmt.Errorf("%s_CURRENCY: ожидается код валюты ISO 4217", prefix)
 	}

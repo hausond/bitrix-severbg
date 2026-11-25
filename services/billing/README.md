@@ -58,13 +58,18 @@ curl.exe -s -H "Authorization: Bearer $env:BILLING_TOKEN_PANEL" http://127.0.0.1
 |---|---|---|
 | Рег.ру | `BILLING_REGRU_ENABLED=true` | `BILLING_REGRU_ACCOUNT_ID`, `BILLING_REGRU_USERNAME`, `BILLING_REGRU_PASSWORD` |
 | MANGO OFFICE | `BILLING_MANGO_ENABLED=true` | `BILLING_MANGO_ACCOUNT_ID`, `BILLING_MANGO_API_KEY`, `BILLING_MANGO_API_SALT`, `BILLING_MANGO_TIMEZONE` |
-| UIS | `BILLING_UIS_ENABLED=true` | `BILLING_UIS_ACCOUNT_ID` (числовой `app_id`), `BILLING_UIS_TOKEN`, `BILLING_UIS_CURRENCY` (код ISO 4217) |
+| UIS Data API | `BILLING_UIS_ENABLED=true`, режим `data_api` по умолчанию | `BILLING_UIS_ACCOUNT_ID` (числовой `app_id`), `BILLING_UIS_TOKEN`, `BILLING_UIS_CURRENCY` (код ISO 4217) |
+| UIS из снимка | `BILLING_UIS_ENABLED=true`, `BILLING_UIS_MODE=snapshot` | Подтверждённый `BILLING_UIS_ACCOUNT_ID`, `BILLING_UIS_CURRENCY=RUB`, абсолютный `BILLING_UIS_SNAPSHOT_DIR` |
 
 Рег.ру возвращает предоплату и список активных услуг всех типов. API отдаёт услуги постранично через `GET /api/v1/billing/services`, связывая их с аккаунтами по `account_id`. `expiration_date` — дата истечения оплаченного периода. Услуга, исчезнувшая из свежего успешного списка, перестаёт отображаться. Если она снова появится, её локальный ID сохранится. [Рег.API 2](https://www.reg.ru/reseller/api2doc)
 
 Для MANGO OFFICE укажите часовой пояс IANA, который соответствует времени `response_at` кабинета. При переданном в ответе смещении используется это смещение. В `balance.effective_at` хранится время актуальности баланса, в `balance.observation.observed_at` — время получения. [Получение баланса](https://docs.mango-office.ru/ru/5_api-i-razrabotka/1_api-mango-office/5_opisanie_metodov_api_virtualnoy_ats_mango/7_7_api_konfiguratsiya/3_7_6_poluchenie_balansa.html)
 
 UIS сохраняет `balance`. Для ответа без валюты используется `BILLING_UIS_CURRENCY`. [Метод get.account](https://www.uiscom.ru/academiya/spravochnyj-centr/dokumentatsiya-api/data_api/account/get_account/)
+
+Режим снимка читает `uis-balance.json` из выделенного каталога. Он сохраняет время наблюдения из файла и источник «Личный кабинет UIS». При повторе файла, при более старом наблюдении и при ошибке чтения в SQLite остаётся последнее успешное наблюдение. Токен Data API для этого режима не требуется.
+
+На черновике добавьте `-f deploy/compose.uis-snapshot.yaml` после основного Compose и `compose.dev.yaml`. Задайте `BILLING_UIS_SNAPSHOT_HOST_DIR` в локальном окружении запуска Compose и числовой `BILLING_UIS_ACCOUNT_ID` в `services/billing/.env` черновика. Оверлей монтирует выделенный каталог в billing для чтения и включает только адаптер UIS. Настройка сборщика и повторный вход описаны в [README утилиты](../../tools/uis-balance/README.md#сбор-снимка-на-черновике).
 
 Переопределения адресов API перечислены в `.env.example`. При сбое сохраняется последнее успешное наблюдение соответствующего баланса или списка услуг. Для демо и данных поставщиков укажите разные `BILLING_DB_PATH`. Сервис проверяет режим существующего SQLite-файла при включении фикстур или интеграций.
 
