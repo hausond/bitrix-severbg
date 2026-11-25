@@ -2,7 +2,10 @@ module bitrix-auto/tools/uis-balance
 
 go 1.22
 
-require github.com/chromedp/chromedp v0.10.0
+require (
+	github.com/chromedp/chromedp v0.10.0
+	golang.org/x/sys v0.22.0
+)
 
 require (
 	github.com/chromedp/cdproto v0.0.0-20240801214329-3f85d328b335 // indirect
@@ -12,5 +15,4 @@ require (
 	github.com/gobwas/ws v1.4.0 // indirect
 	github.com/josharian/intern v1.0.0 // indirect
 	github.com/mailru/easyjson v0.7.7 // indirect
-	golang.org/x/sys v0.22.0 // indirect
 )

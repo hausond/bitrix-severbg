@@ -66,14 +66,8 @@ func loadSettings() (settings, error) {
 	if err != nil {
 		return settings{}, errors.New("profile_directory_unavailable")
 	}
-	for dir := profileRoot; ; dir = filepath.Dir(dir) {
-		_, err := os.Lstat(filepath.Join(dir, ".git"))
-		if !os.IsNotExist(err) {
-			return settings{}, errors.New("profile_must_be_outside_git")
-		}
-		if dir == filepath.Dir(dir) {
-			break
-		}
+	if !outsideGit(profileRoot) {
+		return settings{}, errors.New("profile_must_be_outside_git")
 	}
 	for _, name := range []string{"Local State", filepath.Join(s.profileDir, "Preferences")} {
 		if info, err := os.Stat(filepath.Join(profileRoot, name)); err != nil || !info.Mode().IsRegular() {
@@ -93,7 +87,22 @@ func validUISURL(rawURL string) bool {
 
 func main() {
 	verify := flag.Bool("verify-restart", false, "read twice with a graceful browser restart in between")
+	snapshot := flag.Bool("write-snapshot", false, "publish the balance in the configured snapshot directory")
 	flag.Parse()
+	if *snapshot {
+		result := struct {
+			Result string `json:"result"`
+			Code   string `json:"code"`
+		}{Result: "success", Code: "ok"}
+		if err := runSnapshot(*verify); err != nil {
+			result.Result, result.Code = "error", err.Error()
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
+		if result.Result == "error" {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*verify); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
