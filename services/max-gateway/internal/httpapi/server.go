@@ -44,6 +44,7 @@ type Store interface {
 	Ping(ctx context.Context) error
 	Statuses(ctx context.Context) (map[string]domain.Status, error)
 	Alerts(ctx context.Context, limit int) ([]store.AlertRecord, error)
+	AlertStats(ctx context.Context, days int) (store.AlertStats, error)
 	LoadAlertSettings(ctx context.Context, defaults store.AlertSettings) (store.AlertSettings, error)
 	SaveAlertSettings(ctx context.Context, a store.AlertSettings) error
 }

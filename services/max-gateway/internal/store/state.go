@@ -131,6 +131,48 @@ func (s *Store) Alerts(ctx context.Context, limit int) ([]AlertRecord, error) {
 	return out, rows.Err()
 }
 
+// AlertStats — сводка журнала оповещений за окно наблюдения.
+type AlertStats struct {
+	Total       int       // все записи окна
+	Down        int       // оповещения о падении (kind=down)
+	Up          int       // оповещения о возврате (kind=up)
+	Sent        int       // отправленные в MAX (sent=1)
+	Failed      int       // неотправленные (sent=0)
+	LastAlertAt time.Time // последнее оповещение окна
+	LastSentAt  time.Time // последнее отправленное оповещение окна
+	WindowDays  int       // размер окна в сутках
+}
+
+// AlertStats считает сводку оповещений за последние days суток (days<=0 — 30).
+// Пустая база (или пустое окно) даёт нули и нулевые времена.
+func (s *Store) AlertStats(ctx context.Context, days int) (AlertStats, error) {
+	if days <= 0 {
+		days = 30
+	}
+	cutoff := formatTime(s.now().UTC().Add(-time.Duration(days) * 24 * time.Hour))
+	var (
+		out                 AlertStats
+		lastAlert, lastSent string
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN kind = 'down' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN kind = 'up' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN sent = 1 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN sent = 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(MAX(ts), ''),
+			COALESCE(MAX(CASE WHEN sent = 1 THEN ts END), '')
+		FROM alert_log WHERE ts >= ?`, cutoff).
+		Scan(&out.Total, &out.Down, &out.Up, &out.Sent, &out.Failed, &lastAlert, &lastSent)
+	if err != nil {
+		return AlertStats{}, fmt.Errorf("сводка оповещений: %w", err)
+	}
+	out.LastAlertAt = parseTime(lastAlert)
+	out.LastSentAt = parseTime(lastSent)
+	out.WindowDays = days
+	return out, nil
+}
+
 // AddRun сохраняет итог цикла проверки.
 func (s *Store) AddRun(ctx context.Context, r RunRecord) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO check_runs

@@ -72,6 +72,18 @@ type AlertSettings struct {
 	Enabled     bool `json:"enabled"`
 }
 
+// AlertStats defines model for AlertStats.
+type AlertStats struct {
+	Down        int        `json:"down"`
+	Failed      int        `json:"failed"`
+	LastAlertAt *time.Time `json:"last_alert_at"`
+	LastSentAt  *time.Time `json:"last_sent_at"`
+	Sent        int        `json:"sent"`
+	Total       int        `json:"total"`
+	Up          int        `json:"up"`
+	WindowDays  int        `json:"window_days"`
+}
+
 // CycleResult defines model for CycleResult.
 type CycleResult struct {
 	Down       *int       `json:"down,omitempty"`
@@ -184,6 +196,11 @@ type ListAlertsParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetAlertStatsParams defines parameters for GetAlertStats.
+type GetAlertStatsParams struct {
+	Days *int `form:"days,omitempty" json:"days,omitempty"`
+}
+
 // RunCheckParams defines parameters for RunCheck.
 type RunCheckParams struct {
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
@@ -209,6 +226,9 @@ type ServerInterface interface {
 	// Включить/выключить оповещения и пороги
 	// (PUT /v1/alerts)
 	UpdateAlerts(w http.ResponseWriter, r *http.Request)
+	// Сводка оповещений за окно наблюдения
+	// (GET /v1/alerts/stats)
+	GetAlertStats(w http.ResponseWriter, r *http.Request, params GetAlertStatsParams)
 	// Тестовое сообщение в чат MAX
 	// (POST /v1/alerts/test)
 	TestAlert(w http.ResponseWriter, r *http.Request)
@@ -321,6 +341,39 @@ func (siw *ServerInterfaceWrapper) UpdateAlerts(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateAlerts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAlertStats operation middleware
+func (siw *ServerInterfaceWrapper) GetAlertStats(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAlertStatsParams
+
+	// ------------- Optional query parameter "days" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "days", r.URL.Query(), &params.Days)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAlertStats(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -581,6 +634,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/readyz", wrapper.GetReadyz)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/alerts", wrapper.ListAlerts)
 	m.HandleFunc("PUT "+options.BaseURL+"/v1/alerts", wrapper.UpdateAlerts)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/alerts/stats", wrapper.GetAlertStats)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/alerts/test", wrapper.TestAlert)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/checks", wrapper.RunCheck)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/checks/last", wrapper.GetLastCheck)
@@ -717,6 +771,34 @@ type UpdateAlerts401ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response UpdateAlerts401ApplicationProblemPlusJSONResponse) VisitUpdateAlertsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetAlertStatsRequestObject struct {
+	Params GetAlertStatsParams
+}
+
+type GetAlertStatsResponseObject interface {
+	VisitGetAlertStatsResponse(w http.ResponseWriter) error
+}
+
+type GetAlertStats200JSONResponse AlertStats
+
+func (response GetAlertStats200JSONResponse) VisitGetAlertStatsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type GetAlertStats401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetAlertStats401ApplicationProblemPlusJSONResponse) VisitGetAlertStatsResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(401)
 
@@ -898,6 +980,9 @@ type StrictServerInterface interface {
 	// Включить/выключить оповещения и пороги
 	// (PUT /v1/alerts)
 	UpdateAlerts(ctx context.Context, request UpdateAlertsRequestObject) (UpdateAlertsResponseObject, error)
+	// Сводка оповещений за окно наблюдения
+	// (GET /v1/alerts/stats)
+	GetAlertStats(ctx context.Context, request GetAlertStatsRequestObject) (GetAlertStatsResponseObject, error)
 	// Тестовое сообщение в чат MAX
 	// (POST /v1/alerts/test)
 	TestAlert(ctx context.Context, request TestAlertRequestObject) (TestAlertResponseObject, error)
@@ -1066,6 +1151,32 @@ func (sh *strictHandler) UpdateAlerts(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateAlertsResponseObject); ok {
 		if err := validResponse.VisitUpdateAlertsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAlertStats operation middleware
+func (sh *strictHandler) GetAlertStats(w http.ResponseWriter, r *http.Request, params GetAlertStatsParams) {
+	var request GetAlertStatsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAlertStats(ctx, request.(GetAlertStatsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAlertStats")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAlertStatsResponseObject); ok {
+		if err := validResponse.VisitGetAlertStatsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -53,6 +53,47 @@ func toAlert(a store.AlertRecord) gen.Alert {
 	return out
 }
 
+// statsDaysDefault, statsDaysMin, statsDaysMax — границы окна сводки.
+const (
+	statsDaysDefault = 30
+	statsDaysMin     = 1
+	statsDaysMax     = 365
+)
+
+// GetAlertStats — сводка оповещений за окно наблюдения (по умолчанию 30 суток).
+// days вне допустимых границ округляется к ближайшей.
+func (s *Server) GetAlertStats(ctx context.Context, req gen.GetAlertStatsRequestObject) (gen.GetAlertStatsResponseObject, error) {
+	days := statsDaysDefault
+	if req.Params.Days != nil {
+		days = *req.Params.Days
+	}
+	switch {
+	case days < statsDaysMin:
+		days = statsDaysMin
+	case days > statsDaysMax:
+		days = statsDaysMax
+	}
+	st, err := s.o.Store.AlertStats(ctx, days)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.AlertStats{
+		Total:      st.Total,
+		Down:       st.Down,
+		Up:         st.Up,
+		Sent:       st.Sent,
+		Failed:     st.Failed,
+		WindowDays: st.WindowDays,
+	}
+	if !st.LastAlertAt.IsZero() {
+		out.LastAlertAt = &st.LastAlertAt
+	}
+	if !st.LastSentAt.IsZero() {
+		out.LastSentAt = &st.LastSentAt
+	}
+	return ok(out)
+}
+
 // UpdateAlerts — включение/выключение оповещений и пороги подтверждения. Пороги
 // проверяются здесь: неверные значения — 400 validation_failed (не сохраняем
 // заведомо непригодные настройки).

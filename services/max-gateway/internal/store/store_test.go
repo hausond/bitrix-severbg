@@ -248,6 +248,86 @@ func TestAlerts_OrderAndLimit(t *testing.T) {
 	}
 }
 
+func TestAlertStats_EmptyAndWindow(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("empty_base", func(t *testing.T) {
+		s := openTest(t)
+		got, err := s.AlertStats(ctx, 30)
+		if err != nil {
+			t.Fatalf("AlertStats: %v", err)
+		}
+		if got.Total != 0 || got.Down != 0 || got.Up != 0 || got.Sent != 0 || got.Failed != 0 {
+			t.Errorf("на пустой базе ожидались нули: %+v", got)
+		}
+		if !got.LastAlertAt.IsZero() || !got.LastSentAt.IsZero() {
+			t.Errorf("на пустой базе времена должны быть нулевыми: %+v", got)
+		}
+		if got.WindowDays != 30 {
+			t.Errorf("WindowDays = %d, ожидалось 30", got.WindowDays)
+		}
+	})
+
+	t.Run("counts_and_times", func(t *testing.T) {
+		s := openTest(t)
+		records := []AlertRecord{
+			{TS: fixedNow.Add(-2 * time.Hour), DeviceID: "a", Kind: domain.EventDown, Sent: true},
+			{TS: fixedNow.Add(-1 * time.Hour), DeviceID: "b", Kind: domain.EventDown, Sent: false},
+			{TS: fixedNow.Add(-30 * time.Minute), DeviceID: "c", Kind: domain.EventUp, Sent: true},
+		}
+		for i, rec := range records {
+			if err := s.AddAlert(ctx, rec); err != nil {
+				t.Fatalf("AddAlert %d: %v", i, err)
+			}
+		}
+		got, err := s.AlertStats(ctx, 30)
+		if err != nil {
+			t.Fatalf("AlertStats: %v", err)
+		}
+		if got.Total != 3 || got.Down != 2 || got.Up != 1 || got.Sent != 2 || got.Failed != 1 {
+			t.Errorf("счётчики: %+v", got)
+		}
+		if !got.LastAlertAt.Equal(records[2].TS) {
+			t.Errorf("LastAlertAt = %v, ожидалось %v", got.LastAlertAt, records[2].TS)
+		}
+		if !got.LastSentAt.Equal(records[2].TS) {
+			t.Errorf("LastSentAt = %v, ожидалось %v", got.LastSentAt, records[2].TS)
+		}
+	})
+
+	t.Run("window_filter", func(t *testing.T) {
+		s := openTest(t)
+		recent := AlertRecord{TS: fixedNow.Add(-time.Hour), DeviceID: "a", Kind: domain.EventDown, Sent: true}
+		old := AlertRecord{TS: fixedNow.Add(-40 * 24 * time.Hour), DeviceID: "b", Kind: domain.EventUp, Sent: true}
+		for _, rec := range []AlertRecord{recent, old} {
+			if err := s.AddAlert(ctx, rec); err != nil {
+				t.Fatalf("AddAlert: %v", err)
+			}
+		}
+		got, err := s.AlertStats(ctx, 30)
+		if err != nil {
+			t.Fatalf("AlertStats: %v", err)
+		}
+		if got.Total != 1 || got.Down != 1 || got.Up != 0 {
+			t.Errorf("запись старше окна не должна учитываться: %+v", got)
+		}
+		if !got.LastAlertAt.Equal(recent.TS) {
+			t.Errorf("LastAlertAt = %v, ожидалось %v", got.LastAlertAt, recent.TS)
+		}
+	})
+
+	t.Run("default_window", func(t *testing.T) {
+		s := openTest(t)
+		got, err := s.AlertStats(ctx, 0)
+		if err != nil {
+			t.Fatalf("AlertStats: %v", err)
+		}
+		if got.WindowDays != 30 {
+			t.Errorf("days<=0 должен давать окно 30, получено %d", got.WindowDays)
+		}
+	})
+}
+
 func TestAddRun_LastRun(t *testing.T) {
 	ctx := context.Background()
 

@@ -30,6 +30,9 @@ func (j jsonResponse) VisitGetLastCheckResponse(w http.ResponseWriter) error { r
 // VisitListAlertsResponse пишет ответ.
 func (j jsonResponse) VisitListAlertsResponse(w http.ResponseWriter) error { return j.visit(w) }
 
+// VisitGetAlertStatsResponse пишет ответ.
+func (j jsonResponse) VisitGetAlertStatsResponse(w http.ResponseWriter) error { return j.visit(w) }
+
 // VisitUpdateAlertsResponse пишет ответ.
 func (j jsonResponse) VisitUpdateAlertsResponse(w http.ResponseWriter) error { return j.visit(w) }
 

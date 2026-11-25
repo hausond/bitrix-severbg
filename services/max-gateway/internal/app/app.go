@@ -15,6 +15,7 @@ import (
 	"bitrix-auto/services/max-gateway/internal/httpapi"
 	"bitrix-auto/services/max-gateway/internal/maxclient"
 	"bitrix-auto/services/max-gateway/internal/metrics"
+	"bitrix-auto/services/max-gateway/internal/notify"
 	"bitrix-auto/services/max-gateway/internal/panelsrc"
 	"bitrix-auto/services/max-gateway/internal/store"
 )
@@ -62,6 +63,16 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 			return err
 		}
 	}
+	// Движок получает отправителя с ограничением частоты (лимит MAX 2
+	// сообщения/сек в чат) и повторами кратковременных сбоев; HTTP API (test и
+	// /readyz) работает с клиентом напрямую — там нужен и Me.
+	engineSnd := engineSender(client)
+	if client != nil {
+		engineSnd = notify.New(client, notify.Options{
+			MinInterval: cfg.SendInterval,
+			Retries:     cfg.SendRetries,
+		})
+	}
 
 	defaults := store.AlertSettings{
 		Enabled:     cfg.AlertsEnabled,
@@ -86,7 +97,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		Source:  src,
 		Checker: nil, // watch.TCPChecker по умолчанию
 		Store:   st,
-		Sender:  engineSender(client),
+		Sender:  engineSnd,
 		Logger:  log,
 		Metrics: reg,
 	})
@@ -186,6 +197,8 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string, alertsEnabl
 		"interval_ms", cfg.Interval.Milliseconds(),
 		"check_timeout_ms", cfg.CheckTimeout.Milliseconds(),
 		"chat_id_set", cfg.ChatID != 0,
+		"send_interval_ms", cfg.SendInterval.Milliseconds(),
+		"send_retries", cfg.SendRetries,
 		"deploy_role", string(cfg.DeployRole.Role),
 		"db", cfg.DBPath)
 	if alertsEnabled {

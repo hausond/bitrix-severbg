@@ -20,24 +20,26 @@ const Prefix = "MAX_GW"
 
 // Переменные окружения.
 const (
-	EnvAddr       = Prefix + "_ADDR"
-	EnvDBPath     = Prefix + "_DB_PATH"
-	EnvLogLevel   = Prefix + "_LOG_LEVEL"
-	EnvInterval   = Prefix + "_INTERVAL"
-	EnvCheckTO    = Prefix + "_CHECK_TIMEOUT"
-	EnvPanelURL   = Prefix + "_PANEL_URL"
-	EnvPanelToken = Prefix + "_PANEL_TOKEN" // секрет
-	EnvPanelFile  = Prefix + "_PANEL_FILE"
-	EnvPanelTO    = Prefix + "_PANEL_TIMEOUT"
-	EnvBotToken   = Prefix + "_BOT_TOKEN" // секрет
-	EnvChatID     = Prefix + "_CHAT_ID"
-	EnvAPIURL     = Prefix + "_API_URL"
-	EnvTimeout    = Prefix + "_TIMEOUT"
-	EnvExtraCA    = Prefix + "_EXTRA_CA_FILE"
-	EnvAlerts     = Prefix + "_ALERTS_ENABLED"
-	EnvConfirmBad = Prefix + "_CONFIRM_FAIL"
-	EnvConfirmOK  = Prefix + "_CONFIRM_OK"
-	EnvMaxBodyKB  = Prefix + "_MAX_BODY_KB"
+	EnvAddr         = Prefix + "_ADDR"
+	EnvDBPath       = Prefix + "_DB_PATH"
+	EnvLogLevel     = Prefix + "_LOG_LEVEL"
+	EnvInterval     = Prefix + "_INTERVAL"
+	EnvCheckTO      = Prefix + "_CHECK_TIMEOUT"
+	EnvPanelURL     = Prefix + "_PANEL_URL"
+	EnvPanelToken   = Prefix + "_PANEL_TOKEN" // секрет
+	EnvPanelFile    = Prefix + "_PANEL_FILE"
+	EnvPanelTO      = Prefix + "_PANEL_TIMEOUT"
+	EnvBotToken     = Prefix + "_BOT_TOKEN" // секрет
+	EnvChatID       = Prefix + "_CHAT_ID"
+	EnvAPIURL       = Prefix + "_API_URL"
+	EnvTimeout      = Prefix + "_TIMEOUT"
+	EnvExtraCA      = Prefix + "_EXTRA_CA_FILE"
+	EnvAlerts       = Prefix + "_ALERTS_ENABLED"
+	EnvConfirmBad   = Prefix + "_CONFIRM_FAIL"
+	EnvConfirmOK    = Prefix + "_CONFIRM_OK"
+	EnvMaxBodyKB    = Prefix + "_MAX_BODY_KB"
+	EnvSendInterval = Prefix + "_SEND_INTERVAL"
+	EnvSendRetries  = Prefix + "_SEND_RETRIES"
 )
 
 // Значения по умолчанию.
@@ -79,6 +81,9 @@ type Config struct {
 	ConfirmFail   int
 	ConfirmOK     int
 	MaxBodyBytes  int64
+	// SendInterval, SendRetries — троттлинг и ретраи отправки в MAX.
+	SendInterval time.Duration
+	SendRetries  int
 	// DeployRole — роль машины (файл вне репозитория).
 	DeployRole deployrole.Result
 }
@@ -125,6 +130,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.ChatID, err = int64Env(getenv, EnvChatID, 0); err != nil {
 		return Config{}, err
 	}
+	if c.SendInterval, err = durationEnv(getenv, EnvSendInterval, 500*time.Millisecond); err != nil {
+		return Config{}, err
+	}
+	if c.SendRetries, err = intEnv(getenv, EnvSendRetries, 2); err != nil {
+		return Config{}, err
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, err
 	}
@@ -152,6 +163,10 @@ func (c Config) validate() error {
 		return fmt.Errorf("%s: ожидается число от 1 до 100", EnvConfirmOK)
 	case c.MaxBodyBytes <= 0:
 		return fmt.Errorf("%s: ожидается число больше 0", EnvMaxBodyKB)
+	case c.SendInterval < 100*time.Millisecond || c.SendInterval > 10*time.Second:
+		return fmt.Errorf("%s: ожидается длительность от 100ms до 10s", EnvSendInterval)
+	case c.SendRetries < 0 || c.SendRetries > 10:
+		return fmt.Errorf("%s: ожидается число от 0 до 10", EnvSendRetries)
 	}
 	if _, _, err := net.SplitHostPort(c.Addr); err != nil {
 		return fmt.Errorf("%s: ожидается хост:порт", EnvAddr)

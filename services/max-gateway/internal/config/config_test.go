@@ -49,6 +49,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if c.AlertsEnabled {
 		t.Error("оповещения по умолчанию выключены")
 	}
+	if c.SendInterval != 500*time.Millisecond || c.SendRetries != 2 {
+		t.Errorf("троттлинг = {%v %d}, ожидалось {500ms 2}", c.SendInterval, c.SendRetries)
+	}
 }
 
 // Оповещения включены — нужны и токен бота, и id чата.
@@ -78,18 +81,23 @@ func TestLoad_AlertsConsistency(t *testing.T) {
 // Неверные значения дают ошибку, называющую параметр, но не секрет.
 func TestLoad_Errors(t *testing.T) {
 	cases := map[string]map[string]string{
-		"bad_interval":   {EnvInterval: "soon"},
-		"short_interval": {EnvInterval: "500ms"},
-		"confirm_fail_0": {EnvConfirmBad: "0"},
-		"confirm_ok_101": {EnvConfirmOK: "101"},
-		"confirm_nan":    {EnvConfirmBad: "x"},
-		"bad_addr":       {EnvAddr: "8085"},
-		"bad_log_level":  {EnvLogLevel: "trace"},
-		"bad_api_url":    {EnvAPIURL: "ftp://example"},
-		"bad_panel_url":  {EnvPanelURL: "not-a-url"},
-		"bad_chat_id":    {EnvChatID: "abc"},
-		"bad_body_kb":    {EnvMaxBodyKB: "0"},
-		"bad_check_to":   {EnvCheckTO: "0s"},
+		"bad_interval":    {EnvInterval: "soon"},
+		"short_interval":  {EnvInterval: "500ms"},
+		"confirm_fail_0":  {EnvConfirmBad: "0"},
+		"confirm_ok_101":  {EnvConfirmOK: "101"},
+		"confirm_nan":     {EnvConfirmBad: "x"},
+		"bad_addr":        {EnvAddr: "8085"},
+		"bad_log_level":   {EnvLogLevel: "trace"},
+		"bad_api_url":     {EnvAPIURL: "ftp://example"},
+		"bad_panel_url":   {EnvPanelURL: "not-a-url"},
+		"bad_chat_id":     {EnvChatID: "abc"},
+		"bad_body_kb":     {EnvMaxBodyKB: "0"},
+		"bad_check_to":    {EnvCheckTO: "0s"},
+		"bad_send_int":    {EnvSendInterval: "soon"},
+		"short_send_int":  {EnvSendInterval: "50ms"},
+		"long_send_int":   {EnvSendInterval: "20s"},
+		"send_retries_hi": {EnvSendRetries: "11"},
+		"send_retries_lo": {EnvSendRetries: "-1"},
 	}
 	for name, over := range cases {
 		t.Run(name, func(t *testing.T) {
