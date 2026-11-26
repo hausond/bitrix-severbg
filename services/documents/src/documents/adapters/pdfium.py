@@ -45,7 +45,11 @@ def render_pages(
                 src = (int(w * scale), int(h * scale))
                 if max_side and max(w, h) * scale > max_side:
                     scale = max_side / max(w, h)
-                img = page.render(scale=scale).to_pil().convert("RGB")
+                img = page.render(scale=scale).to_pil()
+                # to_pil() уже отдаёт RGB (для формата BGR); convert("RGB") в этом
+                # случае — лишняя полная копия растра (до ~26 МБ на A4/300 dpi).
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
                 page.close()
                 info.append(ImageInfo(i, src[0], src[1], img.size[0], img.size[1]))
                 out.append(img)

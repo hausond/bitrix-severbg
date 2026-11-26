@@ -64,16 +64,14 @@ async def read_document(request: Request, ctx: Ctx) -> bytes:
             raise problems.validation_failed("неверный Content-Length", "body") from None
         if size > limit:
             raise problems.payload_too_large(limit >> 20)
-    chunks: list[bytes] = []
-    total = 0
+    buffer = bytearray()
     async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
+        buffer += chunk
+        if len(buffer) > limit:
             raise problems.payload_too_large(limit >> 20)
-        chunks.append(chunk)
-    if total == 0:
+    if not buffer:
         raise problems.validation_failed("пустое тело: ожидается файл документа", "body")
-    return b"".join(chunks)
+    return bytes(buffer)
 
 
 Document = Annotated[bytes, Depends(read_document)]

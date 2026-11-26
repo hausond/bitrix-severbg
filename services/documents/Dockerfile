@@ -53,8 +53,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -g 10001 documents && useradd -u 10001 -g documents -M -s /usr/sbin/nologin documents
 WORKDIR /app
+# MALLOC_ARENA_MAX=2: ограничивает число glibc-арен. При многопоточном
+# распознавании растры (десятки МБ) выделяются в разных аренах, и освобождённая
+# память не возвращается ОС — RSS «прилипает» к пику. Двух арен достаточно.
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 TMPDIR=/tmp \
-    DOCUMENTS_HOST=0.0.0.0
+    MALLOC_ARENA_MAX=2 DOCUMENTS_HOST=0.0.0.0
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ['DOCUMENTS_PORT'], timeout=3)"]
 ENTRYPOINT ["python", "-m", "documents.main"]
