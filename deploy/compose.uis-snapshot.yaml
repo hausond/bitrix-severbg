@@ -1,4 +1,4 @@
-# Opt-in overlay for the stage project. Mount only the collector's output.
+# Opt-in overlay for billing. Mount only the collector's output directory.
 services:
   billing:
     environment:
@@ -6,13 +6,9 @@ services:
       BILLING_UIS_MODE: snapshot
       BILLING_UIS_CURRENCY: RUB
       BILLING_UIS_SNAPSHOT_DIR: /run/uis-snapshot
-      BILLING_REGRU_ENABLED: "false"
-      BILLING_MANGO_ENABLED: "false"
-      BILLING_LOAD_FIXTURES: "false"
-      BILLING_WRITE_CALLERS: ""
     volumes:
       - type: bind
-        source: ${BILLING_UIS_SNAPSHOT_HOST_DIR:?Set the stage UIS snapshot directory}
+        source: ${BILLING_UIS_SNAPSHOT_HOST_DIR:?Set BILLING_UIS_SNAPSHOT_HOST_DIR in deploy/.env}
         target: /run/uis-snapshot
         read_only: true
         bind:

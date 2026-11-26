@@ -5,12 +5,13 @@
   On remote machine, under user profile in reference folder:
     1. git fetch --tags --force origin;
     2. checkout detached tag;
-    3. verify required local files from deploy/local-files.txt;
-    4. docker compose -p bitrix-auto-ref -f deploy/compose.yaml -f deploy/compose.ref.yaml [-f deploy/compose.prod.yaml] [--profile billing] up -d --build --wait;
+    3. verify required local files from deploy/local-files.txt and UIS settings when requested;
+    4. docker compose up -d --build --wait for bitrix-auto-ref with the selected overlays and profile;
     5. container table and GET /v1/status video-access.
   Tag format: ref-YYYYMMDD-N or ref-YYYYMMDD-prod-N or 40-char commit hash.
   -Prod: apply production overlay compose.prod.yaml (only allowed if deploy-role is reference).
   -Billing: enable the billing profile (requires services/billing/.env).
+  -UisSnapshot: requires -Billing; append compose.uis-snapshot.yaml after the mode overlays.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File deploy/release.ps1 ref-20261103-prod-1 -Prod
 .EXAMPLE
@@ -21,8 +22,10 @@ param(
     [switch] $Prod,
     [string] $RemoteHost,
     [string] $RepoUrl = 'ssh://github.com/hausond/bitrix-severbg.git',
-    [switch] $Billing
+    [switch] $Billing,
+    [switch] $UisSnapshot
 )
+if ($UisSnapshot -and -not $Billing) { throw '-UisSnapshot requires -Billing' }
 . (Join-Path $PSScriptRoot 'remote.ps1')
 if (-not $RemoteHost) { $RemoteHost = $DefaultRemoteHost }
 if ($Ref -notmatch '^ref-\d{8}-\d+$' -and $Ref -notmatch '^ref-\d{8}-prod-\d+$' -and $Ref -notmatch '^[0-9a-f]{40}$') {
@@ -41,6 +44,7 @@ $prologue = @"
 Write-Host "== 1-2. git: $Ref"
 $refLabel = if ($Prod) { "$Ref (prod)" } else { "$Ref" }
 if ($Billing) { $refLabel += ' (billing)' }
+if ($UisSnapshot) { $refLabel += ' (uis-snapshot)' }
 Invoke-Remote -RemoteHost $RemoteHost -Script ($prologue + "`n" + @"
 `$fresh = -not (Test-Path (Join-Path `$base '.git'))
 if (`$fresh) {
@@ -68,6 +72,7 @@ Add-Content -Encoding UTF8 -Path (Join-Path `$pd 'releases.log') -Value ("{0:s} 
 Write-Host '== 3. local files'
 $requiredPaths = @(Read-LocalFileList (Get-RepoRoot) | Where-Object { -not $_.Optional } | ForEach-Object { $_.Path })
 if ($Billing) { $requiredPaths += 'services/billing/.env' }
+if ($UisSnapshot) { $requiredPaths += @('deploy/compose.uis-snapshot.yaml', 'deploy/.env') }
 $required = ($requiredPaths | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ','
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 `$base = Join-Path `$env:USERPROFILE $folder
@@ -76,12 +81,42 @@ if (`$miss) { throw ("missing files (deploy/sync-local-files.ps1 -Target ref): "
 'all required files present'
 "@
 
+if ($UisSnapshot) {
+    Write-Host '== 3a. UIS snapshot settings'
+    Invoke-Remote -RemoteHost $RemoteHost -Script ('Set-Location (Join-Path $env:USERPROFILE ' + $folder + ')' + "`n" + @'
+# Read literal dotenv settings without printing the file or expanding variables.
+function Read-UisSetting([string] $File, [string] $Key) {
+    $line = Get-Content -LiteralPath $File -Encoding UTF8 |
+        Where-Object { $_ -cmatch ('^\s*(?:export\s+)?' + $Key + '\s*(?:[=:]|$)') } |
+        Select-Object -Last 1
+    if ($line -cmatch '^[^=:]+[=:]\s*''([^'']*)''\s*(?:#.*)?$') { return $Matches[1] }
+    if ($line -cmatch '^[^=:]+[=:]\s*"([^"\\$]*)"\s*(?:#.*)?$') { return $Matches[1] }
+    if ($line -cmatch '^[^=:]+[=:]\s*([^''"$]*?)(?:\s+#.*)?$') { return $Matches[1].Trim() }
+}
+
+$dir = Read-UisSetting 'deploy/.env' 'BILLING_UIS_SNAPSHOT_HOST_DIR'
+$account = Read-UisSetting 'services/billing/.env' 'BILLING_UIS_ACCOUNT_ID'
+$invalid = @()
+if ($dir -notmatch '^[a-z]:[/\\]' -or -not [IO.Directory]::Exists($dir)) {
+    $invalid += 'BILLING_UIS_SNAPSHOT_HOST_DIR'
+}
+[uint64] $id = 0
+if ($account -notmatch '^[1-9][0-9]*$' -or -not [uint64]::TryParse($account, [ref] $id)) {
+    $invalid += 'BILLING_UIS_ACCOUNT_ID'
+}
+if ($invalid) { throw ('missing or invalid UIS settings: ' + ($invalid -join ', ')) }
+'UIS snapshot settings verified'
+'@)
+}
+
 $isProdParam = if ($Prod) { '$true' } else { '$false' }
 $composeArgs = @('-f', 'deploy/compose.yaml', '-f', 'deploy/compose.ref.yaml')
 if ($Prod) { $composeArgs += @('-f', 'deploy/compose.prod.yaml') }
+if ($UisSnapshot) { $composeArgs += @('-f', 'deploy/compose.uis-snapshot.yaml', '--env-file', 'deploy/.env') }
 if ($Billing) { $composeArgs += @('--profile', 'billing') }
 $composeArgsLiteral = ($composeArgs | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ', '
-Write-Host "== 4. docker compose up (prod: $Prod, billing: $Billing)"
+$isUisSnapshotParam = if ($UisSnapshot) { '$true' } else { '$false' }
+Write-Host "== 4. docker compose up (prod: $Prod, billing: $Billing, uis-snapshot: $UisSnapshot)"
 Invoke-Remote -RemoteHost $RemoteHost -Script @"
 `$base = Join-Path `$env:USERPROFILE $folder
 Set-Location `$base
@@ -115,15 +150,14 @@ if ($isProdParam) {
 if (Test-Path -LiteralPath `$policy -PathType Leaf) { `$env:BITRIX_GW_POLICY_HOST_FILE = `$policy; 'policy: policy.yaml' } else { 'policy: policy.example.yaml' }
 `$env:BITRIX_AUTO_VERSION = $(ConvertTo-PsLiteral $Ref)
 `$composeArgs = @($composeArgsLiteral)
-docker compose --progress plain -p bitrix-auto-ref `$composeArgs up -d --build --remove-orphans --wait --wait-timeout 900
+if ($isUisSnapshotParam) { Remove-Item Env:BILLING_UIS_SNAPSHOT_HOST_DIR -ErrorAction SilentlyContinue }
+docker compose --progress plain -p bitrix-auto-ref @composeArgs up -d --build --remove-orphans --wait --wait-timeout 900
 if (`$LASTEXITCODE) { throw 'docker compose up: not all containers healthy' }
-"@
 
-Write-Host '== 5. status'
-Invoke-Remote -RemoteHost $RemoteHost -Script @"
-Set-Location (Join-Path `$env:USERPROFILE $folder)
-`$composeArgs = @($composeArgsLiteral)
-docker compose -p bitrix-auto-ref `$composeArgs ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
+'== 5. status'
+docker compose -p bitrix-auto-ref @composeArgs ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
+if (`$LASTEXITCODE) { throw 'docker compose ps' }
 # Query status internally
-docker compose -p bitrix-auto-ref `$composeArgs exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
+docker compose -p bitrix-auto-ref @composeArgs exec -T video-access sh -c 'wget -qO- --header=Authorization:\ Bearer\ `$VIDEO_ACCESS_TOKEN_PANEL http://127.0.0.1:8082/v1/status'
+if (`$LASTEXITCODE) { throw 'video-access status' }
 "@
