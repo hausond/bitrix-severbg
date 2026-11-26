@@ -110,7 +110,7 @@ func (a *Authenticator) Callers() []string {
 // middleware не оборачиваются.
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name, ok := a.authenticate(r.Header.Get("Authorization"))
+		name, ok := a.Authenticate(r.Header.Get("Authorization"))
 		if !ok {
 			problem.Unauthorized(w, r)
 			return
@@ -120,9 +120,9 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// authenticate сравнивает хеши токенов: длина хеша постоянна, а перебираются
+// Authenticate сравнивает хеши токенов: длина хеша постоянна, а перебираются
 // все вызывающие — время ответа не зависит ни от токена, ни от того, чей он.
-func (a *Authenticator) authenticate(header string) (string, bool) {
+func (a *Authenticator) Authenticate(header string) (string, bool) {
 	scheme, token, ok := strings.Cut(strings.TrimSpace(header), " ")
 	token = strings.TrimSpace(token)
 	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {

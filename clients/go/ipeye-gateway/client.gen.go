@@ -44,6 +44,15 @@ const (
 	ReadinessStatusUnavailable ReadinessStatus = "unavailable"
 )
 
+// AccountBalance defines model for AccountBalance.
+type AccountBalance struct {
+	// Amount Точная десятичная сумма IPEYE. Валюта и единица измерения пока не определены.
+	Amount string `json:"amount"`
+
+	// ObservedAt Время получения баланса шлюзом в UTC.
+	ObservedAt time.Time `json:"observed_at"`
+}
+
 // Camera Камера ЛК. Название — адрес дома УК (не ПДн), кроме частных камер.
 type Camera struct {
 	// Description Описание камеры из ЛК; нет — поле отсутствует.
@@ -329,6 +338,12 @@ type UpstreamUnavailable = ProblemDetails
 // ValidationFailed Ошибка по RFC 9457.
 type ValidationFailed = ProblemDetails
 
+// GetAccountBalanceParams defines parameters for GetAccountBalance.
+type GetAccountBalanceParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — шлюз создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // CreatePseudoUserParams defines parameters for CreatePseudoUser.
 type CreatePseudoUserParams struct {
 	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Шлюз хранит ключ и ответ
@@ -479,6 +494,9 @@ type ClientInterface interface {
 	// GetReadyz request
 	GetReadyz(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetAccountBalance request
+	GetAccountBalance(ctx context.Context, params *GetAccountBalanceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreatePseudoUserWithBody request with any body
 	CreatePseudoUserWithBody(ctx context.Context, params *CreatePseudoUserParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -530,6 +548,18 @@ func (c *Client) GetMetrics(ctx context.Context, reqEditors ...RequestEditorFn) 
 
 func (c *Client) GetReadyz(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetReadyzRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetAccountBalance(ctx context.Context, params *GetAccountBalanceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccountBalanceRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -724,6 +754,48 @@ func NewGetReadyzRequest(server string) (*http.Request, error) {
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAccountBalanceRequest generates requests for GetAccountBalance
+func NewGetAccountBalanceRequest(server string, params *GetAccountBalanceParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/account/balance")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.XRequestID != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Request-ID", runtime.ParamLocationHeader, *params.XRequestID)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Request-ID", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -1158,6 +1230,9 @@ type ClientWithResponsesInterface interface {
 	// GetReadyzWithResponse request
 	GetReadyzWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetReadyzResponse, error)
 
+	// GetAccountBalanceWithResponse request
+	GetAccountBalanceWithResponse(ctx context.Context, params *GetAccountBalanceParams, reqEditors ...RequestEditorFn) (*GetAccountBalanceResponse, error)
+
 	// CreatePseudoUserWithBodyWithResponse request with any body
 	CreatePseudoUserWithBodyWithResponse(ctx context.Context, params *CreatePseudoUserParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePseudoUserResponse, error)
 
@@ -1243,6 +1318,33 @@ func (r GetReadyzResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetReadyzResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetAccountBalanceResponse struct {
+	Body                      []byte
+	HTTPResponse              *http.Response
+	JSON200                   *AccountBalance
+	ApplicationproblemJSON401 *Unauthorized
+	ApplicationproblemJSON403 *ProblemDetails
+	ApplicationproblemJSON429 *UpstreamRateLimited
+	ApplicationproblemJSON500 *Internal
+	ApplicationproblemJSON502 *UpstreamUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccountBalanceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccountBalanceResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1453,6 +1555,15 @@ func (c *ClientWithResponses) GetReadyzWithResponse(ctx context.Context, reqEdit
 	return ParseGetReadyzResponse(rsp)
 }
 
+// GetAccountBalanceWithResponse request returning *GetAccountBalanceResponse
+func (c *ClientWithResponses) GetAccountBalanceWithResponse(ctx context.Context, params *GetAccountBalanceParams, reqEditors ...RequestEditorFn) (*GetAccountBalanceResponse, error) {
+	rsp, err := c.GetAccountBalance(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccountBalanceResponse(rsp)
+}
+
 // CreatePseudoUserWithBodyWithResponse request with arbitrary body returning *CreatePseudoUserResponse
 func (c *ClientWithResponses) CreatePseudoUserWithBodyWithResponse(ctx context.Context, params *CreatePseudoUserParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePseudoUserResponse, error) {
 	rsp, err := c.CreatePseudoUserWithBody(ctx, params, contentType, body, reqEditors...)
@@ -1600,6 +1711,67 @@ func ParseGetReadyzResponse(rsp *http.Response) (*GetReadyzResponse, error) {
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAccountBalanceResponse parses an HTTP response from a GetAccountBalanceWithResponse call
+func ParseGetAccountBalanceResponse(rsp *http.Response) (*GetAccountBalanceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccountBalanceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccountBalance
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest UpstreamRateLimited
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Internal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest UpstreamUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON502 = &dest
 
 	}
 

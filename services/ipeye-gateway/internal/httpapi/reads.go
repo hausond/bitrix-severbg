@@ -9,6 +9,15 @@ import (
 	"bitrix-auto/services/ipeye-gateway/internal/ipeye"
 )
 
+// GetAccountBalance возвращает баланс учётной записи шлюза.
+func (s *Server) GetAccountBalance(ctx context.Context, _ gen.GetAccountBalanceRequestObject) (gen.GetAccountBalanceResponseObject, error) {
+	balance, err := s.o.API.GetAccountBalance(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ok(gen.AccountBalance{Amount: balance.Amount, ObservedAt: balance.ObservedAt})
+}
+
 // GetSnapshot — снимок ЛК из кэша или из API IPEYE (refresh=true — заново).
 func (s *Server) GetSnapshot(ctx context.Context, req gen.GetSnapshotRequestObject) (gen.GetSnapshotResponseObject, error) {
 	refresh := req.Params.Refresh != nil && *req.Params.Refresh

@@ -28,11 +28,12 @@ import (
 // Все логины, пароли, токены и названия в тестах выдуманы.
 
 const (
-	callerToken   = "example-token-video-access"
-	residentLogin = "TEST_kv45"   // как логин жильца: в журнал — только маской
-	testLogin     = "TEST_s10_9"  // из списка тестовых: в журнале виден полностью
-	adminLogin    = "TEST_admin1" // со специальными правами в веб-ЛК
-	newPassword   = "kv45example"
+	callerToken         = "example-token-video-access"
+	accountBalanceToken = "example-token-account-balance"
+	residentLogin       = "TEST_kv45"   // как логин жильца: в журнал — только маской
+	testLogin           = "TEST_s10_9"  // из списка тестовых: в журнале виден полностью
+	adminLogin          = "TEST_admin1" // со специальными правами в веб-ЛК
+	newPassword         = "kv45example"
 )
 
 // syncBuffer — журнал, в который пишут несколько горутин.
@@ -116,7 +117,7 @@ func newEnv(t *testing.T, mode domain.WriteMode, testLogins ...string) *env {
 	}
 	snaps, _ := snapshot.New(client.Snapshot, time.Minute, nil)
 	g, _ := gate.New(100*time.Millisecond, nil)
-	auth, _ := bearer.New(map[string]string{"video-access": callerToken})
+	auth, _ := bearer.New(map[string]string{"video-access": callerToken, "account-balance": accountBalanceToken})
 	reg := metrics.New()
 	h, err := httpapi.NewHandler(httpapi.Options{API: client, LK: lkc, Snapshots: snaps, Gate: g, Store: st, Auth: auth,
 		Guard: guard, FingerprintSecret: secret, MaxBodyBytes: 64 << 10, IdempotencyTTL: 24 * time.Hour,
@@ -143,6 +144,11 @@ func (r reply) problemCode() string {
 
 func (e *env) do(t *testing.T, method, path, key string, body any) reply {
 	t.Helper()
+	return e.doAs(t, callerToken, method, path, key, body)
+}
+
+func (e *env) doAs(t *testing.T, token, method, path, key string, body any) reply {
+	t.Helper()
 	var rdr io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -152,7 +158,9 @@ func (e *env) do(t *testing.T, method, path, key string, body any) reply {
 		rdr = bytes.NewReader(raw)
 	}
 	req := httptest.NewRequest(method, path, rdr)
-	req.Header.Set("Authorization", "Bearer "+callerToken)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -23,6 +23,7 @@ import (
 
 // API — REST API IPEYE (реализация — ipeye.Client).
 type API interface {
+	GetAccountBalance(ctx context.Context) (ipeye.AccountBalance, error)
 	GetPseudoUserAccess(ctx context.Context, login string) (ipeye.Access, error)
 	ChangePassword(ctx context.Context, login, password string) error
 	DeletePseudoUser(ctx context.Context, login string) error
@@ -184,12 +185,36 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 // Unwrap даёт http.ResponseController доступ к исходному ResponseWriter.
 func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// authV1 — Bearer для /v1/*; служебные эндпоинты — без авторизации.
+const (
+	accountBalancePath   = "/v1/account/balance"
+	accountBalanceCaller = "account-balance"
+)
+
+// authV1 проверяет Bearer для /v1/* и ограничивает выделенный токен одним GET.
 func (s *Server) authV1(next http.Handler) http.Handler {
-	authed := s.o.Auth.Middleware(next)
+	const denied = "маршрут недоступен для вызывающего"
+	authed := s.o.Auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, _ := bearer.CallerFromContext(r.Context())
+		if r.URL.Path == accountBalancePath {
+			if caller != accountBalanceCaller || r.Method != http.MethodGet {
+				problem.ForbiddenByGuard(w, r, denied)
+				return
+			}
+		} else if caller == accountBalanceCaller {
+			problem.ForbiddenByGuard(w, r, denied)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			authed.ServeHTTP(w, r)
+			return
+		}
+		// Служебные маршруты по-прежнему доступны без токена.
+		if caller, _ := s.o.Auth.Authenticate(r.Header.Get("Authorization")); caller == accountBalanceCaller {
+			accesslog.SetCaller(r.Context(), caller)
+			problem.ForbiddenByGuard(w, r, denied)
 			return
 		}
 		next.ServeHTTP(w, r)

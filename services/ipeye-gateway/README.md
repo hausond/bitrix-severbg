@@ -60,6 +60,7 @@ docker build -f services/ipeye-gateway/Dockerfile -t ipeye-gateway .
 | `IPEYE_GW_LK_URL` | `https://www.ipeye.ru/ipeye_service/index.php` | адрес веб-ЛК |
 | `IPEYE_GW_LK_USER_GROUP` | пусто («Без группы») | группа псевдопользователей ЛК для новых жильцов (название) |
 | `IPEYE_GW_TOKEN_<CALLER>` | — (хотя бы один) | токен вызывающего: `VIDEO_ACCESS` → `video-access` — **секрет** |
+| `IPEYE_GW_TOKEN_ACCOUNT_BALANCE` | — (необязателен) | выделенный токен вызывающего `account-balance` только для `GET /v1/account/balance` — **секрет** |
 | `IPEYE_GW_ADDR` | `127.0.0.1:8084` | адрес HTTP API (в образе — `0.0.0.0:8080`, `ENV` в Dockerfile) |
 | `IPEYE_GW_DB_PATH` | `/data/ipeye-gateway.db` | база шлюза (каталог создаётся) |
 | `IPEYE_GW_SNAPSHOT_TTL` | `30s` | срок кэша снимка (`0` — без кэша) |
@@ -81,6 +82,14 @@ docker build -f services/ipeye-gateway/Dockerfile -t ipeye-gateway .
 одним словом `reference` (эталонный компьютер) или `production` (боевой сервер); в контейнере он монтируется только
 на чтение. Нет файла или в нём другое — роль `dev` (предупреждение в журнале). В роли `dev` шлюз **не стартует** с
 `IPEYE_GW_WRITE_MODE=all`; `off` и `test_logins` разрешены везде. Роль пишется в журнал при старте (`deploy_role`).
+
+## Чтение баланса
+
+`GET /v1/account/balance` доступен только во внутреннем API со своим Bearer-токеном.
+Токен `account-balance` отклоняется на всех остальных маршрутах. Служебные маршруты доступны без токена.
+Запрос использует учётную запись REST API шлюза и возвращает `amount` точной десятичной строкой и
+`observed_at` в UTC. Валюта и единица измерения пока не определены.
+Разграничение доступа применяется до обращения в IPEYE.
 
 ## Защиты записи
 

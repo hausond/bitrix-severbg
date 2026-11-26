@@ -43,6 +43,15 @@ const (
 	ReadinessStatusUnavailable ReadinessStatus = "unavailable"
 )
 
+// AccountBalance defines model for AccountBalance.
+type AccountBalance struct {
+	// Amount Точная десятичная сумма IPEYE. Валюта и единица измерения пока не определены.
+	Amount string `json:"amount"`
+
+	// ObservedAt Время получения баланса шлюзом в UTC.
+	ObservedAt time.Time `json:"observed_at"`
+}
+
 // Camera Камера ЛК. Название — адрес дома УК (не ПДн), кроме частных камер.
 type Camera struct {
 	// Description Описание камеры из ЛК; нет — поле отсутствует.
@@ -328,6 +337,12 @@ type UpstreamUnavailable = ProblemDetails
 // ValidationFailed Ошибка по RFC 9457.
 type ValidationFailed = ProblemDetails
 
+// GetAccountBalanceParams defines parameters for GetAccountBalance.
+type GetAccountBalanceParams struct {
+	// XRequestID Сквозной идентификатор запроса (UUIDv7). Нет — шлюз создаёт новый.
+	XRequestID *RequestID `json:"X-Request-ID,omitempty"`
+}
+
 // CreatePseudoUserParams defines parameters for CreatePseudoUser.
 type CreatePseudoUserParams struct {
 	// IdempotencyKey Детерминированный ключ операции `<caller>:<entity>:<id>:<action>[:<attempt>]`. Шлюз хранит ключ и ответ
@@ -407,6 +422,9 @@ type ServerInterface interface {
 	// Готовность обслуживать запросы
 	// (GET /readyz)
 	GetReadyz(w http.ResponseWriter, r *http.Request)
+	// Баланс учётной записи шлюза
+	// (GET /v1/account/balance)
+	GetAccountBalance(w http.ResponseWriter, r *http.Request, params GetAccountBalanceParams)
 	// Создать псевдопользователя
 	// (POST /v1/pseudo-users)
 	CreatePseudoUser(w http.ResponseWriter, r *http.Request, params CreatePseudoUserParams)
@@ -469,6 +487,52 @@ func (siw *ServerInterfaceWrapper) GetReadyz(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetReadyz(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAccountBalance operation middleware
+func (siw *ServerInterfaceWrapper) GetAccountBalance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAccountBalanceParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Request-ID" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Request-ID")]; found {
+		var XRequestID RequestID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Request-ID", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Request-ID", valueList[0], &XRequestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Request-ID", Err: err})
+			return
+		}
+
+		params.XRequestID = &XRequestID
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAccountBalance(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1013,6 +1077,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/healthz", wrapper.GetHealthz)
 	m.HandleFunc("GET "+options.BaseURL+"/metrics", wrapper.GetMetrics)
 	m.HandleFunc("GET "+options.BaseURL+"/readyz", wrapper.GetReadyz)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/account/balance", wrapper.GetAccountBalance)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/pseudo-users", wrapper.CreatePseudoUser)
 	m.HandleFunc("DELETE "+options.BaseURL+"/v1/pseudo-users/{login}", wrapper.DeletePseudoUser)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/pseudo-users/{login}", wrapper.GetPseudoUser)
@@ -1183,6 +1248,97 @@ func (response GetReadyz503JSONResponse) VisitGetReadyzResponse(w http.ResponseW
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
 	w.WriteHeader(503)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetAccountBalanceRequestObject struct {
+	Params GetAccountBalanceParams
+}
+
+type GetAccountBalanceResponseObject interface {
+	VisitGetAccountBalanceResponse(w http.ResponseWriter) error
+}
+
+type GetAccountBalance200ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetAccountBalance200JSONResponse struct {
+	Body    AccountBalance
+	Headers GetAccountBalance200ResponseHeaders
+}
+
+func (response GetAccountBalance200JSONResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetAccountBalance401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetAccountBalance401ApplicationProblemPlusJSONResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetAccountBalance403ResponseHeaders struct {
+	XRequestID openapi_types.UUID
+}
+
+type GetAccountBalance403ApplicationProblemPlusJSONResponse struct {
+	Body    ProblemDetails
+	Headers GetAccountBalance403ResponseHeaders
+}
+
+func (response GetAccountBalance403ApplicationProblemPlusJSONResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetAccountBalance429ApplicationProblemPlusJSONResponse struct {
+	UpstreamRateLimitedApplicationProblemPlusJSONResponse
+}
+
+func (response GetAccountBalance429ApplicationProblemPlusJSONResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(429)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetAccountBalance500ApplicationProblemPlusJSONResponse struct {
+	InternalApplicationProblemPlusJSONResponse
+}
+
+func (response GetAccountBalance500ApplicationProblemPlusJSONResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(500)
+
+	return json.NewEncoder(w).Encode(response.Body)
+}
+
+type GetAccountBalance502ApplicationProblemPlusJSONResponse struct {
+	UpstreamUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetAccountBalance502ApplicationProblemPlusJSONResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Request-ID", fmt.Sprint(response.Headers.XRequestID))
+	w.WriteHeader(502)
 
 	return json.NewEncoder(w).Encode(response.Body)
 }
@@ -1924,6 +2080,9 @@ type StrictServerInterface interface {
 	// Готовность обслуживать запросы
 	// (GET /readyz)
 	GetReadyz(ctx context.Context, request GetReadyzRequestObject) (GetReadyzResponseObject, error)
+	// Баланс учётной записи шлюза
+	// (GET /v1/account/balance)
+	GetAccountBalance(ctx context.Context, request GetAccountBalanceRequestObject) (GetAccountBalanceResponseObject, error)
 	// Создать псевдопользователя
 	// (POST /v1/pseudo-users)
 	CreatePseudoUser(ctx context.Context, request CreatePseudoUserRequestObject) (CreatePseudoUserResponseObject, error)
@@ -2038,6 +2197,32 @@ func (sh *strictHandler) GetReadyz(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetReadyzResponseObject); ok {
 		if err := validResponse.VisitGetReadyzResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAccountBalance operation middleware
+func (sh *strictHandler) GetAccountBalance(w http.ResponseWriter, r *http.Request, params GetAccountBalanceParams) {
+	var request GetAccountBalanceRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAccountBalance(ctx, request.(GetAccountBalanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAccountBalance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAccountBalanceResponseObject); ok {
+		if err := validResponse.VisitGetAccountBalanceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

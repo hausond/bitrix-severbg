@@ -152,7 +152,7 @@ func (c *Client) token(ctx context.Context, stale string) (string, error) {
 			c.setTokens(t, now)
 			return c.access, nil
 		}
-		c.log.Debug("ipeye: refresh не удался — вход заново", "err", c.redactLocked(errText(err)))
+		c.log.Debug("ipeye: refresh не удался — вход заново")
 	}
 	var t tokens
 	if err := c.authCall(ctx, "/users/login", map[string]string{"login": c.opts.Login, "password": c.opts.Password}, &t); err != nil {
@@ -173,13 +173,6 @@ func (c *Client) setTokens(t tokens, now time.Time) {
 	} else {
 		c.expire = now.Add(30 * time.Minute)
 	}
-}
-
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 // redactLocked — redact под уже взятым мьютексом.
@@ -365,6 +358,9 @@ func (c *Client) send(ctx context.Context, method, path string, body any, token 
 	}
 	if jsonErr != nil {
 		return nil, &Error{Op: op, Kind: KindUnexpectedResponse, HTTPStatus: status, Err: errors.New("ответ не JSON")}
+	}
+	if path == accountBalancePath && (status != http.StatusOK || (env.Status != nil && !*env.Status)) {
+		return nil, invalidAccountResponse("IPEYE не подтвердил успешное чтение баланса")
 	}
 	return env.Message, nil
 }

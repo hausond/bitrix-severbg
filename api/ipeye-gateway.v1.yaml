@@ -4,12 +4,14 @@ info:
   version: 1.0.0
   summary: Шлюз к облачному видеонаблюдению IPEYE (API и веб-ЛК).
   description: |
-    Шлюз — единственная точка доступа к IPEYE для `video-access`. Учётные данные ЛК есть только у шлюза.
+    Шлюз — единая точка доступа к IPEYE для внутренних сервисов. Учётные данные ЛК есть только у шлюза.
     Чтение идёт через API IPEYE, создание псевдопользователя и выдача прав — через веб-ЛК (через API их сделать
     нельзя), смена пароля и удаление — через API. Здесь описан только контракт шлюза.
 
     Общие правила (стандарт §6):
     - все пути, кроме служебных, требуют `Authorization: Bearer <token>` (`IPEYE_GW_TOKEN_<CALLER>`);
+    - вызывающий `account-balance` (`IPEYE_GW_TOKEN_ACCOUNT_BALANCE`) допущен только к `GET /v1/account/balance`.
+      Остальные вызывающие сохраняют доступ к прежним маршрутам. Служебные маршруты доступны без токена;
     - `X-Request-ID` (UUIDv7) принимается или создаётся, возвращается в ответе и передаётся в логи;
     - ошибки — RFC 9457 (`application/problem+json`) с кодом `code` из §6.4;
     - время — RFC 3339 в UTC.
@@ -35,6 +37,8 @@ security:
 tags:
   - name: service
     description: Служебные эндпоинты (без авторизации, только во внутренней сети).
+  - name: account
+    description: Баланс учётной записи шлюза.
   - name: snapshot
     description: Состояние ЛК — псевдопользователи, камеры, группы устройств, права.
   - name: pseudo-users
@@ -99,6 +103,42 @@ paths:
             text/plain:
               schema:
                 type: string
+
+  /v1/account/balance:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      tags: [account]
+      operationId: getAccountBalance
+      summary: Баланс учётной записи шлюза
+      description: Внутренний маршрут для вызывающего `account-balance`. Шлюз сверяет учётную запись перед выдачей суммы.
+      responses:
+        "200":
+          description: Баланс на момент чтения.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountBalance"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Маршрут запрещён для вызывающего (`forbidden_by_guard`).
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
 
   /v1/snapshot:
     parameters:
@@ -576,6 +616,19 @@ components:
             request_id: 0192c3a4-5b6c-7d8e-9f00-112233445566
 
   schemas:
+    AccountBalance:
+      type: object
+      required: [amount, observed_at]
+      properties:
+        amount:
+          type: string
+          pattern: '^-?(0|[1-9][0-9]*)([.][0-9]+)?$'
+          maxLength: 1024
+          description: Точная десятичная сумма IPEYE. Валюта и единица измерения пока не определены.
+        observed_at:
+          type: string
+          format: date-time
+          description: Время получения баланса шлюзом в UTC.
     ProblemDetails:
       type: object
       description: Ошибка по RFC 9457.

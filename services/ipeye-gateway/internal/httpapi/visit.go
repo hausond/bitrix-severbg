@@ -11,6 +11,9 @@ func (j jsonResponse) VisitCreatePseudoUserResponse(w http.ResponseWriter) error
 // VisitDeletePseudoUserResponse пишет ответ.
 func (j jsonResponse) VisitDeletePseudoUserResponse(w http.ResponseWriter) error { return j.visit(w) }
 
+// VisitGetAccountBalanceResponse пишет ответ.
+func (j jsonResponse) VisitGetAccountBalanceResponse(w http.ResponseWriter) error { return j.visit(w) }
+
 // VisitGetHealthzResponse пишет ответ.
 func (j jsonResponse) VisitGetHealthzResponse(w http.ResponseWriter) error { return j.visit(w) }
 

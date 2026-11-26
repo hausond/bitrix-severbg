@@ -150,10 +150,10 @@ func TestParseEnv(t *testing.T) {
 	if got, want := a.Callers(), []string{"parking", "video-access"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Callers() = %v, want %v", got, want)
 	}
-	if name, ok := a.authenticate("Bearer " + tokenVideo); !ok || name != "video-access" {
+	if name, ok := a.Authenticate("Bearer " + tokenVideo); !ok || name != "video-access" {
 		t.Errorf("authenticate = %q %v", name, ok)
 	}
-	if _, ok := a.authenticate("Bearer test-token-other"); ok {
+	if _, ok := a.Authenticate("Bearer test-token-other"); ok {
 		t.Error("принят токен другого сервиса")
 	}
 }

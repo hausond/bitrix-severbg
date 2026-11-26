@@ -67,8 +67,10 @@ type Server struct {
 	Fail map[string][2]int
 	// FailAfter — то же, но запрос сначала выполняется (ответ «потерян»).
 	FailAfter map[string][2]int
-	tokens    map[string]bool
-	seq       int
+	// AccountResponse подменяет JSON-ответ чтения аккаунта.
+	AccountResponse json.RawMessage
+	tokens          map[string]bool
+	seq             int
 }
 
 // New запускает мок.
@@ -179,6 +181,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch op {
+	case "GET /users/account":
+		if s.AccountResponse != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(s.AccountResponse)
+			return
+		}
+		s.reply(w, http.StatusOK, map[string]any{"login": Login, "balance": json.Number("0.00")})
 	case "GET /users/members":
 		rows := []map[string]any{}
 		for _, u := range s.Users {
