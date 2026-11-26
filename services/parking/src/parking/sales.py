@@ -107,7 +107,11 @@ def collect(
         if 0 < max_won_deals <= won_seen or deals_seen >= max_deals:
             break
         try:
-            deals = client.category_deals(cat, DEAL_FIELDS)
+            # Читаем ровно столько, сколько ещё осталось обработать: сделки идут
+            # новые сначала (id DESC), а движок всё равно остановится на max_deals.
+            # Без этого в память тянулись бы все 20 000 сделок воронки.
+            budget = max(1, max_deals - deals_seen)
+            deals = client.category_deals(cat, DEAL_FIELDS, hard_limit=budget)
         except b.B24Forbidden as exc:
             errors.append(f"воронка {cat}: {exc}")
             continue
