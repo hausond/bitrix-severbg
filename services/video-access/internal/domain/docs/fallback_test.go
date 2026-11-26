@@ -28,6 +28,7 @@ const contractText = `ДОГОВОР НАЙМА ЖИЛОГО ПОМЕЩЕНИЯ 
 г. Тестоград
 Наймодатель Пробный Олег Петрович и наниматель Тестов Иван Иванович заключили договор`
 
+// fallbackCase — работающая копия набора файлов: RunFallback затирает Data.
 func fallbackCase() ([]string, []FallbackFile, *mapOCR) {
 	files := []FallbackFile{
 		{Data: []byte("contract"), Text: contractText},
@@ -40,6 +41,21 @@ func fallbackCase() ([]string, []FallbackFile, *mapOCR) {
 		"page1":    egrnModern, // запасной OCR прочитал и правообладателей
 	}}
 	return []string{contractText, "неразборчиво", egrnNoOwners}, files, fb
+}
+
+// TestRunFallbackClearsFileData: байты файлов освобождаются сразу после
+// распознавания, а не держатся до возврата (в сделке может быть несколько сканов).
+func TestRunFallbackClearsFileData(t *testing.T) {
+	texts, files, _ := fallbackCase()
+	p := &Processor{Fallback: &mapOCR{texts: map[string]string{}}}
+	if _, err := p.RunFallback(context.Background(), texts, files, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range files {
+		if f.Data != nil {
+			t.Errorf("файл %d: данные не освобождены", i)
+		}
+	}
 }
 
 func TestRunFallbackStopsWhenEnough(t *testing.T) {

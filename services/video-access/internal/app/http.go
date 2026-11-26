@@ -83,7 +83,8 @@ func startHTTP(ctx context.Context, p httpParams) (stop func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("HTTP %s: %w", p.addr, err)
 	}
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 60 * time.Second, WriteTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

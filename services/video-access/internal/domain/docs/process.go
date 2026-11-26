@@ -148,6 +148,10 @@ func (p *Processor) RunFallback(ctx context.Context, texts []string, files []Fal
 	all := append([]string(nil), texts...)
 	for _, i := range fallbackOrder(files) {
 		t, err := p.FallbackText(ctx, files[i].Data)
+		// Байты файла больше не нужны: освобождаем сразу, не дожидаясь возврата
+		// вызывающему (в сделке может быть несколько сканов по несколько МБ).
+		clear(files[i].Data)
+		files[i].Data = nil
 		if err != nil {
 			return res, err
 		}

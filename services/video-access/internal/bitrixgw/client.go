@@ -1,6 +1,7 @@
 package bitrixgw
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -55,8 +56,61 @@ type Client struct {
 	opts Options
 	log  *slog.Logger
 	// files — сделка файла: ссылки на файлы шлюз не отдаёт, скачивание идёт по
-	// (сделка, поле, файл); сделку запоминаем при чтении сделок.
-	files sync.Map // int64 → int64
+	// (сделка, поле, файл); сделку запоминаем при чтении сделок. Размер ограничен
+	// (fileDealsMax): скачивают только недавно прочитанные файлы, старые записи
+	// вытесняются, чтобы карта не росла при долгой работе.
+	files *fileDeals
+}
+
+// fileDealsMax — сколько связей «файл → сделка» держать. Одна сделка — единицы
+// файлов, за цикл их тысячи; запас многократно перекрывает рабочий набор.
+const fileDealsMax = 20000
+
+// fileDeals — карта «file_id → deal_id» с вытеснением по давности (LRU).
+type fileDeals struct {
+	cap int
+	mu  sync.Mutex
+	m   map[int64]*list.Element
+	lru *list.List // front — недавно использованные; элемент — *fileDealEntry
+}
+
+type fileDealEntry struct {
+	fileID int64
+	dealID int64
+}
+
+func newFileDeals(capacity int) *fileDeals {
+	return &fileDeals{cap: capacity, m: make(map[int64]*list.Element, capacity), lru: list.New()}
+}
+
+func (f *fileDeals) Store(fileID, dealID int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if el, ok := f.m[fileID]; ok {
+		el.Value.(*fileDealEntry).dealID = dealID
+		f.lru.MoveToFront(el)
+		return
+	}
+	f.m[fileID] = f.lru.PushFront(&fileDealEntry{fileID: fileID, dealID: dealID})
+	for f.lru.Len() > f.cap {
+		oldest := f.lru.Back()
+		if oldest == nil {
+			break
+		}
+		f.lru.Remove(oldest)
+		delete(f.m, oldest.Value.(*fileDealEntry).fileID)
+	}
+}
+
+func (f *fileDeals) Load(fileID int64) (int64, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	el, ok := f.m[fileID]
+	if !ok {
+		return 0, false
+	}
+	f.lru.MoveToFront(el)
+	return el.Value.(*fileDealEntry).dealID, true
 }
 
 // New создаёт клиента. Токен в ошибки не попадает.
@@ -95,7 +149,7 @@ func New(o Options) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("клиент bitrix-gateway: %w", err)
 	}
-	return &Client{api: api, opts: o, log: o.Logger}, nil
+	return &Client{api: api, opts: o, log: o.Logger, files: newFileDeals(fileDealsMax)}, nil
 }
 
 // read выполняет читающий запрос с повторами при 429 (после Retry-After), 502,
@@ -366,7 +420,7 @@ func (c *Client) DownloadFile(ctx context.Context, ref bitrix.FileRef, maxBytes 
 	var f bitrix.File
 	err := c.read(ctx, "downloadDealFile", func(ctx context.Context) (*http.Response, error) {
 		dctx, cancel := context.WithTimeout(ctx, c.opts.DownloadTimeout)
-		resp, err := c.api.DownloadDealFile(dctx, dealID.(int64), ref.ID, &bgw.DownloadDealFileParams{Field: ref.Field})
+		resp, err := c.api.DownloadDealFile(dctx, dealID, ref.ID, &bgw.DownloadDealFileParams{Field: ref.Field})
 		if err != nil {
 			cancel()
 			return nil, err
