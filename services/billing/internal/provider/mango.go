@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,8 +50,11 @@ func (c Mango) FetchBalance(ctx context.Context) (domain.Balance, error) {
 	if err != nil {
 		return domain.Balance{}, err
 	}
-	money, err := balanceMoney(response.Balance, response.Currency)
-	return domain.Balance{Money: money, EffectiveAt: &at}, err
+	money, err := domain.ParseMoneyRounded(response.Balance.String(), response.Currency)
+	if err != nil {
+		return domain.Balance{EffectiveAt: &at}, fmt.Errorf("некорректная или неизвестная сумма баланса: %w", err)
+	}
+	return domain.Balance{Money: &money, EffectiveAt: &at}, nil
 }
 
 func parseMangoTime(value string, location *time.Location) (time.Time, error) {

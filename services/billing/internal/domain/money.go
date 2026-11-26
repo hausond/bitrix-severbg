@@ -2,15 +2,26 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
 var decimalPattern = regexp.MustCompile(`^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$`)
+var errMoneyOverflow = errors.New("сумма вне диапазона int64")
 
 // ParseMoney переводит десятичную сумму в минимальные единицы без округления.
 func ParseMoney(amount, currency string) (Money, error) {
+	return parseMoney(amount, currency, false)
+}
+
+// ParseMoneyRounded округляет до ближайшей минимальной единицы, половину — от нуля.
+func ParseMoneyRounded(amount, currency string) (Money, error) {
+	return parseMoney(amount, currency, true)
+}
+
+func parseMoney(amount, currency string, round bool) (Money, error) {
 	money := Money{Currency: currency}
 	scale, err := money.scale()
 	if err != nil {
@@ -33,20 +44,39 @@ func ParseMoney(amount, currency string) (Money, error) {
 	}
 	shift := int64(scale) + exponent - int64(len(parts[3]))
 	trimmed := strings.TrimRight(digits, "0")
-	if shift < -int64(len(digits)-len(trimmed)) {
+	if !round && shift < -int64(len(digits)-len(trimmed)) {
 		return Money{}, errors.New("сумма точнее минимальной единицы валюты")
 	}
-	if int64(len(digits))+shift > 19 {
-		return Money{}, errors.New("сумма вне диапазона int64")
+	wholeDigits := int64(len(digits)) + shift
+	if wholeDigits > 19 {
+		return Money{}, errMoneyOverflow
 	}
+	if wholeDigits < 0 {
+		return money, nil
+	}
+	roundUp := false
 	if shift < 0 {
-		digits = digits[:int64(len(digits))+shift]
+		roundUp = round && digits[wholeDigits] >= '5'
+		digits = digits[:wholeDigits]
 	} else {
 		digits += strings.Repeat("0", int(shift))
 	}
+	if digits == "" {
+		digits = "0"
+	}
 	money.Minor, err = strconv.ParseInt(parts[1]+digits, 10, 64)
 	if err != nil {
-		return Money{}, errors.New("сумма вне диапазона int64")
+		return Money{}, errMoneyOverflow
+	}
+	if roundUp {
+		if money.Minor == math.MinInt64 || money.Minor == math.MaxInt64 {
+			return Money{}, errMoneyOverflow
+		}
+		if parts[1] == "-" {
+			money.Minor--
+		} else {
+			money.Minor++
+		}
 	}
 	return money, nil
 }

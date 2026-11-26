@@ -49,7 +49,13 @@ func TestSync_ProviderContractsAndLastSuccessfulData(t *testing.T) {
 	}))
 	defer server.Close()
 
-	providers := integrations(testSyncConfig(server.URL), server.Client())
+	moscow, err := time.LoadLocation("Europe/Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testSyncConfig(server.URL)
+	cfg.Mango.Location = moscow
+	providers := integrations(cfg, server.Client())
 	refresh := func(n int32) {
 		round.Store(n)
 		for _, p := range providers {
@@ -62,15 +68,17 @@ func TestSync_ProviderContractsAndLastSuccessfulData(t *testing.T) {
 		t.Fatalf("ошибки первого чтения не должны создавать наблюдения: %v, %v", accounts, err)
 	}
 
+	beforeRefresh := time.Now()
 	refresh(1)
+	afterRefresh := time.Now()
 	first := readAccounts(t, db)
 	if got := first["regru"].Balance.Money; got.Minor != 9007199254740993 || got.Currency != "RUB" {
 		t.Fatalf("точный баланс Рег.ру: %+v", got)
 	}
 	mango := first["mango_office"].Balance
-	if mango.Money.Minor != -123 || mango.Money.Currency != "RUB" || mango.EffectiveAt == nil ||
+	if mango.Money.Minor != -124 || mango.Money.Currency != "RUB" || mango.EffectiveAt == nil ||
 		mango.EffectiveAt.Format(time.RFC3339) != "2019-01-24T12:55:24Z" ||
-		!mango.Observation.ObservedAt.After(*mango.EffectiveAt) {
+		mango.Observation.ObservedAt.Before(beforeRefresh) || mango.Observation.ObservedAt.After(afterRefresh) {
 		t.Fatalf("баланс MANGO OFFICE: %+v", mango)
 	}
 	if got := first["uis"].Balance.Money; got.Minor != 0 || got.Currency != "RUB" {
@@ -206,7 +214,7 @@ func writeProviderResponse(t *testing.T, w http.ResponseWriter, r *http.Request,
 		}
 		switch round {
 		case 1:
-			io.WriteString(w, `{"result":1000,"balance":-1.23e0,"currency":"RUB","response_at":"2019-01-24 17:55:24"}`)
+			io.WriteString(w, `{"result":1000,"balance":-1.235e0,"currency":"RUB","response_at":"2019-01-24 15:55:24"}`)
 		case 3:
 			io.WriteString(w, `{"result":1000,"balance":9,"currency":"RUB","response_at":"2019-01-24T12:55:23Z"}`)
 		default:
@@ -247,7 +255,7 @@ func testSyncConfig(url string) config.Sync {
 		Regru: &config.Regru{Account: config.Account{ID: "registrar-main", URL: url + "/regru"},
 			Username: "test", Password: testRegruPassword},
 		Mango: &config.Mango{Account: config.Account{ID: "vpbx-main", URL: url},
-			APIKey: testMangoKey, APISalt: testMangoSalt, Location: time.FixedZone("test", 5*3600)},
+			APIKey: testMangoKey, APISalt: testMangoSalt},
 		UIS: &config.UIS{Account: config.Account{ID: "500", URL: url + "/v2.0"}, Token: testUISKey, Currency: "RUB"},
 	}
 }
