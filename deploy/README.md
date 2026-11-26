@@ -215,6 +215,7 @@ BILLING_DEPLOY_WRITE_CALLERS=
 BILLING_DEPLOY_REGRU_ENABLED=false
 BILLING_DEPLOY_MANGO_ENABLED=false
 BILLING_DEPLOY_UIS_ENABLED=false
+BILLING_DEPLOY_IPEYE_ENABLED=false
 ```
 
 | Что включается | Параметр подстановки |
@@ -223,6 +224,7 @@ BILLING_DEPLOY_UIS_ENABLED=false
 | Ручная запись на эталоне | `BILLING_DEPLOY_WRITE_CALLERS=panel-browser` |
 | Чтение Рег.ру | `BILLING_DEPLOY_REGRU_ENABLED=true` |
 | Чтение MANGO OFFICE | `BILLING_DEPLOY_MANGO_ENABLED=true` |
+| Чтение IPEYE | `BILLING_DEPLOY_IPEYE_ENABLED=true` |
 | Чтение UIS | `BILLING_DEPLOY_UIS_ENABLED=true` |
 
 Для каждого адаптера отдельно задайте его параметры и учётные данные в `services/billing/.env` по
@@ -230,6 +232,21 @@ BILLING_DEPLOY_UIS_ENABLED=false
 повторным `up` с профилем на черновике или релизом с `-Billing` на эталоне. Убедитесь, что в карточке выбранного
 поставщика появился автоматически полученный баланс и время наблюдения. Для Рег.ру также проверьте список
 активных услуг. Остальные адаптеры оставьте выключенными до их отдельного включения.
+
+### Включение баланса IPEYE на эталоне
+
+1. Для будущего релиза поверх `ref-20261126-prod-3` убедитесь, что на шлюзе настроен выделенный
+   `IPEYE_GW_TOKEN_ACCOUNT_BALANCE`. В локальном `services/billing/.env` задайте
+   `BILLING_IPEYE_ACCOUNT_ID=ipeye-main`, `BILLING_IPEYE_GW_URL=http://ipeye-gateway:8080` и
+   `BILLING_IPEYE_GW_TOKEN` со значением токена этого маршрута. Учётные данные кабинета остаются в конфигурации шлюза.
+2. Установите `BILLING_DEPLOY_IPEYE_ENABLED=true` в локальном `deploy/.env`. Сохраните действующие значения
+   флагов Рег.ру и MANGO OFFICE, `BILLING_DEPLOY_WRITE_CALLERS` и параметры UIS. Используйте существующий проект
+   `bitrix-auto-ref` и его том `billing-data`. Для действующего боевого стека со снимком UIS используйте
+   `release.ps1 <тег-релиза> -Prod -Billing -UisSnapshot`.
+3. Убедитесь, что billing может обратиться к `http://ipeye-gateway:8080/healthz` из своего контейнера.
+   Откройте «Сервисы → IPEYE» в штатной панели и проверьте баланс и время наблюдения. Для остановки опроса
+   установите `BILLING_DEPLOY_IPEYE_ENABLED=false` и примените Compose с теми же оверлеями.
+   Последний успешный баланс останется в SQLite.
 
 ### Штатный выкат UIS из снимка на эталон
 
