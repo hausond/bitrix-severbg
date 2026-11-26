@@ -30,6 +30,8 @@ const (
 	metricQueueReject = "ipeye_gw_lk_queue_rejected_total"
 	shutdownTimeout   = 15 * time.Second
 	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 2 * time.Minute
 	idleTimeout       = 2 * time.Minute
 )
 
@@ -94,7 +96,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("адрес %s: %w", cfg.Addr, err)
 	}
 	logStart(log, cfg, auth.Callers())
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout: readTimeout, WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
 	return serve(ctx, srv, ln, log, reg)
 }
 

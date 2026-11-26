@@ -25,6 +25,8 @@ const (
 	concurrency       = 8
 	shutdownTimeout   = 15 * time.Second
 	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 2 * time.Minute
 	idleTimeout       = 2 * time.Minute
 	readyTimeout      = 10 * time.Second
 )
@@ -134,7 +136,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		return fmt.Errorf("адрес %s: %w", cfg.Addr, err)
 	}
 	logStart(log, cfg, auth.Callers(), settings.Enabled)
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout: readTimeout, WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
 	return serve(ctx, srv, ln)
 }
 

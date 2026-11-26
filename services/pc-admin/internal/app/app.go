@@ -32,7 +32,12 @@ import (
 const (
 	shutdownTimeout   = 15 * time.Second
 	readHeaderTimeout = 10 * time.Second
-	idleTimeout       = 2 * time.Minute
+	readTimeout       = 30 * time.Second
+	// writeTimeout большой (5 мин): выгрузки CSV/XLSX и конфигурации роутеров
+	// пишутся потоково и по медленному каналу идут долго; при этом зависший
+	// клиент не удерживает буфер бесконечно.
+	writeTimeout = 5 * time.Minute
+	idleTimeout  = 2 * time.Minute
 )
 
 // Run запускает сервис и ждёт остановки ctx. При остановке дожидается текущих
@@ -162,7 +167,8 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("адрес %s: %w", cfg.Addr, err)
 	}
 	logStart(log, cfg, auth.Callers())
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout: readTimeout, WriteTimeout: writeTimeout, IdleTimeout: idleTimeout}
 	return serve(ctx, srv, ln)
 }
 
