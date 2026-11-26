@@ -24,6 +24,10 @@ DEFAULT_URL = "http://127.0.0.1:8082"
 DEFAULT_TIMEOUT = 10.0
 
 API_PAGE = 500
+# Предел заявок, собираемых в память за один запрос панели: video-access отдаёт
+# страницы «новые сначала» (updated_at DESC), поэтому первые `limit` записей —
+# ровно те, что нужны панели. Без него в память тянулась бы вся таблица заявок.
+API_MAX_ITEMS = 5000
 
 HERE = Path(__file__).resolve().parent
 
@@ -228,27 +232,35 @@ class VideoApiSource:
             },
         }
 
-    def _list_all_requests(self, verdict: str | None) -> list[Any]:
+    def _list_all_requests(self, verdict: str | None, limit: int = API_MAX_ITEMS) -> list[Any]:
         from video_access.api.requests import list_requests
         from video_access.models import AccessRequestList, Verdict
         from video_access.types import UNSET
 
         verdict_arg = Verdict(verdict) if verdict else UNSET
+        cap = max(1, int(limit))
         items: list[Any] = []
         cursor: Any = UNSET
         rid = _uuid_or_unset(get_current_request_id())
         while True:
+            # Берём не больше страницы и не больше предела: ответы video-access
+            # упорядочены «новые сначала», дальше нужного собирать нечего.
+            size = min(API_PAGE, cap - len(items))
+            if size <= 0:
+                return items
             resp = self._call(
                 "listRequests",
-                lambda c=cursor: list_requests.sync_detailed(
-                    client=self.client, verdict=verdict_arg, cursor=c, limit=API_PAGE, x_request_id=rid
+                lambda c=cursor, n=size: list_requests.sync_detailed(
+                    client=self.client, verdict=verdict_arg, cursor=c, limit=n, x_request_id=rid
                 ),
             )
             if not isinstance(resp.parsed, AccessRequestList):
                 raise self._problem("listRequests", resp)
+            if not resp.parsed.items:
+                return items  # пустая страница: прогресса нет, дальше не крутим
             items.extend(resp.parsed.items)
             nxt = _opt(resp.parsed.next_cursor)
-            if not nxt:
+            if not nxt or len(items) >= cap:
                 return items
             cursor = nxt
 
@@ -268,8 +280,9 @@ class VideoApiSource:
     def deals(self, limit: int = 200, verdict: str | None = None) -> list[dict[str, Any]]:
         if verdict and verdict not in ("PASS", "REVIEW"):
             return []
+        want = min(max(1, int(limit)), API_MAX_ITEMS)
         try:
-            items = self._list_all_requests(verdict)
+            items = self._list_all_requests(verdict, want)
         except VideoApiError as exc:
             log_event("WARN", str(exc), subsystem="video")
             return []

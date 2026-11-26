@@ -103,3 +103,47 @@ def test_video_api_source_trigger_conflict() -> None:
     assert res["ok"] is False
     assert res["status"] == 409
     assert res["code"] == "conflict"
+
+
+def _request_item(deal_id: int) -> dict[str, object]:
+    return {
+        "deal_id": deal_id,
+        "form_id": "ipeye_access",
+        "status": "done",
+        "mode": "shadow",
+        "reasons": [],
+        "attempts": 0,
+        "created_at": "2026-11-02T12:00:00Z",
+        "updated_at": "2026-11-02T12:00:00Z",
+        "verdict": "PASS",
+    }
+
+
+def test_video_api_source_deals_stops_at_limit() -> None:
+    """deals() не тянет всю таблицу: обход прекращается, набрав предел."""
+    from video_access import AuthenticatedClient
+
+    pages: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/requests"
+        size = int(request.url.params["limit"])
+        pages.append(size)
+        # Страница полна и обещает следующую — без предела обход был бы вечным.
+        return httpx.Response(
+            200,
+            json={"items": [_request_item(i) for i in range(size)], "next_cursor": "c"},
+        )
+
+    transport = httpx.MockTransport(handler)
+    mock_client = AuthenticatedClient(base_url="http://test-video:8082", token="example-token")
+    mock_client._client = httpx.Client(transport=transport, base_url="http://test-video:8082")
+    source = VideoApiSource(
+        VideoApiConfig(url="http://test-video:8082", token="example-token", timeout=10.0),
+        http_client=mock_client,
+    )
+
+    rows = source.deals(limit=15)
+    assert len(rows) == 15
+    # Всего одна страница: запрошено ровно столько, сколько нужно панели.
+    assert pages == [15]

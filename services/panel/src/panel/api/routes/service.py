@@ -24,6 +24,23 @@ from panel.store import Store
 
 router = APIRouter()
 
+# Кэш UI-шаблона в памяти: файл ~580 КБ, читать его на каждый запрос и делать
+# копию через replace() — лишние мегабайты на каждое открытие панели. Перечитываем
+# только при изменении файла (mtime), поэтому правки UI подхватываются сразу.
+_UI_CACHE: dict[str, object] = {"mtime": None, "text": ""}
+
+
+def _ui_html_text() -> str:
+    """Содержимое ui.html; читается с диска только при изменении файла."""
+    try:
+        mtime = UI_HTML_PATH.stat().st_mtime_ns
+    except OSError:
+        return ""
+    if _UI_CACHE["mtime"] != mtime:
+        _UI_CACHE["text"] = UI_HTML_PATH.read_text(encoding="utf-8")
+        _UI_CACHE["mtime"] = mtime
+    return str(_UI_CACHE["text"])
+
 
 # ===========================================================================
 # 1. СЛУЖЕБНЫЕ ЭНДПОИНТЫ И UI
@@ -33,9 +50,9 @@ router = APIRouter()
 def get_ui(request: Request) -> HTMLResponse:
     if not UI_HTML_PATH.is_file():
         return HTMLResponse("<h1>UI file not found</h1>", status_code=404)
-    html = UI_HTML_PATH.read_text(encoding="utf-8")
+    template = _ui_html_text()
     banner = str(getattr(request.app.state.settings, "env_banner", "") or "").strip()
-    html = html.replace("<!--ENV_BANNER-->", _env_banner_html(banner) if banner else "")
+    html = template.replace("<!--ENV_BANNER-->", _env_banner_html(banner) if banner else "")
     # HTML не кэшируем: правки UI и баннер окружения должны подхватываться сразу.
     return HTMLResponse(html, headers={"Cache-Control": "no-store, must-revalidate, max-age=0", "Pragma": "no-cache"})
 

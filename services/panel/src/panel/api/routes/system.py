@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from panel import __version__
 from panel.adapters.parking import ParkingAdapter
@@ -64,7 +64,7 @@ def system_status(
 def system_audit(
     _: Annotated[UserSession, Depends(require_admin)],
     store: Annotated[Store, Depends(store_dep)],
-    limit: int = 300,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 300,
 ) -> list[dict[str, Any]]:
     return store.list_audit(limit=limit)
 
@@ -73,6 +73,6 @@ def system_audit(
 def system_log(
     _: Annotated[UserSession, Depends(require_operator)],
     store: Annotated[Store, Depends(store_dep)],
-    limit: int = 200,
+    limit: Annotated[int, Query(ge=1, le=5000)] = 200,
 ) -> list[dict[str, Any]]:
     return store.list_log(limit=limit)

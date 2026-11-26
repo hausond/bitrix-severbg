@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -55,7 +55,7 @@ INTERCOM_AUDIT_ACTIONS = {
 def intercom_journal(
     _: Annotated[UserSession, Depends(require_operator)],
     store: Annotated[Store, Depends(store_dep)],
-    limit: int = 500,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 500,
 ) -> dict[str, Any]:
     """Журнал домофонии: действия пользователей (аудит) + технические события (лог)."""
     audit = store.list_audit(limit=limit)
@@ -308,7 +308,7 @@ def intercom_logs(
     _: Annotated[UserSession, Depends(operator_action("intercom_logs", "просмотр лога панели"))],
     intercom: Annotated[IntercomService, Depends(intercom_dep)],
     id: str = "",
-    limit: int = 500,
+    limit: Annotated[int, Query(ge=1, le=5000)] = 500,
 ) -> dict[str, Any]:
     return intercom.logs(id, limit=limit)
 
@@ -475,7 +475,7 @@ def intercom_faces_remove_name(
 def intercom_ic_deals(
     _: Annotated[UserSession, Depends(require_operator)],
     intercom: Annotated[IntercomService, Depends(intercom_dep)],
-    limit: int = 300,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 300,
 ) -> list[dict[str, Any]]:
     return intercom.ic_deals(limit=limit)
 
@@ -493,7 +493,7 @@ def intercom_ic_run(
     _: Annotated[UserSession, Depends(require_admin)],
     intercom: Annotated[IntercomService, Depends(intercom_dep)],
     live: str = "0",
-    limit: int = 20,
+    limit: Annotated[int, Query(ge=1, le=500)] = 20,
 ) -> dict[str, Any]:
     return intercom.ic_run_once(live=live == "1", limit=limit)
 
@@ -526,7 +526,7 @@ def intercom_ic_code_run(
     _: Annotated[UserSession, Depends(require_admin)],
     intercom: Annotated[IntercomService, Depends(intercom_dep)],
     live: str = "0",
-    limit: int = 20,
+    limit: Annotated[int, Query(ge=1, le=500)] = 20,
 ) -> dict[str, Any]:
     return intercom.ic_code_run_once(live=live == "1", limit=limit)
 
@@ -573,7 +573,7 @@ def intercom_events(
     date_to: str = "",
     query: str = "",
     ack: str = "",
-    limit: int = 500,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 500,
 ) -> dict[str, Any]:
     """События домофонии с фильтрами (объект, подъезд, категория, период, поиск) + KPI."""
     return intercom.events_list(panel_id=panel_id, site=site, entrance=entrance,
@@ -986,7 +986,7 @@ def intercom_ktotam_codes(
     building_id: str = "",
     apartment: str = "",
     fullname: str = "",
-    limit: int = 200,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
 ) -> dict[str, Any]:
     """Коды доступа КТО-ТАМ (просмотр) по устройству/дому/квартире/жильцу."""
     return intercom.ktotam_codes(
@@ -1000,7 +1000,7 @@ def intercom_ktotam_residents(
     intercom: Annotated[IntercomService, Depends(intercom_dep)],
     q: str = "",
     device_id: str = "",
-    limit: int = 100,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
 ) -> dict[str, Any]:
     """Поиск жильцов КТО-ТАМ по ФИО (просмотр)."""
     return intercom.ktotam_residents(fio=q, device_id=device_id, limit=limit)
