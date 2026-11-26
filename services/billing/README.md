@@ -1,6 +1,6 @@
 # Billing
 
-Локальный Go-сервис для вкладки «Сервисы». Он хранит данные IPEYE, Битрикс24, Рег.ру, MANGO OFFICE и UIS в собственной SQLite. Для Рег.ру, MANGO OFFICE и UIS сервис может обновлять данные по API поставщиков. Для локального просмотра есть отдельный демонстрационный режим.
+Локальный Go-сервис для вкладки «Сервисы». Он хранит данные IPEYE, Битрикс24, Рег.ру, MANGO OFFICE и UIS в собственной SQLite. Billing может обновлять баланс IPEYE через ipeye-gateway и получать данные Рег.ру, MANGO OFFICE и UIS. Для локального просмотра есть отдельный демонстрационный режим.
 
 ## Запуск
 
@@ -56,10 +56,18 @@ curl.exe -s -H "Authorization: Bearer $env:BILLING_TOKEN_PANEL" http://127.0.0.1
 
 | Интеграция | Включение | Обязательные настройки при включении |
 |---|---|---|
+| IPEYE | `BILLING_IPEYE_ENABLED=true` | `BILLING_IPEYE_ACCOUNT_ID`, `BILLING_IPEYE_GW_URL`, `BILLING_IPEYE_GW_TOKEN` |
 | Рег.ру | `BILLING_REGRU_ENABLED=true` | `BILLING_REGRU_ACCOUNT_ID`, `BILLING_REGRU_USERNAME`, `BILLING_REGRU_PASSWORD` |
 | MANGO OFFICE | `BILLING_MANGO_ENABLED=true` | `BILLING_MANGO_ACCOUNT_ID`, `BILLING_MANGO_API_KEY`, `BILLING_MANGO_API_SALT`, `BILLING_MANGO_TIMEZONE` |
 | UIS Data API | `BILLING_UIS_ENABLED=true`, режим `data_api` по умолчанию | `BILLING_UIS_ACCOUNT_ID` (числовой `app_id`), `BILLING_UIS_TOKEN`, `BILLING_UIS_CURRENCY` (код ISO 4217) |
 | UIS из снимка | `BILLING_UIS_ENABLED=true`, `BILLING_UIS_MODE=snapshot` | Подтверждённый `BILLING_UIS_ACCOUNT_ID`, `BILLING_UIS_CURRENCY=RUB`, абсолютный `BILLING_UIS_SNAPSHOT_DIR` |
+
+Для IPEYE используйте внутренний адрес шлюза, например `http://ipeye-gateway:8080`, и выделенный токен маршрута
+`GET /v1/account/balance`. Рекомендуемый ID при первом включении — `ipeye-main`. Billing переводит точную сумму
+из рублей в копейки и сохраняет `observed_at` шлюза с источником `provider_api`. Первый успешный ответ создаёт
+аккаунт, если в SQLite ещё нет другой записи IPEYE. При наличии другой записи, включая ручную, обновление
+пропускается. Нулевой баланс сохраняется. Ошибки, дробные копейки, повторы и более старые ответы оставляют
+последнее успешное наблюдение в базе.
 
 Рег.ру возвращает предоплату и список активных услуг всех типов. API отдаёт услуги постранично через `GET /api/v1/billing/services`, связывая их с аккаунтами по `account_id`. `expiration_date` — дата истечения оплаченного периода. Услуга, исчезнувшая из свежего успешного списка, перестаёт отображаться. Если она снова появится, её локальный ID сохранится. [Рег.API 2](https://www.reg.ru/reseller/api2doc)
 

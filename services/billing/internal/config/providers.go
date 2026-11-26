@@ -22,10 +22,13 @@ type Sync struct {
 	Regru       *Regru
 	Mango       *Mango
 	UIS         *UIS
+	IPEYE       *IPEYE
 }
 
 // Enabled сообщает, включено ли хотя бы одно обновление.
-func (s Sync) Enabled() bool { return s.Regru != nil || s.Mango != nil || s.UIS != nil }
+func (s Sync) Enabled() bool {
+	return s.Regru != nil || s.Mango != nil || s.UIS != nil || s.IPEYE != nil
+}
 
 // Account содержит устойчивый внешний ID и адрес API.
 type Account struct {
@@ -53,6 +56,11 @@ type UIS struct {
 	SnapshotDir string
 }
 
+type IPEYE struct {
+	Account
+	Token string
+}
+
 func loadSync() (Sync, error) {
 	interval, err := duration("BILLING_SYNC_INTERVAL", "15m")
 	if err != nil {
@@ -72,6 +80,10 @@ func loadSync() (Sync, error) {
 		return Sync{}, err
 	}
 	s.UIS, err = loadUIS()
+	if err != nil {
+		return Sync{}, err
+	}
+	s.IPEYE, err = loadIPEYE()
 	return s, err
 }
 
@@ -143,6 +155,27 @@ func loadMango(prefix string, account Account) (*Mango, error) {
 	}
 	cfg.Location = location
 	return cfg, nil
+}
+
+func loadIPEYE() (*IPEYE, error) {
+	const prefix = "BILLING_IPEYE"
+	account, err := loadAccount(prefix)
+	if err != nil || account.ID == "" {
+		return nil, err
+	}
+	account.URL = env(prefix+"_GW_URL", "")
+	u, err := url.Parse(account.URL)
+	if err != nil || !validIPEYEEndpoint(u) {
+		return nil, errors.New("BILLING_IPEYE_GW_URL: ожидается базовый HTTP(S) URL внутреннего шлюза")
+	}
+	cfg := &IPEYE{Account: account}
+	return cfg, required(prefix+"_GW_TOKEN", &cfg.Token)
+}
+
+func validIPEYEEndpoint(u *url.URL) bool {
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" &&
+		(u.EscapedPath() == "" || u.EscapedPath() == "/")
 }
 
 func loadUIS() (*UIS, error) {

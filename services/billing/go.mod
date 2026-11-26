@@ -3,6 +3,7 @@ module bitrix-auto/services/billing
 go 1.22
 
 require (
+	bitrix-auto/clients/go/ipeye-gateway v0.0.0-00010101000000-000000000000
 	bitrix-auto/libs/go v0.0.0-00010101000000-000000000000
 	github.com/oapi-codegen/runtime v1.2.0
 	golang.org/x/text v0.22.0
@@ -22,5 +23,7 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.8.2 // indirect
 )
+
+replace bitrix-auto/clients/go/ipeye-gateway => ../../clients/go/ipeye-gateway
 
 replace bitrix-auto/libs/go => ../../libs/go

@@ -2,6 +2,7 @@ FROM golang:1.22.12-alpine3.21 AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local
 COPY libs/go/ libs/go/
+COPY clients/go/ipeye-gateway/ clients/go/ipeye-gateway/
 COPY services/billing/go.mod services/billing/go.sum services/billing/
 RUN cd services/billing && go mod download
 COPY services/billing/internal/ services/billing/internal/

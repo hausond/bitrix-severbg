@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -68,5 +69,38 @@ func checkLoadError(t *testing.T, key string) {
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "example-") {
 		t.Fatalf("ожидалась безопасная ошибка для %s", key)
+	}
+}
+
+func TestLoadIPEYE(t *testing.T) {
+	t.Setenv("BILLING_IPEYE_ENABLED", "false")
+	if err := os.Unsetenv("BILLING_IPEYE_ENABLED"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BILLING_IPEYE_ACCOUNT_ID", "")
+	t.Setenv("BILLING_IPEYE_GW_URL", "")
+	t.Setenv("BILLING_IPEYE_GW_TOKEN", "")
+	sync, err := loadSync()
+	if err != nil || sync.IPEYE != nil {
+		t.Fatalf("интеграция по умолчанию: %v", err)
+	}
+
+	checkError := func(key string) {
+		t.Helper()
+		if _, err := loadIPEYE(); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("ожидалась ошибка в %s", key)
+		}
+	}
+	t.Setenv("BILLING_IPEYE_ENABLED", "true")
+	checkError("BILLING_IPEYE_ACCOUNT_ID")
+	t.Setenv("BILLING_IPEYE_ACCOUNT_ID", "ipeye-main")
+	t.Setenv("BILLING_IPEYE_GW_URL", "http://ipeye-gateway:8080?key=private")
+	checkError("BILLING_IPEYE_GW_URL")
+	t.Setenv("BILLING_IPEYE_GW_URL", "http://ipeye-gateway:8080")
+	checkError("BILLING_IPEYE_GW_TOKEN")
+	t.Setenv("BILLING_IPEYE_GW_TOKEN", "example-route-token")
+	sync, err = loadSync()
+	if err != nil || sync.IPEYE == nil || !(Sync{IPEYE: sync.IPEYE}).Enabled() || sync.IPEYE.ID != "ipeye-main" {
+		t.Fatalf("настройки IPEYE: %v", err)
 	}
 }

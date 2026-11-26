@@ -47,6 +47,13 @@ func integrations(cfg config.Sync, client *http.Client) []integration {
 			balance: fetch,
 		})
 	}
+	if c := cfg.IPEYE; c != nil {
+		api := provider.IPEYE{HTTP: client, URL: c.URL, Token: c.Token}
+		result = append(result, integration{
+			account: domain.Account{Provider: "ipeye", ExternalID: c.ID, Name: "IPEYE"},
+			balance: api.FetchBalance,
+		})
+	}
 	return result
 }
 
@@ -98,6 +105,12 @@ func (p integration) refreshBalance(ctx context.Context, db *store.Store) error 
 	balance, err := p.balance(ctx)
 	if err != nil {
 		return err
+	}
+	if p.account.Provider == "ipeye" {
+		account := p.account
+		account.Observation = balance.Observation
+		account.Balance = &balance
+		return db.SaveIPEYEBalance(ctx, account)
 	}
 	account := p.observedAccount()
 	if balance.Observation.ObservedAt.IsZero() {

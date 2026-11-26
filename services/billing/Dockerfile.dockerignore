@@ -1,4 +1,8 @@
 **
+!clients/
+!clients/go/
+!clients/go/ipeye-gateway/
+!clients/go/ipeye-gateway/**
 !libs/
 !libs/go/
 !libs/go/**
