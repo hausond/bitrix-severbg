@@ -62,7 +62,8 @@ class BotAlertsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
-    confirm_fail: int = Field(ge=1, le=100)
+    # Порог «недоступна» — время молчания в секундах (порог по времени, не по числу проверок): 1 мин–24 ч.
+    down_after_seconds: int = Field(ge=60, le=86400)
     confirm_ok: int = Field(ge=1, le=100)
 
 

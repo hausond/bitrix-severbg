@@ -1593,7 +1593,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <button class="sec sm" onclick="btnLoad(this,()=>botCheck())"><svg class="i"><use href="#i-pulse"/></svg>Проверить домофоны</button>
       </div>
       <div class="toolbar" style="margin-top:8px">
-        <label class="mut">Порог «недоступен»: <input id="botFail" type="number" min="1" max="100" value="3" style="width:70px"></label>
+        <label class="mut">Порог «недоступен», мин: <input id="botDownMin" type="number" min="1" max="1440" value="20" style="width:80px"></label>
         <label class="mut">Порог «на связи»: <input id="botOk" type="number" min="1" max="100" value="2" style="width:70px"></label>
         <button class="sec sm" onclick="btnLoad(this,()=>botSaveThresholds())">Сохранить пороги</button>
       </div>
@@ -3613,14 +3613,15 @@ function botRenderStatus(){
     {t:'Оповещения', ok:alerts, body:`<div class="row"><span class="mut">Отправка в МАКС:</span><span class="badge ${alerts?'b-ok':'b-mut'}">${alerts?'включена':'выключена'}</span></div>
         <div class="row"><span class="mut">Чат задан:</span><span class="badge ${chatOk?'b-ok':'b-err'}">${chatOk?'да':'нет'}</span></div>`},
     {t:'Проверка домофонов', ok:!!info.interval_seconds, body:`<div class="row"><span class="mut">Интервал, с:</span><b>${info.interval_seconds||'—'}</b></div>
-        <div class="row"><span class="mut">Пороги:</span><b>${(info.thresholds&&info.thresholds.confirm_fail)||'—'} / ${(info.thresholds&&info.thresholds.confirm_ok)||'—'}</b></div>
+        <div class="row"><span class="mut">Падение (молчит), мин:</span><b>${info.thresholds?Math.round((info.thresholds.down_after_seconds||0)/60):'—'}</b></div>
+        <div class="row"><span class="mut">Возврат (проверок):</span><b>${(info.thresholds&&info.thresholds.confirm_ok)||'—'}</b></div>
         <div class="row"><span class="mut">Домофонов:</span><b>${info.devices!=null?info.devices:'—'}</b></div>`},
     {t:'Готовность (readyz)', ok:checks.length?checks.every(c=>c.ok):(!!ready.status), body:checks.length?checks.map(c=>`<div class="row"><span class="mut">${esc(c.name)}:</span>${botDot(c.ok,c.ok?'ок':'нет')}</div>`).join(''):'<div class="hint">нет данных</div>'}
   ];
   el.innerHTML='<div class="cards">'+cards.map(c=>`<div class="card"><h3>${botDot(c.ok,c.t)}</h3>${c.body}</div>`).join('')+'</div>';
   if(info.thresholds){
-    const f=document.getElementById('botFail'), o=document.getElementById('botOk');
-    if(f&&document.activeElement!==f)f.value=info.thresholds.confirm_fail;
+    const f=document.getElementById('botDownMin'), o=document.getElementById('botOk');
+    if(f&&document.activeElement!==f)f.value=Math.round((info.thresholds.down_after_seconds||1200)/60);
     if(o&&document.activeElement!==o)o.value=info.thresholds.confirm_ok;
   }
   const en=document.getElementById('botEnabled');
@@ -3663,19 +3664,25 @@ function fmtBotTime(iso){
 
 async function botToggle(cb){
   const enabled=!!cb.checked;
-  const fail=parseInt((document.getElementById('botFail')||{}).value||'3',10)||3;
+  const downSec=botDownSeconds();
   const ok=parseInt((document.getElementById('botOk')||{}).value||'2',10)||2;
   try{
-    await btnLoad(cb,()=>j('/api/v1/bot/alerts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,confirm_fail:fail,confirm_ok:ok})}));
+    await btnLoad(cb,()=>j('/api/v1/bot/alerts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,down_after_seconds:downSec,confirm_ok:ok})}));
   }catch(e){ cb.checked=!enabled; return; }
   botLoad();
 }
 
+/* botDownSeconds — порог «недоступен» из поля в минутах, в секундах (1 мин–24 ч). */
+function botDownSeconds(){
+  const min=parseInt((document.getElementById('botDownMin')||{}).value||'20',10)||20;
+  return Math.min(86400, Math.max(60, min*60));
+}
+
 async function botSaveThresholds(){
   const enabled=!!(document.getElementById('botEnabled')||{}).checked;
-  const fail=parseInt((document.getElementById('botFail')||{}).value||'3',10)||3;
+  const downSec=botDownSeconds();
   const ok=parseInt((document.getElementById('botOk')||{}).value||'2',10)||2;
-  await j('/api/v1/bot/alerts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,confirm_fail:fail,confirm_ok:ok})});
+  await j('/api/v1/bot/alerts',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,down_after_seconds:downSec,confirm_ok:ok})});
   botLoad();
 }
 

@@ -97,7 +97,7 @@ def test_requires_login(env: tuple[TestClient, Store, Upstream, AuthManager]) ->
 def test_operator_forbidden_for_admin_actions(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
     client, _, upstream, _ = env
     login(client, "testoperator", "example-operator-password")
-    body = {"enabled": True, "confirm_fail": 3, "confirm_ok": 2}
+    body = {"enabled": True, "down_after_seconds": 1200, "confirm_ok": 2}
     assert client.put("/api/v1/bot/alerts", json=body).status_code == 403
     assert client.post("/api/v1/bot/test").status_code == 403
     assert upstream.requests == []
@@ -195,7 +195,7 @@ def test_alerts_limit_is_passed(env: tuple[TestClient, Store, Upstream, AuthMana
 def test_alerts_update_proxied_with_idempotency_and_audit(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
     client, store, upstream, _ = env
     login(client, "testadmin", "example-password")
-    body = {"enabled": True, "confirm_fail": 4, "confirm_ok": 2}
+    body = {"enabled": True, "down_after_seconds": 240, "confirm_ok": 2}
     resp = client.put("/api/v1/bot/alerts", json=body)
     assert resp.status_code == 200
     last = upstream.requests[-1]
@@ -206,7 +206,7 @@ def test_alerts_update_proxied_with_idempotency_and_audit(env: tuple[TestClient,
     import uuid
 
     uuid.UUID(last.headers["x-request-id"])
-    assert b'"confirm_fail":4' in last.content
+    assert b'"down_after_seconds":240' in last.content
     rows = store.db.execute("SELECT user_login, action, details FROM audit_log WHERE action='bot_alerts_update'").fetchall()
     assert len(rows) == 1
     assert rows[0][0] == "testadmin" and rows[0][2] == "on"
@@ -215,7 +215,7 @@ def test_alerts_update_proxied_with_idempotency_and_audit(env: tuple[TestClient,
 def test_alerts_disable_audited_off(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
     client, store, _, _ = env
     login(client, "testadmin", "example-password")
-    client.put("/api/v1/bot/alerts", json={"enabled": False, "confirm_fail": 1, "confirm_ok": 1})
+    client.put("/api/v1/bot/alerts", json={"enabled": False, "down_after_seconds": 60, "confirm_ok": 1})
     row = store.db.execute("SELECT details FROM audit_log WHERE action='bot_alerts_update'").fetchone()
     assert row[0] == "off"
 
@@ -287,7 +287,7 @@ def test_no_secrets_in_audit_or_responses(env: tuple[TestClient, Store, Upstream
     client, store, upstream, _ = env
     login(client, "testadmin", "example-password")
     upstream.responses[("GET", "/v1/domophones")] = httpx.Response(200, json={"domophones": [{"host": "10.0.0.5"}]})
-    client.put("/api/v1/bot/alerts", json={"enabled": True, "confirm_fail": 3, "confirm_ok": 2})
+    client.put("/api/v1/bot/alerts", json={"enabled": True, "down_after_seconds": 1200, "confirm_ok": 2})
     client.post("/api/v1/bot/test")
     assert BOT_TOKEN not in client.get("/api/v1/bot/status").text
     rows = store.db.execute("SELECT user_login, role, action, details FROM audit_log WHERE action LIKE 'bot_%'").fetchall()

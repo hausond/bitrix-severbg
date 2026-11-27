@@ -5791,16 +5791,18 @@ components:
       type: object
       description: Включение/выключение оповещений и пороги подтверждения (прокси PUT /v1/alerts сервиса max-gateway)
       additionalProperties: false
-      required: [enabled, confirm_fail, confirm_ok]
+      required: [enabled, down_after_seconds, confirm_ok]
       properties:
         enabled:
           type: boolean
           description: Отправлять ли оповещения в МАКС
-        confirm_fail:
+        down_after_seconds:
           type: integer
-          minimum: 1
-          maximum: 100
-          description: Сколько неудач подряд подтверждают недоступность домофона
+          minimum: 60
+          maximum: 86400
+          description: >
+            Сколько секунд домофон должен молчать, чтобы считаться недоступным.
+            Порог по времени, а не по числу проверок, поэтому не зависит от интервала опроса.
         confirm_ok:
           type: integer
           minimum: 1
