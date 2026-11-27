@@ -77,9 +77,9 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}
 
 	defaults := store.AlertSettings{
-		Enabled:     cfg.AlertsEnabled,
-		ConfirmFail: cfg.ConfirmFail,
-		ConfirmOK:   cfg.ConfirmOK,
+		Enabled:          cfg.AlertsEnabled,
+		DownAfterSeconds: int(cfg.DownAfter.Seconds()),
+		ConfirmOK:        cfg.ConfirmOK,
 	}
 	// Настройки оповещений уже сохранены в базе — берём их (первый запуск даёт
 	// defaults). Так журнал при старте показывает фактическое состояние.

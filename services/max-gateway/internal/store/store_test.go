@@ -377,7 +377,7 @@ func TestAlertSettings_DefaultsAndRoundTrip(t *testing.T) {
 
 	t.Run("defaults_on_empty", func(t *testing.T) {
 		s := openTest(t)
-		def := AlertSettings{Enabled: true, ConfirmFail: 3, ConfirmOK: 2}
+		def := AlertSettings{Enabled: true, DownAfterSeconds: 1200, ConfirmOK: 2}
 		got, err := s.LoadAlertSettings(ctx, def)
 		if err != nil {
 			t.Fatalf("LoadAlertSettings: %v", err)
@@ -389,11 +389,11 @@ func TestAlertSettings_DefaultsAndRoundTrip(t *testing.T) {
 
 	t.Run("saved_values_win", func(t *testing.T) {
 		s := openTest(t)
-		saved := AlertSettings{Enabled: false, ConfirmFail: 5, ConfirmOK: 4}
+		saved := AlertSettings{Enabled: false, DownAfterSeconds: 300, ConfirmOK: 4}
 		if err := s.SaveAlertSettings(ctx, saved); err != nil {
 			t.Fatalf("SaveAlertSettings: %v", err)
 		}
-		got, err := s.LoadAlertSettings(ctx, AlertSettings{Enabled: true, ConfirmFail: 3, ConfirmOK: 2})
+		got, err := s.LoadAlertSettings(ctx, AlertSettings{Enabled: true, DownAfterSeconds: 1200, ConfirmOK: 2})
 		if err != nil {
 			t.Fatalf("LoadAlertSettings: %v", err)
 		}
@@ -406,15 +406,15 @@ func TestAlertSettings_DefaultsAndRoundTrip(t *testing.T) {
 		s := openTest(t)
 		// Сохраняем только флаги, оставив пороги пустыми: при чтении с defaults
 		// недостающие ключи берутся из defaults.
-		if err := s.SaveAlertSettings(ctx, AlertSettings{Enabled: true, ConfirmFail: 7, ConfirmOK: 6}); err != nil {
+		if err := s.SaveAlertSettings(ctx, AlertSettings{Enabled: true, DownAfterSeconds: 600, ConfirmOK: 6}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := s.LoadAlertSettings(ctx, AlertSettings{Enabled: false, ConfirmFail: 1, ConfirmOK: 1})
+		got, err := s.LoadAlertSettings(ctx, AlertSettings{Enabled: false, DownAfterSeconds: 60, ConfirmOK: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !got.Enabled || got.ConfirmFail != 7 || got.ConfirmOK != 6 {
-			t.Errorf("ожидалось {true 7 6}, получено %+v", got)
+		if !got.Enabled || got.DownAfterSeconds != 600 || got.ConfirmOK != 6 {
+			t.Errorf("ожидалось {true 600 6}, получено %+v", got)
 		}
 	})
 }

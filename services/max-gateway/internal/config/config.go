@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bitrix-auto/libs/go/deployrole"
+	"bitrix-auto/services/max-gateway/internal/domain"
 )
 
 // Prefix — префикс переменных окружения шлюза.
@@ -35,7 +36,7 @@ const (
 	EnvTimeout      = Prefix + "_TIMEOUT"
 	EnvExtraCA      = Prefix + "_EXTRA_CA_FILE"
 	EnvAlerts       = Prefix + "_ALERTS_ENABLED"
-	EnvConfirmBad   = Prefix + "_CONFIRM_FAIL"
+	EnvDownAfter    = Prefix + "_DOWN_AFTER"
 	EnvConfirmOK    = Prefix + "_CONFIRM_OK"
 	EnvMaxBodyKB    = Prefix + "_MAX_BODY_KB"
 	EnvSendInterval = Prefix + "_SEND_INTERVAL"
@@ -78,9 +79,11 @@ type Config struct {
 	ExtraCAFile string
 	// AlertsEnabled — отправлять ли уведомления в MAX (по умолчанию выключено).
 	AlertsEnabled bool
-	ConfirmFail   int
-	ConfirmOK     int
-	MaxBodyBytes  int64
+	// DownAfter — сколько панель должна молчать, чтобы считаться недоступной
+	// (по умолчанию 20 минут). Порог по времени, не по числу проверок.
+	DownAfter    time.Duration
+	ConfirmOK    int
+	MaxBodyBytes int64
 	// SendInterval, SendRetries — троттлинг и ретраи отправки в MAX.
 	SendInterval time.Duration
 	SendRetries  int
@@ -116,7 +119,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.MaxTimeout, err = durationEnv(getenv, EnvTimeout, 15*time.Second); err != nil {
 		return Config{}, err
 	}
-	if c.ConfirmFail, err = intEnv(getenv, EnvConfirmBad, 3); err != nil {
+	if c.DownAfter, err = durationEnv(getenv, EnvDownAfter, 20*time.Minute); err != nil {
 		return Config{}, err
 	}
 	if c.ConfirmOK, err = intEnv(getenv, EnvConfirmOK, 2); err != nil {
@@ -157,10 +160,10 @@ func (c Config) validate() error {
 		return fmt.Errorf("%s: ожидается длительность больше 0", EnvPanelTO)
 	case c.MaxTimeout <= 0:
 		return fmt.Errorf("%s: ожидается длительность больше 0", EnvTimeout)
-	case c.ConfirmFail < 1 || c.ConfirmFail > 100:
-		return fmt.Errorf("%s: ожидается число от 1 до 100", EnvConfirmBad)
-	case c.ConfirmOK < 1 || c.ConfirmOK > 100:
-		return fmt.Errorf("%s: ожидается число от 1 до 100", EnvConfirmOK)
+	case c.DownAfter < domain.MinDownAfter || c.DownAfter > domain.MaxDownAfter:
+		return fmt.Errorf("%s: ожидается длительность от %s до %s", EnvDownAfter, domain.MinDownAfter, domain.MaxDownAfter)
+	case c.ConfirmOK < domain.MinConfirm || c.ConfirmOK > domain.MaxConfirm:
+		return fmt.Errorf("%s: ожидается число от %d до %d", EnvConfirmOK, domain.MinConfirm, domain.MaxConfirm)
 	case c.MaxBodyBytes <= 0:
 		return fmt.Errorf("%s: ожидается число больше 0", EnvMaxBodyKB)
 	case c.SendInterval < 100*time.Millisecond || c.SendInterval > 10*time.Second:

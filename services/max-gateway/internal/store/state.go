@@ -13,7 +13,7 @@ import (
 // Statuses возвращает состояние всех известных панелей.
 func (s *Store) Statuses(ctx context.Context) (map[string]domain.Status, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, site, entrance, host, state, fail_count, ok_count,
-		last_error, changed_at, last_ok_at, notified_at FROM domophone_state`)
+		last_error, changed_at, last_ok_at, notified_at, down_since FROM domophone_state`)
 	if err != nil {
 		return nil, fmt.Errorf("состояния панелей: %w", err)
 	}
@@ -21,18 +21,19 @@ func (s *Store) Statuses(ctx context.Context) (map[string]domain.Status, error) 
 	out := map[string]domain.Status{}
 	for rows.Next() {
 		var (
-			st                            domain.Status
-			state                         string
-			changedAt, lastOK, notifiedAt string
+			st                                  domain.Status
+			state                               string
+			changedAt, lastOK, notifiedAt, down string
 		)
 		if err := rows.Scan(&st.Panel.ID, &st.Panel.Site, &st.Panel.Entrance, &st.Panel.Host,
-			&state, &st.Fail, &st.OK, &st.LastErr, &changedAt, &lastOK, &notifiedAt); err != nil {
+			&state, &st.Fail, &st.OK, &st.LastErr, &changedAt, &lastOK, &notifiedAt, &down); err != nil {
 			return nil, fmt.Errorf("состояния панелей: %w", err)
 		}
 		st.State = domain.State(state)
 		st.Changed = parseTime(changedAt)
 		st.LastOK = parseTime(lastOK)
 		st.Notified = parseTime(notifiedAt)
+		st.DownSince = parseTime(down)
 		out[st.Panel.ID] = st
 	}
 	return out, rows.Err()
@@ -41,15 +42,16 @@ func (s *Store) Statuses(ctx context.Context) (map[string]domain.Status, error) 
 // SaveStatus сохраняет состояние панели (upsert по id).
 func (s *Store) SaveStatus(ctx context.Context, st domain.Status, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO domophone_state
-		(id, site, entrance, host, state, fail_count, ok_count, last_error, changed_at, last_ok_at, notified_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(id, site, entrance, host, state, fail_count, ok_count, last_error, changed_at, last_ok_at, notified_at, down_since, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			site=excluded.site, entrance=excluded.entrance, host=excluded.host, state=excluded.state,
 			fail_count=excluded.fail_count, ok_count=excluded.ok_count, last_error=excluded.last_error,
 			changed_at=excluded.changed_at, last_ok_at=excluded.last_ok_at, notified_at=excluded.notified_at,
-			updated_at=excluded.updated_at`,
+			down_since=excluded.down_since, updated_at=excluded.updated_at`,
 		st.Panel.ID, st.Panel.Site, st.Panel.Entrance, st.Panel.Host, string(st.State), st.Fail, st.OK,
-		st.LastErr, formatTime(st.Changed), formatTime(st.LastOK), formatTime(st.Notified), formatTime(now))
+		st.LastErr, formatTime(st.Changed), formatTime(st.LastOK), formatTime(st.Notified),
+		formatTime(st.DownSince), formatTime(now))
 	if err != nil {
 		return fmt.Errorf("сохранение состояния %s: %w", st.Panel.ID, err)
 	}

@@ -71,8 +71,8 @@ func (s *Server) GetInfo(ctx context.Context, _ gen.GetInfoRequestObject) (gen.G
 		IntervalSeconds: int(s.o.Interval.Seconds()),
 		Alerts:          settings.Enabled,
 		Thresholds: gen.Thresholds{
-			ConfirmFail: settings.ConfirmFail,
-			ConfirmOk:   settings.ConfirmOK,
+			DownAfterSeconds: settings.DownAfterSeconds,
+			ConfirmOk:        settings.ConfirmOK,
 		},
 		ChatIdSet: s.o.ChatID != 0,
 	}

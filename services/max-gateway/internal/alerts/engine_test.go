@@ -62,7 +62,7 @@ func (s *fakeSender) messages() []sentMsg {
 	return append([]sentMsg(nil), s.msgs...)
 }
 
-// checkerAlways возвращает один и тот же признак доступности.
+// checkerAlways возвращает один и тот же признак доступности (время фиксировано).
 func checkerAlways(online bool) func(context.Context, domain.Panel, time.Duration) domain.Observation {
 	return func(_ context.Context, p domain.Panel, _ time.Duration) domain.Observation {
 		o := domain.Observation{Panel: p, Online: online, At: fixedNow}
@@ -71,6 +71,27 @@ func checkerAlways(online bool) func(context.Context, domain.Panel, time.Duratio
 		}
 		return o
 	}
+}
+
+// stepChecker — проверка с растущим временем: каждый вызов сдвигает время на step
+// (нужно для порога по времени), а on(i) задаёт доступность на i-м вызове.
+type stepChecker struct {
+	mu   sync.Mutex
+	call int
+	step time.Duration
+	on   func(i int) bool
+}
+
+func (c *stepChecker) check(_ context.Context, p domain.Panel, _ time.Duration) domain.Observation {
+	c.mu.Lock()
+	i := c.call
+	c.call++
+	c.mu.Unlock()
+	o := domain.Observation{Panel: p, Online: c.on(i), At: fixedNow.Add(time.Duration(i) * c.step)}
+	if !o.Online {
+		o.Err = "нет связи"
+	}
+	return o
 }
 
 // newEngine собирает движок с подменёнными зависимостями.
@@ -136,13 +157,15 @@ func TestNew_Validation(t *testing.T) {
 	}
 }
 
-// Панель падает за ConfirmFail циклов: ровно одно сообщение «🔴», запись в
+// Панель падает, когда молчит дольше порога: ровно одно сообщение «🔴», запись в
 // журнале sent=true и метрика перехода.
 func TestRun_DownAlertSentOnce(t *testing.T) {
 	src := onePanel()
 	sender := &fakeSender{}
-	cfg := Config{Defaults: store.AlertSettings{Enabled: true, ConfirmFail: 3, ConfirmOK: 2}}
-	e, st, reg := newEngine(t, checkerAlways(false), src, sender, cfg)
+	// Порог 2 минуты, шаг проверки 1 минута: падение подтверждается на 3-м цикле.
+	cfg := Config{Defaults: store.AlertSettings{Enabled: true, DownAfterSeconds: 120, ConfirmOK: 2}}
+	sc := &stepChecker{step: time.Minute, on: func(int) bool { return false }}
+	e, st, reg := newEngine(t, sc.check, src, sender, cfg)
 
 	var last store.RunRecord
 	var err error
@@ -190,11 +213,15 @@ func TestRun_DownAlertSentOnce(t *testing.T) {
 func TestRun_AlertsDisabled(t *testing.T) {
 	src := onePanel()
 	sender := &fakeSender{}
-	cfg := Config{Defaults: store.AlertSettings{Enabled: false, ConfirmFail: 1, ConfirmOK: 1}}
-	e, st, _ := newEngine(t, checkerAlways(false), src, sender, cfg)
+	// Порог 1 минута, шаг 1 минута: падение подтверждается на 2-м цикле.
+	cfg := Config{Defaults: store.AlertSettings{Enabled: false, DownAfterSeconds: 60, ConfirmOK: 1}}
+	sc := &stepChecker{step: time.Minute, on: func(int) bool { return false }}
+	e, st, _ := newEngine(t, sc.check, src, sender, cfg)
 
-	if _, err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
+	for i := 0; i < 2; i++ {
+		if _, err := e.Run(context.Background()); err != nil {
+			t.Fatalf("Run %d: %v", i+1, err)
+		}
 	}
 	if msgs := sender.messages(); len(msgs) != 0 {
 		t.Fatalf("выключенные оповещения не должны отправляться: %+v", msgs)
@@ -212,35 +239,25 @@ func TestRun_AlertsDisabled(t *testing.T) {
 func TestRun_RecoveryAlert(t *testing.T) {
 	src := onePanel()
 	sender := &fakeSender{}
-	cfg := Config{Defaults: store.AlertSettings{Enabled: true, ConfirmFail: 1, ConfirmOK: 2}}
-	online := false
-	check := func(_ context.Context, p domain.Panel, _ time.Duration) domain.Observation {
-		o := domain.Observation{Panel: p, Online: online, At: fixedNow}
-		if !online {
-			o.Err = "нет связи"
-		}
-		return o
-	}
-	e, _, _ := newEngine(t, check, src, sender, cfg)
+	// Порог падения 1 минута, возврат — 2 удачи. Чередование: 2 неудачи (падение),
+	// затем 2 удачи (возврат).
+	cfg := Config{Defaults: store.AlertSettings{Enabled: true, DownAfterSeconds: 60, ConfirmOK: 2}}
+	sc := &stepChecker{step: time.Minute, on: func(i int) bool { return i >= 2 }}
+	e, _, _ := newEngine(t, sc.check, src, sender, cfg)
 	ctx := context.Background()
 
-	if _, err := e.Run(ctx); err != nil { // падение (порог 1)
-		t.Fatalf("Run down: %v", err)
-	}
-	online = true
-	if _, err := e.Run(ctx); err != nil { // первая удача — порог 2 не достигнут
-		t.Fatalf("Run up1: %v", err)
-	}
-	if msgs := sender.messages(); len(msgs) != 1 {
-		t.Fatalf("после первой удачи сообщений %d, ожидалось 1", len(msgs))
-	}
-	if _, err := e.Run(ctx); err != nil { // вторая удача — возврат
-		t.Fatalf("Run up2: %v", err)
+	for i := 0; i < 4; i++ { // i=0 off, i=1 off (падение), i=2 on, i=3 on (возврат)
+		if _, err := e.Run(ctx); err != nil {
+			t.Fatalf("Run %d: %v", i+1, err)
+		}
 	}
 
 	msgs := sender.messages()
 	if len(msgs) != 2 {
 		t.Fatalf("сообщений %d, ожидалось 2: %+v", len(msgs), msgs)
+	}
+	if !strings.Contains(msgs[0].text, "🔴") {
+		t.Errorf("первое сообщение — падение: %q", msgs[0].text)
 	}
 	if !strings.Contains(msgs[1].text, "🟢") || !strings.Contains(msgs[1].text, "на связи") {
 		t.Errorf("текст восстановления: %q", msgs[1].text)
@@ -251,12 +268,16 @@ func TestRun_RecoveryAlert(t *testing.T) {
 func TestRun_SendError(t *testing.T) {
 	src := onePanel()
 	sender := &fakeSender{err: errors.New("MAX недоступен")}
-	cfg := Config{Defaults: store.AlertSettings{Enabled: true, ConfirmFail: 1, ConfirmOK: 1}}
-	e, st, reg := newEngine(t, checkerAlways(false), src, sender, cfg)
+	cfg := Config{Defaults: store.AlertSettings{Enabled: true, DownAfterSeconds: 60, ConfirmOK: 1}}
+	sc := &stepChecker{step: time.Minute, on: func(int) bool { return false }}
+	e, st, reg := newEngine(t, sc.check, src, sender, cfg)
 
-	run, err := e.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+	var run store.RunRecord
+	var err error
+	for i := 0; i < 2; i++ { // падение подтверждается на 2-м цикле
+		if run, err = e.Run(context.Background()); err != nil {
+			t.Fatalf("Run %d: %v", i+1, err)
+		}
 	}
 	if run.Sent != 0 || run.Events != 1 {
 		t.Errorf("итог цикла: %+v", run)
@@ -346,9 +367,12 @@ func TestLastAndRunning(t *testing.T) {
 func TestMessage(t *testing.T) {
 	p := domain.Panel{ID: "iw-10-0-0-5", Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"}
 
-	down := message(domain.Event{Kind: domain.EventDown, Panel: p, CyclesDown: 3})
+	down := message(domain.Event{Kind: domain.EventDown, Panel: p, FailedFor: 25 * time.Minute})
 	if !strings.Contains(down, "10.0.0.5") || !strings.Contains(down, "недоступен") {
 		t.Errorf("сообщение о падении: %q", down)
+	}
+	if !strings.Contains(down, "25 мин") {
+		t.Errorf("длительность молчания в сообщении о падении: %q", down)
 	}
 
 	up := message(domain.Event{Kind: domain.EventUp, Panel: p, DownFor: 90 * time.Minute})

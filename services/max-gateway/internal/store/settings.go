@@ -8,15 +8,19 @@ import (
 
 // AlertSettings — настройки оповещений, правимые из панели (хранятся в settings).
 type AlertSettings struct {
-	Enabled     bool
-	ConfirmFail int
-	ConfirmOK   int
+	Enabled bool
+	// DownAfterSeconds — сколько панель должна молчать (секунд), чтобы это
+	// считалось падением. Время, а не число проверок: порог не зависит от
+	// интервала опроса.
+	DownAfterSeconds int
+	// ConfirmOK — сколько удачных проверок подряд подтверждают возврат.
+	ConfirmOK int
 }
 
 // Ключи настроек в таблице settings.
 const (
 	keyAlertsEnabled = "alerts_enabled"
-	keyConfirmFail   = "confirm_fail"
+	keyDownAfterSec  = "down_after_seconds"
 	keyConfirmOK     = "confirm_ok"
 )
 
@@ -25,7 +29,7 @@ const (
 func (s *Store) LoadAlertSettings(ctx context.Context, defaults AlertSettings) (AlertSettings, error) {
 	out := defaults
 	rows, err := s.db.QueryContext(ctx, "SELECT key, value FROM settings WHERE key IN (?, ?, ?)",
-		keyAlertsEnabled, keyConfirmFail, keyConfirmOK)
+		keyAlertsEnabled, keyDownAfterSec, keyConfirmOK)
 	if err != nil {
 		return AlertSettings{}, fmt.Errorf("настройки оповещений: %w", err)
 	}
@@ -38,9 +42,9 @@ func (s *Store) LoadAlertSettings(ctx context.Context, defaults AlertSettings) (
 		switch k {
 		case keyAlertsEnabled:
 			out.Enabled = v == "1" || v == "true"
-		case keyConfirmFail:
+		case keyDownAfterSec:
 			if n, err := strconv.Atoi(v); err == nil {
-				out.ConfirmFail = n
+				out.DownAfterSeconds = n
 			}
 		case keyConfirmOK:
 			if n, err := strconv.Atoi(v); err == nil {
@@ -55,7 +59,7 @@ func (s *Store) LoadAlertSettings(ctx context.Context, defaults AlertSettings) (
 func (s *Store) SaveAlertSettings(ctx context.Context, a AlertSettings) error {
 	pairs := map[string]string{
 		keyAlertsEnabled: boolStr(a.Enabled),
-		keyConfirmFail:   strconv.Itoa(a.ConfirmFail),
+		keyDownAfterSec:  strconv.Itoa(a.DownAfterSeconds),
 		keyConfirmOK:     strconv.Itoa(a.ConfirmOK),
 	}
 	for k, v := range pairs {

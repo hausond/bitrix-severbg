@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"bitrix-auto/libs/go/problem"
 	"bitrix-auto/services/max-gateway/internal/domain"
@@ -102,28 +103,30 @@ func (s *Server) UpdateAlerts(ctx context.Context, req gen.UpdateAlertsRequestOb
 		return nil, &fieldError{field: "body", reason: "нет тела запроса"}
 	}
 	settings := store.AlertSettings{
-		Enabled:     req.Body.Enabled,
-		ConfirmFail: req.Body.ConfirmFail,
-		ConfirmOK:   req.Body.ConfirmOk,
+		Enabled:          req.Body.Enabled,
+		DownAfterSeconds: req.Body.DownAfterSeconds,
+		ConfirmOK:        req.Body.ConfirmOk,
 	}
-	if err := checkThresholds(settings.ConfirmFail, settings.ConfirmOK); err != nil {
+	if err := checkThresholds(settings.DownAfterSeconds, settings.ConfirmOK); err != nil {
 		return nil, err
 	}
 	if err := s.o.Store.SaveAlertSettings(ctx, settings); err != nil {
 		return nil, err
 	}
 	return ok(gen.AlertSettings{
-		Enabled:     settings.Enabled,
-		ConfirmFail: settings.ConfirmFail,
-		ConfirmOk:   settings.ConfirmOK,
+		Enabled:          settings.Enabled,
+		DownAfterSeconds: settings.DownAfterSeconds,
+		ConfirmOk:        settings.ConfirmOK,
 	})
 }
 
-// checkThresholds — пороги в допустимых границах (1..100).
-func checkThresholds(confirmFail, confirmOK int) error {
-	if !(domain.Thresholds{ConfirmFail: confirmFail, ConfirmOK: confirmOK}).Valid() {
+// checkThresholds — пороги в допустимых границах.
+func checkThresholds(downAfterSeconds, confirmOK int) error {
+	th := domain.Thresholds{DownAfter: time.Duration(downAfterSeconds) * time.Second, ConfirmOK: confirmOK}
+	if !th.Valid() {
 		return &fieldError{field: "thresholds", reason: fmt.Sprintf(
-			"confirm_fail и confirm_ok должны быть от %d до %d", domain.MinConfirm, domain.MaxConfirm)}
+			"down_after_seconds должен быть от %d до %d, confirm_ok — от %d до %d",
+			int(domain.MinDownAfter.Seconds()), int(domain.MaxDownAfter.Seconds()), domain.MinConfirm, domain.MaxConfirm)}
 	}
 	return nil
 }

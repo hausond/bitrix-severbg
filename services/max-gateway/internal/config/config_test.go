@@ -37,8 +37,8 @@ func TestLoad_Defaults(t *testing.T) {
 	if c.APIURL != "https://platform-api2.max.ru" {
 		t.Errorf("APIURL = %q, ожидалось https://platform-api2.max.ru", c.APIURL)
 	}
-	if c.ConfirmFail != 3 || c.ConfirmOK != 2 {
-		t.Errorf("пороги = {%d %d}, ожидалось {3 2}", c.ConfirmFail, c.ConfirmOK)
+	if c.DownAfter != 20*time.Minute || c.ConfirmOK != 2 {
+		t.Errorf("пороги = {%v %d}, ожидалось {20m 2}", c.DownAfter, c.ConfirmOK)
 	}
 	if c.Interval != 60*time.Second {
 		t.Errorf("Interval = %v, ожидалось 60s", c.Interval)
@@ -83,9 +83,10 @@ func TestLoad_Errors(t *testing.T) {
 	cases := map[string]map[string]string{
 		"bad_interval":    {EnvInterval: "soon"},
 		"short_interval":  {EnvInterval: "500ms"},
-		"confirm_fail_0":  {EnvConfirmBad: "0"},
+		"down_after_0":    {EnvDownAfter: "0s"},
+		"down_after_big":  {EnvDownAfter: "48h"},
 		"confirm_ok_101":  {EnvConfirmOK: "101"},
-		"confirm_nan":     {EnvConfirmBad: "x"},
+		"down_after_nan":  {EnvDownAfter: "x"},
 		"bad_addr":        {EnvAddr: "8085"},
 		"bad_log_level":   {EnvLogLevel: "trace"},
 		"bad_api_url":     {EnvAPIURL: "ftp://example"},

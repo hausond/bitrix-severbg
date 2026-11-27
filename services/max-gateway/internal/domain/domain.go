@@ -13,17 +13,24 @@ const (
 	StateUnknown State = "unknown"
 	// StateUp — панель отвечает на TCP-подключение.
 	StateUp State = "up"
-	// StateDown — панель не отвечает подтверждённое число циклов подряд.
+	// StateDown — панель не отвечает дольше порога DownAfter.
 	StateDown State = "down"
 )
 
-// Пороги подтверждения по умолчанию: падение — 3 неудачи подряд, возврат — 2 удачи.
+// Пороги подтверждения по умолчанию: падение — 20 минут без ответа,
+// возврат — 2 удачные проверки подряд.
 const (
-	DefaultConfirmFail = 3
-	DefaultConfirmOK   = 2
-	// MinConfirm, MaxConfirm — допустимые границы порога.
-	MinConfirm = 1
-	MaxConfirm = 100
+	// DefaultDownAfter — сколько панель должна молчать, чтобы это считалось
+	// падением. Именно время (а не число проверок), чтобы порог не зависел от
+	// интервала опроса.
+	DefaultDownAfter = 20 * time.Minute
+	// DefaultConfirmOK — сколько удачных проверок подряд подтверждают возврат.
+	DefaultConfirmOK = 2
+	// Границы порога «недоступна» и порога «на связи».
+	MinDownAfter = time.Minute
+	MaxDownAfter = 24 * time.Hour
+	MinConfirm   = 1
+	MaxConfirm   = 100
 )
 
 // Panel — панель домофона, как её отдаёт источник (панель управления).
@@ -55,22 +62,27 @@ type Status struct {
 	Changed  time.Time
 	LastOK   time.Time
 	Notified time.Time
+	// DownSince — время начала текущей непрерывной серии неудач (первая неудача
+	// после последнего успеха). Нулевое — серии неудач нет.
+	DownSince time.Time
 }
 
 // Thresholds — пороги подтверждения переходов.
 type Thresholds struct {
-	ConfirmFail int
-	ConfirmOK   int
+	// DownAfter — сколько панель молчит, чтобы подтвердить «недоступна».
+	DownAfter time.Duration
+	// ConfirmOK — сколько удач подряд подтверждают возврат в строй.
+	ConfirmOK int
 }
 
 // DefaultThresholds — пороги по умолчанию.
 func DefaultThresholds() Thresholds {
-	return Thresholds{ConfirmFail: DefaultConfirmFail, ConfirmOK: DefaultConfirmOK}
+	return Thresholds{DownAfter: DefaultDownAfter, ConfirmOK: DefaultConfirmOK}
 }
 
 // Valid сообщает, что пороги в допустимых границах.
 func (t Thresholds) Valid() bool {
-	return t.ConfirmFail >= MinConfirm && t.ConfirmFail <= MaxConfirm &&
+	return t.DownAfter >= MinDownAfter && t.DownAfter <= MaxDownAfter &&
 		t.ConfirmOK >= MinConfirm && t.ConfirmOK <= MaxConfirm
 }
 
@@ -87,11 +99,15 @@ const (
 
 // Event — подтверждённый переход состояния, подлежащий оповещению.
 type Event struct {
-	Kind       EventKind
-	Panel      Panel
-	Since      time.Time // с какого момента состояние держится (для «был недоступен N»)
-	DownFor    time.Duration
-	CyclesDown int
+	Kind  EventKind
+	Panel Panel
+	// Since — с какого момента состояние держится (для «был недоступен N»).
+	Since time.Time
+	// DownFor — сколько панель уже недоступна на момент события (для EventUp —
+	// всё время простоя, для EventDown — момент срабатывания порога).
+	DownFor time.Duration
+	// FailedFor — сколько панель молчит на момент срабатывания (EventDown).
+	FailedFor time.Duration
 }
 
 // Next — результат одного шага логики: новое состояние панели и событие (если
@@ -103,9 +119,9 @@ type Next struct {
 }
 
 // Advance применяет наблюдение к текущему состоянию и пороги: падение
-// подтверждается после ConfirmFail неудач подряд, возврат — после ConfirmOK
-// удач подряд. Пока порог не достигнут, состояние не меняется (дребезг не
-// порождает событий). Первый цикл (StateUnknown) событий не даёт.
+// подтверждается, когда панель молчит непрерывно не меньше DownAfter, возврат —
+// после ConfirmOK удач подряд. Пока порог не достигнут, состояние не меняется
+// (дребезг не порождает событий). Первый цикл (StateUnknown) событий не даёт.
 func Advance(cur Status, obs Observation, th Thresholds) Next {
 	st := cur
 	st.Panel = obs.Panel
@@ -114,10 +130,14 @@ func Advance(cur Status, obs Observation, th Thresholds) Next {
 		st.OK++
 		st.Fail = 0
 		st.LastOK = obs.At
+		st.DownSince = time.Time{} // серия неудач прервана
 	} else {
 		st.Fail++
 		st.OK = 0
 		st.LastErr = obs.Err
+		if st.DownSince.IsZero() {
+			st.DownSince = obs.At // начало серии неудач
+		}
 	}
 
 	next := Next{Status: st}
@@ -132,12 +152,14 @@ func Advance(cur Status, obs Observation, th Thresholds) Next {
 		if from == StateDown {
 			next.Event = &Event{Kind: EventUp, Panel: obs.Panel, DownFor: obs.At.Sub(cur.Changed)}
 		}
-	case !obs.Online && st.State != StateDown && st.Fail >= th.ConfirmFail:
+	case !obs.Online && st.State != StateDown && !st.DownSince.IsZero() &&
+		obs.At.Sub(st.DownSince) >= th.DownAfter:
 		st.State = StateDown
 		st.Changed = obs.At
 		next.Status = st
 		next.Changed = true
-		next.Event = &Event{Kind: EventDown, Panel: obs.Panel, Since: obs.At, CyclesDown: st.Fail}
+		next.Event = &Event{Kind: EventDown, Panel: obs.Panel, Since: st.DownSince,
+			FailedFor: obs.At.Sub(st.DownSince)}
 	}
 	return next
 }

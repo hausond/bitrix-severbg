@@ -302,16 +302,18 @@ components:
           description: Сколько панелей в последнем известном списке.
     Thresholds:
       type: object
-      required: [confirm_fail, confirm_ok]
+      required: [down_after_seconds, confirm_ok]
       properties:
-        confirm_fail:
+        down_after_seconds:
           type: integer
-          minimum: 1
-          maximum: 100
+          minimum: 60
+          maximum: 86400
+          description: Сколько секунд панель должна молчать, чтобы считаться недоступной (порог по времени, не по числу проверок).
         confirm_ok:
           type: integer
           minimum: 1
           maximum: 100
+          description: Сколько удачных проверок подряд подтверждают возврат панели.
     Domophone:
       type: object
       required: [id, site, entrance, host, state, fail_count, ok_count]
@@ -372,14 +374,20 @@ components:
           type: boolean
     AlertSettings:
       type: object
-      required: [enabled, confirm_fail, confirm_ok]
+      required: [enabled, down_after_seconds, confirm_ok]
       properties:
         enabled:
           type: boolean
-        confirm_fail:
+        down_after_seconds:
           type: integer
+          minimum: 60
+          maximum: 86400
+          description: Сколько секунд панель должна молчать, чтобы считаться недоступной.
         confirm_ok:
           type: integer
+          minimum: 1
+          maximum: 100
+          description: Сколько удачных проверок подряд подтверждают возврат панели.
     AlertList:
       type: object
       required: [alerts]

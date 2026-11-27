@@ -124,7 +124,7 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 	if err != nil {
 		return e.finish(ctx, run, err)
 	}
-	th := domain.Thresholds{ConfirmFail: settings.ConfirmFail, ConfirmOK: settings.ConfirmOK}
+	th := domain.Thresholds{DownAfter: time.Duration(settings.DownAfterSeconds) * time.Second, ConfirmOK: settings.ConfirmOK}
 	if !th.Valid() {
 		th = domain.DefaultThresholds()
 	}
@@ -272,8 +272,8 @@ func message(ev domain.Event) string {
 	where := join(ev.Panel.Site, ev.Panel.Entrance)
 	switch ev.Kind {
 	case domain.EventDown:
-		return fmt.Sprintf("🔴 Домофон недоступен: %s (%s). Нет связи, подтверждено %d проверками подряд.",
-			where, ev.Panel.Host, ev.CyclesDown)
+		return fmt.Sprintf("🔴 Домофон недоступен: %s (%s). Нет связи %s.",
+			where, ev.Panel.Host, round(ev.FailedFor))
 	case domain.EventUp:
 		return fmt.Sprintf("🟢 Домофон на связи: %s (%s). Был недоступен %s.",
 			where, ev.Panel.Host, round(ev.DownFor))

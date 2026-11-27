@@ -67,9 +67,12 @@ type AlertList struct {
 
 // AlertSettings defines model for AlertSettings.
 type AlertSettings struct {
-	ConfirmFail int  `json:"confirm_fail"`
-	ConfirmOk   int  `json:"confirm_ok"`
-	Enabled     bool `json:"enabled"`
+	// ConfirmOk Сколько удачных проверок подряд подтверждают возврат панели.
+	ConfirmOk int `json:"confirm_ok"`
+
+	// DownAfterSeconds Сколько секунд панель должна молчать, чтобы считаться недоступной.
+	DownAfterSeconds int  `json:"down_after_seconds"`
+	Enabled          bool `json:"enabled"`
 }
 
 // AlertStats defines model for AlertStats.
@@ -175,8 +178,11 @@ type TestResult struct {
 
 // Thresholds defines model for Thresholds.
 type Thresholds struct {
-	ConfirmFail int `json:"confirm_fail"`
-	ConfirmOk   int `json:"confirm_ok"`
+	// ConfirmOk Сколько удачных проверок подряд подтверждают возврат панели.
+	ConfirmOk int `json:"confirm_ok"`
+
+	// DownAfterSeconds Сколько секунд панель должна молчать, чтобы считаться недоступной (порог по времени, не по числу проверок).
+	DownAfterSeconds int `json:"down_after_seconds"`
 }
 
 // Conflict defines model for Conflict.
