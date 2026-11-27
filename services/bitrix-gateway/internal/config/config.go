@@ -34,13 +34,15 @@ const (
 	EnvMaxBodyMB      = Prefix + "_MAX_BODY_MB"
 	EnvIdempotencyTTL = Prefix + "_IDEMPOTENCY_TTL"
 	EnvLogLevel       = Prefix + "_LOG_LEVEL"
+	EnvCabinetPilot   = Prefix + "_CABINET_PILOT"
+	EnvCabinetSession = Prefix + "_CABINET_SESSION" // секрет, читается только для пилота
 )
 
 // DefaultAddr — адрес HTTP API по умолчанию: только локальный запуск. В образе
 // Docker — BITRIX_GW_ADDR=0.0.0.0:8080 (ENV в Dockerfile).
 const DefaultAddr = "127.0.0.1:8083"
 
-// Config — настройки шлюза. Секрет — только WebhookURL (не логировать и не печатать);
+// Config — настройки шлюза. Секрет в структуре — WebhookURL (не логировать и не печатать);
 // токены вызывающих читает bearer.FromEnv.
 type Config struct {
 	WebhookURL string

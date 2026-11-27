@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +41,24 @@ const (
 // Run запускает шлюз и ждёт остановки ctx. При остановке дожидается текущих
 // запросов (до 15 с) и пишет в журнал итоги: вызовы портала, записи, ожидания лимита.
 func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	return run(ctx, cfg, log, upstreamTransport{})
+}
+
+type upstreamTransport struct {
+	rest         http.RoundTripper
+	cabinetRoots *x509.CertPool
+}
+
+func run(ctx context.Context, cfg config.Config, log *slog.Logger, upstream upstreamTransport) error {
+	pilotMode := strings.TrimSpace(os.Getenv(config.EnvCabinetPilot))
+	var sent bitrix.PortalSendObserver
+	switch pilotMode {
+	case "once":
+		sent = observePilotSend(log, time.Now().Add(pilotSendWindow))
+	case "", "off":
+	default:
+		log.Warn("cabinet_pilot", "result", "invalid_pilot_mode")
+	}
 	auth, err := bearer.FromEnv(config.Prefix)
 	if err != nil {
 		return err
@@ -71,8 +92,10 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	client, err := bitrix.New(cfg.WebhookURL, bitrix.Options{
-		Limiter: queue,
-		Logger:  log,
+		Limiter:    queue,
+		Logger:     log,
+		Transport:  upstream.rest,
+		PortalSent: sent,
 		Observer: func(method string, callErr error) {
 			result := resultOf(callErr)
 			reg.Inc(metricUpstream, method, result)
@@ -96,7 +119,19 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("адрес %s: %w", cfg.Addr, err)
 	}
-	logStart(log, cfg, auth.Callers())
+	logStart(log, cfg, auth.Callers(), ln.Addr().String())
+	if pilotMode == "once" {
+		pilotContext, cancelPilot := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runCabinetPilot(pilotContext, client, upstream.cabinetRoots, log)
+		}()
+		defer func() {
+			cancelPilot()
+			<-done
+		}()
+	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout: readTimeout, WriteTimeout: writeTimeout, IdleTimeout: defaultIdleTimeout}
 	return serve(ctx, srv, ln, log, reg)
@@ -129,7 +164,7 @@ var writeMethods = []string{"crm.item.update", "crm.timeline.comment.add", "crm.
 	"crm.activity.todo.add", "crm.activity.update", "crm.contact.add", "crm.contact.update", "crm.contact.delete",
 	"crm.item.add", "crm.item.delete"}
 
-func logStart(log *slog.Logger, cfg config.Config, callers []string) {
+func logStart(log *slog.Logger, cfg config.Config, callers []string, addr string) {
 	modes := map[string]string{}
 	names := make([]string, 0, len(cfg.Policies.ByCaller))
 	for name, p := range cfg.Policies.ByCaller {
@@ -140,7 +175,7 @@ func logStart(log *slog.Logger, cfg config.Config, callers []string) {
 	if cfg.DeployRole.Warning != "" {
 		log.Warn(cfg.DeployRole.Warning, "deploy_role", string(cfg.DeployRole.Role), "deploy_role_file", cfg.DeployRole.Path)
 	}
-	log.Info("шлюз запущен", "addr", cfg.Addr, "webhook", bitrix.MaskWebhookURL(cfg.WebhookURL),
+	log.Info("шлюз запущен", "addr", addr, "webhook", bitrix.MaskWebhookURL(cfg.WebhookURL),
 		"rate", cfg.Rate, "rate_max_wait_ms", cfg.RateMaxWait.Milliseconds(), "callers", callers,
 		"policies", names, "write_modes", modes, "test_objects", cfg.TestObjects,
 		"test_source_deals", len(cfg.TestSourceDeals), "deploy_role", string(cfg.DeployRole.Role), "db", cfg.DBPath)

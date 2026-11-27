@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Обезличенная фикстура «Мой тариф»</title>
+<div id="view"></div>
+<script>
+const scenario = new URLSearchParams(location.search).get("case");
+
+function plan() {
+  if (scenario === "missing") return "";
+  const title = scenario === "renamed" ? "Профессиональный" : "Базовый";
+  const end = scenario === "invalid" ? "31.02.2031" : "14.07.2031";
+  const duplicate = scenario === "ambiguous" ? "<p>до 18.07.2031</p>" : "";
+  const charge = scenario === "explicit-charge" ? "<p>Следующее списание: 13.07.2031</p>" : "";
+  return `<section>
+    <h2>${title}</h2><p>до ${end}</p>
+    ${duplicate}${charge}
+    <p>Счёт выставлен 09.07.2031</p><p hidden>до 15.07.2031</p>
+    <button>Продлить тариф</button>
+  </section>`;
+}
+
+function marketplace() {
+  const end = scenario === "countdown" ? "<p>осталось: 8 дней</p>" : "<p>до 03.02.2030</p>";
+  const day = scenario === "conflicting-cutoff" ? 5 : 4;
+  const cutoff = scenario === "countdown" ? "" :
+    `<p>${day} февраля ваши приложения и интеграции станут недоступны</p>`;
+  const charge = scenario === "ambiguous-charge" ?
+    "<p>Следующее списание: 02.02.2030</p><p>Следующее списание: 03.02.2030</p>" : "";
+  return `<section>
+    <h2>BitrixGPT + Маркетплейс</h2>${end}${cutoff}${charge}
+    <p>Предыдущий платёж 18.01.2030</p><button>Продлить подписку</button>
+  </section>`;
+}
+
+async function exerciseTransport() {
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = "/style.css";
+
+
+  const frame = document.createElement("iframe");
+  frame.src = "/frame";
+  const pixel = document.createElement("img");
+  pixel.src = "/redirect";
+  const loaded = Promise.all([style, frame, pixel].map(node => new Promise(resolve => {
+    node.onload = resolve;
+  })));
+  document.head.append(style);
+  document.body.append(frame, pixel);
+
+  document.cookie = "fixture_session=synthetic";
+  const ajax = await fetch("/ajax", {headers: {Authorization: "Bearer synthetic"}});
+  let retry = await fetch("/retry");
+  if (retry.status === 503) retry = await fetch("/retry");
+
+  const blocked = await Promise.all([
+    fetch("/unlisted"),
+    fetch("/ajax?extra=1"),
+    fetch("/ajax", {method: "POST"}),
+    fetch("/bad-redirect"),
+  ]);
+  await loaded;
+  if (!ajax.ok || !retry.ok || blocked.map(response => response.status).join() !== "403,403,403,502") {
+    throw new Error("unexpected fixture status");
+  }
+}
+
+window.addEventListener("load", async () => {
+  if (scenario === "traffic") await exerciseTransport();
+  document.getElementById("view").innerHTML = scenario === "expired"
+    ? '<main><h1>Вход</h1><label>Пароль <input type="password"></label></main>'
+    : `<main>${plan()}${marketplace()}<section><h2>История заказов</h2><p>до 01.01.2035</p></section></main>`;
+});
+</script>

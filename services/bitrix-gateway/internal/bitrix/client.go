@@ -78,7 +78,8 @@ type Options struct {
 	DownloadIdleTimeout time.Duration
 	Observer            Observer
 	Logger              *slog.Logger
-	Transport           http.RoundTripper // для тестов; nil — http.DefaultTransport
+	Transport           http.RoundTripper  // для тестов; nil — http.DefaultTransport
+	PortalSent          PortalSendObserver // только для краткого пилотного замера
 }
 
 func (o *Options) setDefaults() {
@@ -139,9 +140,13 @@ func New(webhookURL string, opts Options) (*Client, error) {
 	}
 	webhook, _ := url.Parse(strings.TrimSpace(webhookURL)) // формат уже проверен
 
+	transport := opts.Transport
+	if opts.PortalSent != nil {
+		transport = portalSendTransport{next: transport, portal: webhook, observe: opts.PortalSent}
+	}
 	httpClient := &http.Client{
 		Timeout:   opts.RequestTimeout,
-		Transport: &guardTransport{next: opts.Transport},
+		Transport: &guardTransport{next: transport},
 	}
 	sdk := b24.NewClient(webhookURL,
 		b24.WithHTTPClient(httpClient),
