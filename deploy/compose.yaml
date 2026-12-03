@@ -369,8 +369,8 @@ services:
       MAX_GW_ADDR: 0.0.0.0:8080
       MAX_GW_DB_PATH: /data/max-gateway.db
       MAX_GW_PANEL_URL: http://panel:8080
-      MAX_GW_REDLINE_URL: http://redline-gateway:8080
-      MAX_GW_PCADMIN_URL: http://pc-admin:8080
+      MAX_GW_REDLINE_URL: http://redline-gateway:8086
+      MAX_GW_PCADMIN_URL: http://pc-admin:8087
       MAX_GW_IPEYE_URL: http://ipeye-gateway:8080
       MAX_GW_ALERTS_ENABLED: "false"
       DEPLOY_ROLE_FILE: /etc/bitrix-auto/deploy-role
