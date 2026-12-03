@@ -3818,13 +3818,13 @@ async function botLoadAlerts(){
 function botDeviceName(d){
   const kind=d.device_kind||d.kind_device||'';
   const label=d.label||(d.site||'')+(d.entrance?(' — '+d.entrance):'');
-  const kindLabel=kind==='cloud_camera'?'облачная камера':(kind==='camera'?'камера':(kind==='domophone'?'домофон':''));
+  const kindLabel=kind==='gateway_camera'?'камера':(kind==='cloud_camera'?'облачная камера':(kind==='camera'?'камера':(kind==='domophone'?'домофон':'')));
   if(label&&kindLabel)return label+' ('+kindLabel+')';
   return label||kindLabel||d.id||'';
 }
 
 const BOT_CAM_STATE={up:['b-ok','доступна'],down:['b-err','недоступна'],unknown:['b-mut','неизвестно']};
-const BOT_CAM_KIND={camera:'камера',cloud_camera:'облачная'};
+const BOT_CAM_KIND={camera:'камера',cloud_camera:'облачная',gateway_camera:'через шлюз'};
 
 /* botLoadCameras — состояние камер (локальных и облачных). */
 async function botLoadCameras(){
