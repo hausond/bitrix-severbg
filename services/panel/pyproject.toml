@@ -1,6 +1,6 @@
 [project]
 name = "panel"
-version = "1.12"
+version = "1.14"
 description = "Единая панель управления (One Dashboard): веб-интерфейс, вход, роли, аудит, интеграция с парковками, видеонаблюдением и домофонией"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -16,6 +16,8 @@ dependencies = [
     "bitrix-gateway",
     "httpx>=0.23.1,<0.29.0",
     "attrs>=22.2.0",
+    # Автобекап домофонов в сетевую шару (SMB) — чистый Python, без системных зависимостей.
+    "smbprotocol>=1.13",
 ]
 
 [tool.uv.sources]

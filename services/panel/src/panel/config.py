@@ -90,6 +90,18 @@ class Settings(BaseSettings):
     intercom_enabled: bool = Field(default=False, alias="INTERCOM_ENABLED")
     intercom_logs_dir: Path = Field(default=SERVICE_ROOT / "intercom-logs", alias="PANEL_INTERCOM_LOGS_DIR")
 
+    # Сетевая шара (SMB) для автобекапов домофонов Beward. Пусто — выгрузка в шару недоступна.
+    # Пример: \\11.100.0.250\techSB\BackUp\beward_backup → host=11.100.0.250, share=techSB,
+    # smb_path=BackUp/beward_backup. Пароль — секрет: только .env, наружу не отдаётся.
+    smb_host: str = Field(default="", alias="INTERCOM_SMB_HOST")
+    smb_share: str = Field(default="", alias="INTERCOM_SMB_SHARE")
+    smb_path: str = Field(default="", alias="INTERCOM_SMB_PATH")
+    smb_user: str = Field(default="", alias="INTERCOM_SMB_USER")
+    smb_password: str = Field(default="", alias="INTERCOM_SMB_PASSWORD")
+    smb_domain: str = Field(default="", alias="INTERCOM_SMB_DOMAIN")
+    smb_port: int = Field(default=445, alias="INTERCOM_SMB_PORT", ge=1, le=65535)
+    smb_timeout: float = Field(default=30.0, alias="INTERCOM_SMB_TIMEOUT", ge=1.0, le=300.0)
+
     log_level: str = Field(default="info", alias="PANEL_LOG_LEVEL")
 
     # Версия сборки: тег/номер сборки и дата. Задаются при сборке образа (ARG/ENV),

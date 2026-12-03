@@ -7,6 +7,8 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from types import SimpleNamespace
+
 import uvicorn
 from fastapi import FastAPI
 
@@ -148,15 +150,26 @@ def main() -> None:
                 )
         except Exception:
             ktotam = None
+    # Настройки шары (SMB) для автобекапов домофонов: значения из .env служат
+    # начальными/запасными, рабочие задаются в панели и хранятся в базе.
+    share_env = SimpleNamespace(
+        host=settings.smb_host, share=settings.smb_share, base=settings.smb_path,
+        user=settings.smb_user, password=settings.smb_password, domain=settings.smb_domain,
+        port=settings.smb_port, timeout=settings.smb_timeout,
+    )
     intercom = IntercomService(
         store=store,
         logs_dir=settings.intercom_logs_dir,
         enabled=settings.intercom_enabled,
         ktotam=ktotam,
+        share_env=share_env,
     )
     # Постоянный мониторинг панелей: поднимаем, если был включён (по умолчанию — включён).
     with contextlib.suppress(Exception):
         intercom.monitor_autostart()
+    # Автобекап в шару: поднимаем планировщик, если был включён.
+    with contextlib.suppress(Exception):
+        intercom.backup_share_autostart()
 
     pc_admin = PcAdminAdapter(
         base_url=settings.pc_admin_url,

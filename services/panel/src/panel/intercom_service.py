@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from panel import smb as ic_smb
 from panel.store import Store
 
 HERE = Path(__file__).resolve().parent
@@ -40,6 +42,14 @@ except Exception:
     INTERCOM_OK = False
 
 
+def ic_smb_available() -> bool:
+    """Доступна ли библиотека SMB (smbclient) в образе панели."""
+    try:
+        return bool(ic_smb.available())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def check_transport(probe: bool = False) -> tuple[list[str], list[str]]:
     """(ошибки, предупреждения) настройки транспорта Битрикс24 домофонии при старте.
 
@@ -57,19 +67,27 @@ def check_transport(probe: bool = False) -> tuple[list[str], list[str]]:
 
 class IntercomService:
     def __init__(self, store: Store, logs_dir: Path | None = None, enabled: bool = False,
-                 ktotam: Any = None) -> None:
+                 ktotam: Any = None, share_env: Any = None) -> None:
         self.store = store
         self.logs_dir = logs_dir or (HERE.parents[1] / "intercom-logs")
         self.enabled = enabled
         self._ic_engine: Any = None
         self._ic_code_engine: Any = None
         self._ktotam = ktotam  # KtoTamClient | None (раздел «КТО-ТАМ»)
+        # Настройки шары из окружения (services/panel/.env) — запасные/начальные.
+        # Рабочие значения задаются в панели и хранятся в базе (settings).
+        self._share_env = share_env
         # Фоновый монитор панелей: раз в monitor_interval проверяет все устройства.
         self._mon_lock = threading.Lock()
         self._mon_thread: threading.Thread | None = None
         self._mon_stop = threading.Event()
         self._mon_last: dict[str, Any] = {}
         self.monitor_interval = 60
+        # Планировщик автобекапа в шару: своё время (HH:MM) и выключатель.
+        self._bk_lock = threading.Lock()
+        self._bk_thread: threading.Thread | None = None
+        self._bk_stop = threading.Event()
+        self._bk_last_date = ""
 
     # ---------- КТО-ТАМ (просмотр: дерево объектов, коды, жильцы) ----------
     def ktotam_available(self) -> bool:
@@ -401,6 +419,35 @@ class IntercomService:
         return self.enabled and INTERCOM_OK
 
     @staticmethod
+    def _log_base_name(dev: dict[str, Any]) -> str:
+        """Читаемое имя файла лога: <объект>_<подъезд>_<ip>.
+
+        Прим.: «Белый яр, Единство 10» + «1 подъезд» + «11.100.10.73» →
+        «Белый-яр-Единство-10_1-подъезд_11.100.10.73». Пробелы, запятые и прочие
+        неудобные для файловой системы символы заменяются на дефис, поля разделяются
+        подчёркиванием — так по имени сразу видно, какому домофону принадлежит лог.
+        """
+        def clean(value: Any) -> str:
+            s = re.sub(r"[^\w\-]+", "-", str(value or "").strip())
+            return s.strip("-") or "без-имени"
+        return f"{clean(dev.get('site'))}_{clean(dev.get('entrance'))}_{dev.get('host', '')}"
+
+    @staticmethod
+    def _host_from_log_name(fname: str) -> str:
+        """IP домофона из имени файла лога.
+
+        Новый формат содержит IP как есть (…_11.100.10.73-20261125-085359.txt);
+        старый формат — машинный id (iw-11-100-10-73-…): IP собирается из его частей.
+        """
+        m = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})", fname)
+        if m:
+            return m.group(1)
+        m = re.search(r"iw-(\d+)-(\d+)-(\d+)-(\d+)", fname)
+        if m:
+            return ".".join(m.groups())
+        return ""
+
+    @staticmethod
     def _public_device(dev: dict[str, Any]) -> dict[str, Any]:
         """Публичное представление панели: без пароля (и логина-секрета) панели.
 
@@ -467,6 +514,216 @@ class IntercomService:
         self.store.log("info", "intercom",
                        f"восстановление домофонии из {filename}: панелей {len(results)}, dry_run={dry_run}")
         return {"ok": all(r.get("ok") for r in results) if results else False, "results": results}
+
+    # ---------- автобекап домофонов в сетевую шару (SMB) ----------
+    # Настройки шары хранятся в базе (задаются в панели). Если поле в базе пусто,
+    # берётся значение из окружения (services/panel/.env) — как начальное/запасное.
+    def _share_value(self, key: str, env_value: Any) -> str:
+        v = self.store.get_setting(f"ic_bk_share_{key}", "") or ""
+        if v:
+            return v
+        return str(env_value or "")
+
+    def _share_settings(self) -> dict[str, str]:
+        env = self._share_env
+        return {
+            "host": self._share_value("host", getattr(env, "host", "")),
+            "share": self._share_value("share", getattr(env, "share", "")),
+            "path": self._share_value("path", getattr(env, "base", "")),
+            "user": self._share_value("user", getattr(env, "user", "")),
+            "password": self._share_value("password", getattr(env, "password", "")),
+            "domain": self._share_value("domain", getattr(env, "domain", "")),
+            "port": self._share_value("port", getattr(env, "port", 445)) or "445",
+        }
+
+    def _make_share(self) -> Any:
+        """Собирает клиент шары из текущих настроек (None — если не заданы сервер/ресурс)."""
+        from panel.smb import SmbShare
+
+        s = self._share_settings()
+        if not s["host"] or not s["share"]:
+            return None
+        try:
+            port = int(s["port"])
+        except ValueError:
+            port = 445
+        return SmbShare(host=s["host"], share=s["share"], base=s["path"], user=s["user"],
+                        password=s["password"], domain=s["domain"], port=port)
+
+    def backup_share_state(self) -> dict[str, Any]:
+        """Настройки автобекапа в шару (пароль наружу НЕ отдаётся — только флаг)."""
+        s = self._share_settings()
+        return {
+            "available": ic_smb_available(),
+            "configured": bool(s["host"] and s["share"]),
+            "host": s["host"], "share": s["share"], "path": s["path"],
+            "user": s["user"], "domain": s["domain"], "port": int(s["port"] or 445),
+            "password_set": bool(s["password"]),
+            "on": self.store.get_setting("ic_bk_share_on", "0") == "1",
+            "time": self.store.get_setting("ic_bk_share_time", "03:00") or "03:00",
+            "keep": int(self.store.get_setting("ic_bk_share_keep", "7") or "7"),
+            "last": self.store.get_setting("ic_bk_share_last", "") or "",
+            "last_result": self.store.get_setting("ic_bk_share_last_result", "") or "",
+        }
+
+    def backup_share_set(self, *, on: bool | None = None, time_: str | None = None,
+                         keep: int | None = None, host: str | None = None, share: str | None = None,
+                         path: str | None = None, user: str | None = None, password: str | None = None,
+                         domain: str | None = None, port: int | None = None) -> dict[str, Any]:
+        """Меняет настройки автобекапа в шару (папка, учётные данные, расписание, хранение).
+
+        password: None — не менять; "" — очистить; иначе — новое значение (в логи не пишется).
+        """
+        if on is not None:
+            self.store.set_setting("ic_bk_share_on", "1" if on else "0")
+        if time_ is not None:
+            t = (time_ or "").strip()
+            if not re.fullmatch(r"\d{2}:\d{2}", t):
+                return {"ok": False, "error": "время в формате ЧЧ:ММ"}
+            self.store.set_setting("ic_bk_share_time", t)
+        if keep is not None:
+            self.store.set_setting("ic_bk_share_keep", str(max(0, int(keep))))
+        for key, val in (("host", host), ("share", share), ("path", path),
+                         ("user", user), ("domain", domain)):
+            if val is not None:
+                self.store.set_setting(f"ic_bk_share_{key}", (val or "").strip())
+        if port is not None:
+            self.store.set_setting("ic_bk_share_port", str(max(1, min(65535, int(port)))))
+        if password is not None:
+            self.store.set_setting("ic_bk_share_password", password)
+        if self.backup_share_state()["on"]:
+            self.backup_share_start()
+        else:
+            self.backup_share_stop()
+        st = self.backup_share_state()
+        self.store.log("info", "intercom",
+                       f"автобекап в шару: включено={st['on']} хост={st['host']} "
+                       f"ресурс={st['share']} путь={st['path']} пользователь={st['user']}")
+        return {"ok": True, **st}
+
+    def backup_share_test(self) -> dict[str, Any]:
+        """Проверка подключения к шаре: пробует создать/прочитать базовую папку."""
+        share = self._make_share()
+        if share is None:
+            return {"ok": False, "error": "не заданы сервер и ресурс шары"}
+        try:
+            return {"ok": True, "files": share.list_files()}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def _device_folder(self, dev: dict[str, Any]) -> str:
+        """Имя папки домофона на шаре: «<Объект>_<Подъезд>» (без недопустимых символов)."""
+        return self._log_base_name(dev)
+
+    def backup_share_run(self) -> dict[str, Any]:
+        """Снимает бэкапы всех панелей и кладёт их в шару: в папку каждого домофона —
+        JSON-бэкап и CSV меток. Возвращает отчёт по каждой панели."""
+        if ic_devices is None:
+            return {"ok": False, "error": "модуль домофонии недоступен"}
+        share = self._make_share()
+        if share is None:
+            return {"ok": False, "error": "шара не настроена: задайте сервер и ресурс"}
+        try:
+            import backup as ic_backup  # type: ignore[import-not-found]
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"модуль бэкапа недоступен: {exc}"}
+        keep = int(self.store.get_setting("ic_bk_share_keep", "7") or "7")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        items: list[dict[str, Any]] = []
+        written = errors = 0
+        for dev in ic_devices.all_devices():
+            folder = self._device_folder(dev)
+            item = {"panel_id": dev.get("id", ""), "site": dev.get("site", ""),
+                    "entrance": dev.get("entrance", ""), "host": dev.get("host", ""),
+                    "ok": False, "error": "", "files": []}
+            try:
+                entry = ic_backup.panel_snapshot(dev)
+                payload = {"meta": {"kind": "intercom-beward", "panel": folder,
+                                    "created": datetime.datetime.now().isoformat(timespec="seconds"),
+                                    "format": 1},
+                           "panels": [entry]}
+                data = json.dumps(payload, ensure_ascii=False, indent=1).encode("utf-8")
+                jname = f"intercom-backup-{stamp}.json"
+                share.write_bytes(jname, data, folder)
+                item["files"].append(jname)
+                csv = ic_backup.panel_csv(entry)
+                if csv:
+                    cname = f"mifare-{stamp}.csv"
+                    share.write_bytes(cname, csv, folder)
+                    item["files"].append(cname)
+                # ротация старых копий в папке домофона (только наши файлы)
+                if keep > 0:
+                    self._prune_share_folder(share, folder, keep)
+                item["ok"] = bool(entry.get("ok"))
+                item["error"] = entry.get("error", "")
+                written += 1
+            except Exception as exc:  # noqa: BLE001
+                item["error"] = str(exc)
+                errors += 1
+            items.append(item)
+        ok = errors == 0
+        self.store.set_setting("ic_bk_share_last", datetime.datetime.now().isoformat(timespec="seconds"))
+        self.store.set_setting("ic_bk_share_last_result",
+                               f"ok {written}" if ok else f"ошибок {errors} из {len(items)}")
+        self.store.log("info", "intercom", f"автобекап в шару: панелей {written}, ошибок {errors}")
+        return {"ok": ok, "written": written, "errors": errors, "items": items}
+
+    def _prune_share_folder(self, share: Any, folder: str, keep: int) -> None:
+        """Оставляет в папке домофона `keep` последних наших бэкапов (JSON), удаляя старые.
+
+        Удаляются только файлы с нашим шаблоном имени (intercom-backup-*.json);
+        чужие файлы в шаре не трогаются."""
+        try:
+            files = share.list_files(folder)
+        except Exception:  # noqa: BLE001
+            return
+        jsons = sorted((f for f in files if f["file"].startswith("intercom-backup-")),
+                       key=lambda f: f["file"], reverse=True)
+        for old in jsons[keep:]:
+            try:
+                share.remove(old["file"], folder)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def backup_share_start(self) -> dict[str, Any]:
+        """Запускает фоновый планировщик автобекапа в шару (идемпотентно)."""
+        with self._bk_lock:
+            if self._bk_thread and self._bk_thread.is_alive():
+                return {"ok": True, "running": True}
+            self._bk_stop.clear()
+            self._bk_thread = threading.Thread(target=self._backup_loop, daemon=True)
+            self._bk_thread.start()
+        self.store.log("info", "intercom", "автобекап в шару: планировщик запущен")
+        return {"ok": True, "running": True}
+
+    def backup_share_stop(self) -> dict[str, Any]:
+        with self._bk_lock:
+            self._bk_stop.set()
+            self._bk_thread = None
+        return {"ok": True, "running": False}
+
+    def _backup_loop(self) -> None:
+        """Цикл планировщика: раз в 30 с проверяет наступление времени HH:MM (раз в сутки)."""
+        while not self._bk_stop.is_set():
+            try:
+                if self.store.get_setting("ic_bk_share_on", "0") == "1":
+                    now = datetime.datetime.now()
+                    target = self.store.get_setting("ic_bk_share_time", "03:00") or "03:00"
+                    today = now.strftime("%Y-%m-%d")
+                    if now.strftime("%H:%M") == target and self._bk_last_date != today:
+                        self._bk_last_date = today
+                        self.backup_share_run()
+            except Exception as exc:  # noqa: BLE001
+                self.store.log("warn", "intercom", f"автобекап в шару не удался: {type(exc).__name__}")
+            self._bk_stop.wait(30)
+
+    def backup_share_autostart(self) -> None:
+        """Автозапуск планировщика при старте, если автобекап был включён."""
+        try:
+            if self.store.get_setting("ic_bk_share_on", "0") == "1":
+                self.backup_share_start()
+        except Exception:  # noqa: BLE001
+            pass
 
     def device_add(self, site: str, entrance: str, host: str, user: str = "admin",
                    password: str = "", ktotam_idi: str = "", kind: str = "beward") -> dict[str, Any]:
@@ -566,7 +823,7 @@ class IntercomService:
         if not self.enabled:
             return f"log-{dev_id}.txt", "чтение логов с панели выключено в теневом стеке"
         rows = ic_logs.read_device_log(dev)
-        fname = f"log-{dev_id}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+        fname = f"{self._log_base_name(dev)}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
         return fname, str(ic_logs.rows_to_txt(dev, rows))
 
     def collect_logs(self) -> dict[str, Any]:
@@ -583,7 +840,7 @@ class IntercomService:
                 continue
             if not rows:
                 continue
-            path = os.path.join(out_dir, f"{dev['id']}-{ts}.txt")
+            path = os.path.join(out_dir, f"{self._log_base_name(dev)}-{ts}.txt")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(ic_logs.rows_to_txt(dev, rows))
             saved += 1
@@ -592,14 +849,36 @@ class IntercomService:
         return {"ok": True, "files": saved, "dir": out_dir, "ts": ts}
 
     def log_files(self) -> list[dict[str, Any]]:
+        """Список файлов автосбора логов с расшифровкой «какой это домофон».
+
+        Объект/подъезд берутся по IP из имени файла: у новых файлов IP в имени, у
+        старых (машинный id вида iw-11-100-10-73-…) — восстанавливается из частей.
+        Файлы не переименовываются и не удаляются — только поясняются в списке.
+        """
         out_dir = str(self.logs_dir)
         if not os.path.isdir(out_dir):
             return []
+        by_host: dict[str, dict[str, Any]] = {}
+        if INTERCOM_OK and ic_devices is not None:
+            for d in ic_devices.all_devices():
+                by_host[d.get("host", "")] = d
         items = []
-        for f in sorted(os.listdir(out_dir), reverse=True):
-            if f.endswith(".txt"):
-                p = os.path.join(out_dir, f)
-                items.append({"file": f, "size": os.path.getsize(p), "mtime": os.path.getmtime(p)})
+        for f in os.listdir(out_dir):
+            if not f.endswith(".txt"):
+                continue
+            p = os.path.join(out_dir, f)
+            host = self._host_from_log_name(f)
+            dev = by_host.get(host, {})
+            items.append({
+                "file": f,
+                "size": os.path.getsize(p),
+                "mtime": os.path.getmtime(p),
+                "host": host,
+                "site": dev.get("site", ""),
+                "entrance": dev.get("entrance", ""),
+                "device_id": dev.get("id", ""),
+            })
+        items.sort(key=lambda x: x["mtime"], reverse=True)
         return items[:300]
 
     def faces_list(self, dev_id: str) -> dict[str, Any]:

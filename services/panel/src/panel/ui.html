@@ -770,12 +770,15 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       </div>
       <div class="tablebox" style="max-height:280px">
         <table><thead><tr>
-          <th>Файл</th><th style="width:170px">Время</th>
+          <th>Домофон</th><th style="width:150px">Подъезд</th><th style="width:120px">IP</th>
+          <th>Файл</th><th style="width:150px">Время</th>
           <th style="width:90px">Размер</th><th style="width:90px"></th>
         </tr></thead><tbody id="icFilesRows"></tbody></table></div>
       <div class="hint">Логи всех панелей сохраняются в папку
       <span class="num">services/parking/intercom-logs</span> и хранят историю.
-      Сбор запускается автоматически раз в 5 минут.</div>
+      Сбор запускается автоматически раз в 5 минут. Имя файла начинается с объекта,
+      подъезда и IP — сразу видно, какому домофону принадлежит лог; старые файлы
+      (машинное имя <span class="num">iw-…</span>) поясняются по адресу.</div>
     </div>
   </section>
 
@@ -1212,6 +1215,40 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
       <div class="hint">Бэкап снимает по каждой панели: снимок настроек (сеть, SIP, аудио, детекция движения,
       запись, RTSP, NTP, DDNS, UPnP, email, FTP), метки Mifare и сервисные коды. Пароли/коды в файл не пишутся.
       Для прямой загрузки в панель (в обход панели) выгружается CSV меток — он кладётся рядом с бэкапом.</div>
+    </div>
+
+    <div class="panel admin-only">
+      <h2 class="sec">Автобекап в сетевую шару (SMB)</h2>
+      <div class="form-grid" style="max-width:900px">
+        <label>Сервер (IP или имя)</label>
+        <input id="icBsHost" placeholder="11.100.0.250" onchange="icBsSet()">
+        <label>Ресурс (share)</label>
+        <input id="icBsShare" placeholder="techSB" onchange="icBsSet()">
+        <label>Папка внутри ресурса</label>
+        <input id="icBsPath" placeholder="BackUp/beward_backup" onchange="icBsSet()">
+        <label>Пользователь</label>
+        <input id="icBsUser" placeholder="домен\\логин или логин@домен" onchange="icBsSet()">
+        <label>Пароль</label>
+        <input id="icBsPass" type="password" placeholder="не менять" onchange="icBsSet()">
+        <label>Домен (необязательно)</label>
+        <input id="icBsDomain" placeholder="WORKGROUP" onchange="icBsSet()">
+        <label>Порт</label>
+        <input id="icBsPort" type="number" min="1" max="65535" value="445" style="width:110px" onchange="icBsSet()">
+      </div>
+      <div class="toolbar" style="margin-top:12px">
+        <label class="check"><input type="checkbox" id="icBsOn" onchange="icBsSet()"> включено</label>
+        <label class="mut" style="margin-left:12px">время <input id="icBsTime" type="time" value="03:00" onchange="icBsSet()"></label>
+        <label class="mut" style="margin-left:12px">хранить копий <input id="icBsKeep" type="number" min="0" max="100" value="7" style="width:70px" onchange="icBsSet()"></label>
+        <span class="sp"></span>
+        <button class="sec sm" onclick="btnLoad(this,()=>icBsTest())"><svg class="i"><use href="#i-pulse"/></svg>Проверить подключение</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>icBsRunNow())"><svg class="i"><use href="#i-download"/></svg>Сделать сейчас</button>
+        <span class="mut" id="icBsInfo"></span>
+      </div>
+      <div class="hint">Панель сама кладёт бэкап каждого домофона в шару: в папку <b><Объект>_<Подъезд></b>
+      пишется JSON-бэкап (конфиг + метки + коды) и CSV меток. Настройки (сервер, ресурс, папка, учётные данные)
+      задаются здесь и сохраняются; если поле пусто — берётся значение из <span class="num">services/panel/.env</span>.
+      Старые копии (сверх «хранить копий») удаляются; файлы с другими именами в шаре не трогаются.
+      Пароль наружу не отдаётся и в журнал не пишется.</div>
     </div>
 
     <div class="panel">
@@ -3572,7 +3609,7 @@ function igo(v){
   if(v==='dktotam')ktLoad();
   if(v==='devents')icEvLoad();
   if(v==='djournal')loadIcJournal();
-  if(v==='dbackups'){loadIcBackups();loadIcImports()}
+  if(v==='dbackups'){loadIcBackups();loadIcImports();icBsLoad()}
   if(v==='doverview'){icFillDevSelect();icLoadLogFiles();icMonitorLoad();icOverviewSummary()}
   if(v==='ddevices'){icCheckAll(true);ncLoadTime()}
   if(v==='daccess'){faEnsureDevs();daSection(DA_SECTION)}
@@ -8728,11 +8765,70 @@ async function icLoadLogFiles(){
   const d=await j('/api/intercom/logfiles');
   document.getElementById('icFilesInfo').textContent='файлов: '+d.length;
   document.getElementById('icFilesRows').innerHTML=d.map(f=>`<tr>
+    <td>${esc(f.site)||'<span class="mut">домофон не найден</span>'}</td>
+    <td class="mut">${esc(f.entrance)||'—'}</td>
+    <td class="num">${esc(f.host)||'—'}</td>
     <td class="num">${esc(f.file)}</td>
     <td class="mut">${fmt(f.mtime)}</td>
     <td class="mut">${f.size?Math.round(f.size/1024)+' КБ':'—'}</td>
     <td><a class="mut" href="/api/intercom/logfiles-download?file=${encodeURIComponent(f.file)}">скачать</a></td>
-  </tr>`).join('')||'<tr><td colspan="4" class="empty">файлов нет — нажмите «Собрать сейчас»</td></tr>';
+  </tr>`).join('')||'<tr><td colspan="7" class="empty">файлов нет — нажмите «Собрать сейчас»</td></tr>';
+}
+
+/* ---- домофония: автобекап в сетевую шару (SMB) ---- */
+async function icBsLoad(){
+  const info=document.getElementById('icBsInfo');
+  let d; try{ d=await j('/api/v1/intercom/backup-share/state'); }catch(e){ info.textContent='не удалось получить настройки'; return; }
+  const set=(id,v)=>{const el=document.getElementById(id); if(el)el.value=(v==null?'':v);};
+  document.getElementById('icBsOn').checked=!!d.on;
+  set('icBsTime',d.time||'03:00');
+  set('icBsKeep',(d.keep==null?7:d.keep));
+  set('icBsHost',d.host||'');
+  set('icBsShare',d.share||'');
+  set('icBsPath',d.path||'');
+  set('icBsUser',d.user||'');
+  set('icBsDomain',d.domain||'');
+  set('icBsPort',d.port||445);
+  const pass=document.getElementById('icBsPass'); if(pass)pass.value='';
+  let s='';
+  if(!d.available){ s='выгрузка в шару недоступна (модуль SMB не подключён)'; }
+  else if(!d.configured){ s='шара не настроена — укажите сервер и ресурс'; }
+  else { s=(d.on?'включено':'выключено')+' · пароль: '+(d.password_set?'задан':'не задан')+(d.last?(' · последний: '+d.last+(d.last_result?(' ('+d.last_result+')'):'')):''); }
+  info.textContent=s;
+}
+async function icBsSet(){
+  const info=document.getElementById('icBsInfo');
+  const body={
+    on:document.getElementById('icBsOn').checked,
+    time:document.getElementById('icBsTime').value||'03:00',
+    keep:parseInt(document.getElementById('icBsKeep').value||'0',10),
+    host:document.getElementById('icBsHost').value.trim(),
+    share:document.getElementById('icBsShare').value.trim(),
+    path:document.getElementById('icBsPath').value.trim(),
+    user:document.getElementById('icBsUser').value.trim(),
+    domain:document.getElementById('icBsDomain').value.trim(),
+    port:parseInt(document.getElementById('icBsPort').value||'445',10)
+  };
+  const pw=document.getElementById('icBsPass').value;
+  if(pw!=='') body.password=pw;  // пусто — не менять сохранённый пароль
+  info.textContent='сохраняю…';
+  const d=await j('/api/v1/intercom/backup-share/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(d&&d.ok===false){ info.textContent='ошибка: '+(d.error||''); return; }
+  await icBsLoad();
+}
+async function icBsTest(){
+  const info=document.getElementById('icBsInfo');
+  info.textContent='проверяю подключение к шаре…';
+  const d=await j('/api/v1/intercom/backup-share/test',{method:'POST'});
+  info.textContent=d&&d.ok?('подключение ok · файлов в папке: '+(d.files?d.files.length:0)):('ошибка: '+((d&&d.error)||''));
+}
+async function icBsRunNow(){
+  const info=document.getElementById('icBsInfo');
+  info.textContent='делаю бэкап в шару…';
+  const d=await j('/api/v1/intercom/backup-share/run',{method:'POST'});
+  info.textContent=d&&d.ok!==false
+    ? ('готово: панелей '+d.written+(d.errors?(' · ошибок '+d.errors):''))
+    : ('ошибка: '+((d&&d.error)||''));
 }
 
 /* ---- домофония: автодобавление лиц по заявкам ---- */

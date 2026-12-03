@@ -196,6 +196,91 @@ def intercom_backup_list(
     return intercom.backup_list()
 
 
+@router.get("/api/v1/intercom/backup-share/state")
+def intercom_backup_share_state(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+) -> dict[str, Any]:
+    """Настройки автобекапа домофонов в сетевую шару (SMB)."""
+    return intercom.backup_share_state()
+
+
+class BackupShareSet(BaseModel):
+    """Тело изменения настроек автобекапа в шару (все поля необязательны)."""
+
+    on: bool | None = None
+    time: str | None = None
+    keep: int | None = None
+    host: str | None = None
+    share: str | None = None
+    path: str | None = None
+    user: str | None = None
+    # password: не задано в теле — не менять; "" — очистить; иначе — новое значение.
+    password: str | None = None
+    domain: str | None = None
+    port: int | None = None
+
+
+@router.post("/api/v1/intercom/backup-share/set")
+def intercom_backup_share_set(
+    session: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    req: Request,
+    store: Annotated[Store, Depends(store_dep)],
+    body: BackupShareSet,
+) -> dict[str, Any]:
+    """Меняет настройки автобекапа в шару: расписание, папка и учётные данные.
+
+    Пароль принимается в теле и в аудит/ответ не попадает. Значения из тела
+    заменяют сохранённые; отсутствующие — не меняются.
+    """
+    res = intercom.backup_share_set(
+        on=body.on, time_=body.time, keep=body.keep,
+        host=body.host, share=body.share, path=body.path,
+        user=body.user, password=body.password, domain=body.domain, port=body.port,
+    )
+    # В аудит — что изменено (без значений), пароль не упоминаем.
+    changed = ",".join(f for f, v in {
+        "on": body.on, "time": body.time, "keep": body.keep, "host": body.host,
+        "share": body.share, "path": body.path, "user": body.user,
+        "password": body.password, "domain": body.domain, "port": body.port,
+    }.items() if v is not None)
+    store.add_audit(
+        session.user_login, session.role, get_client_ip(req),
+        "intercom_backup_share_set", resource_id="",
+        details=f"fields={changed}",
+        request_id=get_current_request_id(),
+    )
+    return res
+
+
+@router.post("/api/v1/intercom/backup-share/test")
+def intercom_backup_share_test(
+    _: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+) -> dict[str, Any]:
+    """Проверка подключения к шаре с текущими настройками (создать/прочитать папку)."""
+    return intercom.backup_share_test()
+
+
+@router.post("/api/v1/intercom/backup-share/run")
+def intercom_backup_share_run(
+    session: Annotated[UserSession, Depends(require_admin)],
+    intercom: Annotated[IntercomService, Depends(intercom_dep)],
+    req: Request,
+    store: Annotated[Store, Depends(store_dep)],
+) -> dict[str, Any]:
+    """Снимает бэкапы всех панелей и кладёт их в сетевую шару (сейчас)."""
+    res = intercom.backup_share_run()
+    store.add_audit(
+        session.user_login, session.role, get_client_ip(req),
+        "intercom_backup_share_run", resource_id="",
+        details=f"ok={res.get('ok')} written={res.get('written')} errors={res.get('errors')}",
+        request_id=get_current_request_id(),
+    )
+    return res
+
+
 @router.get("/api/v1/intercom/backup/imports")
 @router.get("/api/v1/intercom/backup-imports")
 def intercom_backup_imports(

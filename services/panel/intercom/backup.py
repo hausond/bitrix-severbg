@@ -97,6 +97,47 @@ def panel_config(host: str, user: str, pwd: str) -> dict[str, Any]:
     return out
 
 
+def panel_snapshot(dev: dict[str, Any]) -> dict[str, Any]:
+    """Снимок ОДНОЙ панели: конфиг + метки + сервисные коды + число лиц.
+
+    Возвращает запись вида {panel_id, site, entrance, host, ok, error, config,
+    mifare, mifare_ok, mifare_count, srvcodes, faces_count} и (отдельно)
+    готовый CSV меток — им пользуется выгрузка в сетевую шару
+    (по папке под каждый домофон). Секреты маскируются; метки — не ПДн.
+    """
+    user, pwd = creds(dev)
+    pid = dev.get("id", "")
+    entry: dict[str, Any] = {
+        "panel_id": pid, "site": dev.get("site", ""), "entrance": dev.get("entrance", ""),
+        "host": dev.get("host", ""), "ok": False, "error": "",
+        "config": {}, "mifare": [], "mifare_ok": False, "mifare_count": 0,
+        "srvcodes": {}, "faces_count": 0,
+    }
+    try:
+        entry["config"] = panel_config(dev["host"], user, pwd)
+        st, body = _get(dev["host"], "/cgi-bin/srvcodes_cgi?action=get", user, pwd)
+        if st == 200 and body:
+            entry["srvcodes"] = {k: _mask(k, v) for k, v in _parse_kv(body).items()}
+        if ic_mifare is not None:
+            cards_ok, cards = ic_mifare.list_cards_checked(dev["host"], user, pwd)
+            entry["mifare_ok"] = cards_ok
+            entry["mifare"] = cards
+            entry["mifare_count"] = len(cards)
+        st, body = _get(dev["host"], "/cgi-bin/facedb_cgi?action=list", user, pwd)
+        if st == 200 and body:
+            entry["faces_count"] = sum(1 for ln in body.splitlines() if "FaceID=" in ln or "face_id" in ln.lower())
+        entry["ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        entry["error"] = str(exc)
+    return entry
+
+
+def panel_csv(entry: dict[str, Any]) -> bytes:
+    """CSV меток панели для прямой загрузки (пусто, если меток нет)."""
+    cards = entry.get("mifare") or []
+    return _mifare_cards_csv(cards) if cards else b""
+
+
 def make_backup(out_dir: str | None = None, import_dir: str | None = None) -> dict[str, Any]:
     """Снимает бэкап ВСЕХ панелей: конфиг + метки + сервисные коды (+ число лиц)."""
     out_dir = out_dir or DEFAULT_BACKUP_DIR
