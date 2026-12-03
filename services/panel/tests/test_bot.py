@@ -106,7 +106,7 @@ def test_operator_forbidden_for_admin_actions(env: tuple[TestClient, Store, Upst
 def test_operator_allowed_for_read_paths(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
     client, _, _upstream, _ = env
     login(client, "testoperator", "example-operator-password")
-    for path in ("/status", "/stats", "/domophones", "/alerts"):
+    for path in ("/status", "/stats", "/domophones", "/cameras", "/registry", "/alerts"):
         assert client.get("/api/v1/bot" + path).status_code == 200, path
 
 
@@ -294,3 +294,81 @@ def test_no_secrets_in_audit_or_responses(env: tuple[TestClient, Store, Upstream
     blob = " ".join(str(c) for r in rows for c in r)
     assert BOT_TOKEN not in blob
     assert {r[2] for r in rows} == {"bot_alerts_update", "bot_test"}
+
+
+# --- камеры и реестр ---------------------------------------------------------------------------
+def test_cameras_proxied(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, _, upstream, _ = env
+    login(client, "testadmin", "example-password")
+    upstream.responses[("GET", "/v1/cameras")] = httpx.Response(
+        200, json={"devices": [{"id": "cam-1", "kind": "camera", "state": "up"}]}
+    )
+    resp = client.get("/api/v1/bot/cameras")
+    assert resp.status_code == 200
+    assert resp.json()["devices"][0]["id"] == "cam-1"
+    last = upstream.requests[-1]
+    assert (last.method, last.url.path) == ("GET", "/v1/cameras")
+    assert last.headers["authorization"] == f"Bearer {BOT_TOKEN}"
+
+
+def test_registry_discover_is_audited_and_admin_only(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, store, upstream, _ = env
+    login(client, "testoperator", "example-operator-password")
+    assert client.post("/api/v1/bot/registry/discover").status_code == 403
+    assert upstream.requests == []
+
+    login(client, "testadmin", "example-password")
+    upstream.responses[("POST", "/v1/registry/discover")] = httpx.Response(
+        200, json={"found": 5, "added": 3, "failed": ["ipeye"]}
+    )
+    resp = client.post("/api/v1/bot/registry/discover")
+    assert resp.status_code == 200
+    assert resp.json() == {"found": 5, "added": 3, "failed": ["ipeye"]}
+    key = upstream.requests[-1].headers["idempotency-key"]
+    assert key.startswith("panel:bot:registry-discover:")
+    rows = store.db.execute("SELECT action FROM audit_log WHERE action='bot_registry_discover'").fetchall()
+    assert len(rows) == 1
+
+
+def test_registry_create_and_update_and_delete(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, store, upstream, _ = env
+    login(client, "testadmin", "example-password")
+
+    # Ручное добавление камеры: тело уходит как есть, идемпотентно.
+    upstream.responses[("POST", "/v1/registry")] = httpx.Response(
+        200, json={"id": "cam-192-0-2-7", "kind": "camera", "enabled": True, "source": "manual", "label": "Двор"}
+    )
+    resp = client.post("/api/v1/bot/registry", json={"kind": "camera", "host": "192.0.2.7", "label": "Двор"})
+    assert resp.status_code == 200
+    last = upstream.requests[-1]
+    assert (last.method, last.url.path) == ("POST", "/v1/registry")
+    assert last.headers["idempotency-key"].startswith("panel:bot:registry-create:")
+    assert b'"host":"192.0.2.7"' in last.content
+
+    # Включение записи — admin, с аудитом.
+    upstream.responses[("PUT", "/v1/registry/cam-192-0-2-7")] = httpx.Response(
+        200, json={"id": "cam-192-0-2-7", "kind": "camera", "enabled": False, "source": "manual", "label": "Двор"}
+    )
+    resp = client.put("/api/v1/bot/registry/cam-192-0-2-7", json={"enabled": False})
+    assert resp.status_code == 200
+    assert resp.json()["enabled"] is False
+    assert b'"enabled":false' in upstream.requests[-1].content
+    rows = store.db.execute(
+        "SELECT details FROM audit_log WHERE action='bot_registry_update'"
+    ).fetchall()
+    assert rows and "cam-192-0-2-7" in rows[0][0]
+
+    # Удаление.
+    upstream.responses[("DELETE", "/v1/registry/cam-192-0-2-7")] = httpx.Response(204)
+    resp = client.delete("/api/v1/bot/registry/cam-192-0-2-7")
+    assert resp.status_code == 204
+    rows = store.db.execute("SELECT details FROM audit_log WHERE action='bot_registry_delete'").fetchall()
+    assert rows and rows[0][0] == "cam-192-0-2-7"
+
+
+def test_registry_invalid_kind_rejected_locally(env: tuple[TestClient, Store, Upstream, AuthManager]) -> None:
+    client, _, upstream, _ = env
+    login(client, "testadmin", "example-password")
+    resp = client.post("/api/v1/bot/registry", json={"kind": "nvr", "host": "192.0.2.1"})
+    assert resp.status_code == 400
+    assert upstream.requests == []

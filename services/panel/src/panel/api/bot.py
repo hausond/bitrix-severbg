@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from panel.adapters.bot import BotAdapter, BotError
@@ -100,6 +100,70 @@ def stats(session: Session, bot: Bot, days: int = Query(default=30, ge=1, le=365
 @router.get("/domophones")
 def domophones(session: Session, bot: Bot) -> Any:
     return _call(bot, session, "GET", "/v1/domophones")
+
+
+@router.get("/cameras")
+def cameras(session: Session, bot: Bot) -> Any:
+    """Состояние камер (локальных и облачных)."""
+    return _call(bot, session, "GET", "/v1/cameras")
+
+
+@router.get("/registry")
+def registry(session: Session, bot: Bot) -> Any:
+    """Реестр камер: что мониторится и что предлагает автопоиск."""
+    return _call(bot, session, "GET", "/v1/registry")
+
+
+class BotRegistryBody(BaseModel):
+    """Ручное добавление камеры в реестр."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(pattern="^(camera|cloud_camera)$")
+    host: str = Field(default="", max_length=253)
+    devcode: str = Field(default="", max_length=128)
+    label: str = Field(default="", max_length=200)
+    site: str = Field(default="", max_length=200)
+    entrance: str = Field(default="", max_length=200)
+    enabled: bool = True
+
+
+class BotRegistryUpdate(BaseModel):
+    """Изменение записи реестра: включение и метка."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    label: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/registry")
+def registry_create(body: BotRegistryBody, session: AdminSession, bot: Bot) -> Any:
+    return _call(bot, session, "POST", "/v1/registry", json=body.model_dump(), idempotency_action="registry-create")
+
+
+@router.post("/registry/discover")
+def registry_discover(req: Request, session: AdminSession, bot: Bot, store: StoreDep) -> Any:
+    _audit(store, session, req, "bot_registry_discover")
+    return _call(bot, session, "POST", "/v1/registry/discover", idempotency_action="registry-discover")
+
+
+@router.put("/registry/{entry_id}")
+def registry_update(
+    entry_id: str, body: BotRegistryUpdate, req: Request, session: AdminSession, bot: Bot, store: StoreDep
+) -> Any:
+    _audit(store, session, req, "bot_registry_update", details=f"{'on' if body.enabled else 'off'} {entry_id}")
+    payload: dict[str, Any] = {"enabled": body.enabled}
+    if body.label is not None:
+        payload["label"] = body.label
+    return _call(bot, session, "PUT", f"/v1/registry/{entry_id}", json=payload, idempotency_action="registry-update")
+
+
+@router.delete("/registry/{entry_id}")
+def registry_delete(entry_id: str, req: Request, session: AdminSession, bot: Bot, store: StoreDep) -> Response:
+    _audit(store, session, req, "bot_registry_delete", details=entry_id)
+    _call(bot, session, "DELETE", f"/v1/registry/{entry_id}", idempotency_action="registry-delete")
+    return Response(status_code=204)
 
 
 @router.get("/alerts")

@@ -5528,6 +5528,136 @@ paths:
         '502':
           $ref: '#/components/responses/BotUnavailable'
 
+  /bot/cameras:
+    get:
+      tags: [Bot]
+      summary: Состояние камер (прокси GET /v1/cameras)
+      description: Локальные и облачные камеры с их состоянием.
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/registry:
+    get:
+      tags: [Bot]
+      summary: Реестр камер (прокси GET /v1/registry)
+      description: Что мониторится (enabled) и что предлагает автопоиск.
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+    post:
+      tags: [Bot]
+      summary: Добавить камеру в реестр вручную (прокси POST /v1/registry)
+      description: Доступно только роли admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotRegistryCreateRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/registry/discover:
+    post:
+      tags: [Bot]
+      summary: Автопоиск камер сейчас (прокси POST /v1/registry/discover)
+      description: >
+        Доступно только роли admin. В аудит панели пишется `bot_registry_discover`.
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
+  /bot/registry/{entry_id}:
+    parameters:
+      - name: entry_id
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [Bot]
+      summary: Включить/выключить запись реестра и задать метку (прокси PUT /v1/registry/{id})
+      description: >
+        Доступно только роли admin. В аудит панели пишется `bot_registry_update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotRegistryUpdateRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotObject'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+    delete:
+      tags: [Bot]
+      summary: Удалить запись реестра (прокси DELETE /v1/registry/{id})
+      description: >
+        Доступно только роли admin. В аудит панели пишется `bot_registry_delete`.
+      responses:
+        '204':
+          description: Удалено
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BotUnavailable'
+
   /bot/alerts:
     get:
       tags: [Bot]
@@ -5752,6 +5882,18 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    ValidationFailed:
+      description: Запрос не прошёл проверку полей (HTTP 400)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Запись не найдена (HTTP 404)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
     Unauthorized:
       description: Сессия отсутствует или недействительна (HTTP 401)
       headers:
@@ -5808,6 +5950,45 @@ components:
           minimum: 1
           maximum: 100
           description: Сколько удач подряд подтверждают возврат домофона
+    BotRegistryCreateRequest:
+      type: object
+      description: Ручное добавление камеры в реестр (прокси POST /v1/registry).
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [camera, cloud_camera]
+          description: Локальная камера (нужен host) или облачная (нужен devcode)
+        host:
+          type: string
+          maxLength: 253
+        devcode:
+          type: string
+          maxLength: 128
+        label:
+          type: string
+          maxLength: 200
+        site:
+          type: string
+          maxLength: 200
+        entrance:
+          type: string
+          maxLength: 200
+        enabled:
+          type: boolean
+          description: Сразу включить в мониторинг (по умолчанию да)
+    BotRegistryUpdateRequest:
+      type: object
+      description: Изменение записи реестра (прокси PUT /v1/registry/{id}).
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        label:
+          type: string
+          maxLength: 200
     PcRouterCreateRequest:
       type: object
       description: >

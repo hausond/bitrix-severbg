@@ -1563,6 +1563,7 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
 <nav>
   <button type="button" class="navb active" data-bv="boverview" onclick="bgo('boverview')">Обзор</button>
   <button type="button" class="navb" data-bv="bdomophones" onclick="bgo('bdomophones')">Домофоны</button>
+  <button type="button" class="navb" data-bv="bcameras" onclick="bgo('bcameras')">Камеры</button>
   <button type="button" class="navb" data-bv="balerts" onclick="bgo('balerts')">Оповещения</button>
 </nav>
 
@@ -1590,14 +1591,14 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <label class="mut"><input type="checkbox" id="botEnabled" onchange="botToggle(this)"> Оповещения в МАКС включены</label>
         <span class="sp"></span>
         <button class="sec sm" onclick="btnLoad(this,()=>botTest())"><svg class="i"><use href="#i-play"/></svg>Тестовое сообщение</button>
-        <button class="sec sm" onclick="btnLoad(this,()=>botCheck())"><svg class="i"><use href="#i-pulse"/></svg>Проверить домофоны</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>botCheck())"><svg class="i"><use href="#i-pulse"/></svg>Проверить устройства</button>
       </div>
       <div class="toolbar" style="margin-top:8px">
         <label class="mut">Порог «недоступен», мин: <input id="botDownMin" type="number" min="1" max="1440" value="20" style="width:80px"></label>
         <label class="mut">Порог «на связи»: <input id="botOk" type="number" min="1" max="100" value="2" style="width:70px"></label>
         <button class="sec sm" onclick="btnLoad(this,()=>botSaveThresholds())">Сохранить пороги</button>
       </div>
-      <div class="hint" data-no-collapse="1">Оповещения по умолчанию выключены. Включение — осознанное решение владельца: сообщения уйдут в чат МАКС при подтверждённом падении домофона.</div>
+      <div class="hint" data-no-collapse="1">Оповещения по умолчанию выключены. Включение — осознанное решение владельца: сообщения уйдут в чат МАКС при подтверждённом падении устройства (домофона или камеры).</div>
     </div>
   </section>
 
@@ -1613,6 +1614,39 @@ details.spoiler>.spoiler-body{padding:12px 16px 16px}
         <table>
           <thead><tr><th>Объект</th><th style="width:150px">Подъезд</th><th style="width:140px">IP</th><th style="width:110px">Состояние</th><th style="width:90px">Сбоев</th><th style="width:90px">Успехов</th><th>Ошибка</th></tr></thead>
           <tbody id="botDevRows"><tr><td colspan="7" class="empty">Загружаю...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-bcameras" class="view">
+    <div class="panel">
+      <h2 class="sec">Камеры</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>botLoadCameras())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="botCamInfo"></span>
+      </div>
+      <div class="tablebox" style="max-height:600px">
+        <table>
+          <thead><tr><th>Название</th><th style="width:120px">Вид</th><th style="width:140px">Адрес</th><th style="width:110px">Состояние</th><th style="width:90px">Сбоев</th><th style="width:90px">Успехов</th><th>Ошибка</th></tr></thead>
+          <tbody id="botCamRows"><tr><td colspan="7" class="empty">Загружаю...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel admin-only" style="margin-top:14px">
+      <h2 class="sec">Реестр камер</h2>
+      <div class="toolbar">
+        <button class="sec sm" onclick="btnLoad(this,()=>botRegistryDiscover())"><svg class="i"><use href="#i-pulse"/></svg>Найти камеры</button>
+        <button class="sec sm" onclick="btnLoad(this,()=>botLoadRegistry())"><svg class="i"><use href="#i-refresh"/></svg>Обновить</button>
+        <span class="sp"></span>
+        <span class="mut" id="botRegInfo"></span>
+      </div>
+      <div class="hint" data-no-collapse="1">Автопоиск только предлагает камеры; включите нужные — они начнут проверяться и оповещать.</div>
+      <div class="tablebox" style="max-height:600px;margin-top:8px">
+        <table>
+          <thead><tr><th>Название</th><th style="width:120px">Вид</th><th style="width:140px">Адрес</th><th style="width:100px">Источник</th><th style="width:110px">Состояние</th><th style="width:90px">Вкл.</th><th style="width:90px"></th></tr></thead>
+          <tbody id="botRegRows"><tr><td colspan="7" class="empty">Загружаю...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -3593,6 +3627,7 @@ function bgo(v){
   switchView('bot','bv',v);
   if(v==='boverview')botLoad();
   if(v==='bdomophones')botLoadDomophones();
+  if(v==='bcameras')botLoadCameras();
   if(v==='balerts')botLoadAlerts();
 }
 
@@ -3612,10 +3647,13 @@ function botRenderStatus(){
         :`<div class="row"><span class="mut">Подключение:</span><b>${s.configured?'настроено':'не задано'}</b></div>`},
     {t:'Оповещения', ok:alerts, body:`<div class="row"><span class="mut">Отправка в МАКС:</span><span class="badge ${alerts?'b-ok':'b-mut'}">${alerts?'включена':'выключена'}</span></div>
         <div class="row"><span class="mut">Чат задан:</span><span class="badge ${chatOk?'b-ok':'b-err'}">${chatOk?'да':'нет'}</span></div>`},
-    {t:'Проверка домофонов', ok:!!info.interval_seconds, body:`<div class="row"><span class="mut">Интервал, с:</span><b>${info.interval_seconds||'—'}</b></div>
+    {t:'Проверка устройств', ok:!!info.interval_seconds, body:`<div class="row"><span class="mut">Интервал, с:</span><b>${info.interval_seconds||'—'}</b></div>
         <div class="row"><span class="mut">Падение (молчит), мин:</span><b>${info.thresholds?Math.round((info.thresholds.down_after_seconds||0)/60):'—'}</b></div>
         <div class="row"><span class="mut">Возврат (проверок):</span><b>${(info.thresholds&&info.thresholds.confirm_ok)||'—'}</b></div>
-        <div class="row"><span class="mut">Домофонов:</span><b>${info.devices!=null?info.devices:'—'}</b></div>`},
+        <div class="row"><span class="mut">Домофонов:</span><b>${info.domophones!=null?info.domophones:'—'}</b></div>
+        <div class="row"><span class="mut">Камер:</span><b>${info.cameras!=null?info.cameras:'—'}</b></div>
+        <div class="row"><span class="mut">Облачных камер:</span><b>${info.cloud_cameras!=null?info.cloud_cameras:'—'}</b></div>
+        <div class="row"><span class="mut">Автопоиск камер:</span><b>${info.discovery?'включён':'выключен'}</b></div>`},
     {t:'Готовность (readyz)', ok:checks.length?checks.every(c=>c.ok):(!!ready.status), body:checks.length?checks.map(c=>`<div class="row"><span class="mut">${esc(c.name)}:</span>${botDot(c.ok,c.ok?'ок':'нет')}</div>`).join(''):'<div class="hint">нет данных</div>'}
   ];
   el.innerHTML='<div class="cards">'+cards.map(c=>`<div class="card"><h3>${botDot(c.ok,c.t)}</h3>${c.body}</div>`).join('')+'</div>';
@@ -3734,9 +3772,100 @@ async function botLoadAlerts(){
   tb.innerHTML=list.map(a=>{
     const kind=a.kind==='down'?'<span class="badge b-err">недоступен</span>':(a.kind==='up'?'<span class="badge b-ok">на связи</span>':esc(a.kind||''));
     const sent=a.sent?'<span class="badge b-ok">да</span>':'<span class="badge b-mut">нет</span>';
-    return `<tr><td class="num">${fmtBotTime(a.ts)}</td><td>${esc(a.site||'')}</td><td>${esc(a.entrance||'')}</td>
+    return `<tr><td class="num">${fmtBotTime(a.ts)}</td><td>${esc(botDeviceName(a))}</td><td>${esc(a.entrance||'')}</td>
       <td class="num">${esc(a.host||'')}</td><td>${kind}</td><td>${sent}</td></tr>`;
   }).join('');
+}
+
+/* botDeviceName — название устройства для журнала/списков: метка (label) или адрес/подъезд, плюс вид. */
+function botDeviceName(d){
+  const kind=d.device_kind||d.kind_device||'';
+  const label=d.label||(d.site||'')+(d.entrance?(' — '+d.entrance):'');
+  const kindLabel=kind==='cloud_camera'?'облачная камера':(kind==='camera'?'камера':(kind==='domophone'?'домофон':''));
+  if(label&&kindLabel)return label+' ('+kindLabel+')';
+  return label||kindLabel||d.id||'';
+}
+
+const BOT_CAM_STATE={up:['b-ok','доступна'],down:['b-err','недоступна'],unknown:['b-mut','неизвестно']};
+const BOT_CAM_KIND={camera:'камера',cloud_camera:'облачная'};
+
+/* botLoadCameras — состояние камер (локальных и облачных). */
+async function botLoadCameras(){
+  const tb=document.getElementById('botCamRows');
+  const info=document.getElementById('botCamInfo');
+  if(!tb)return;
+  let data;
+  try{ data=await j('/api/v1/bot/cameras'); }
+  catch(e){ tb.innerHTML='<tr><td colspan="7" class="empty">Недоступно</td></tr>'; if(info)info.textContent=String(e&&e.message||e); return; }
+  const list=(data&&data.devices)||[];
+  if(info)info.textContent='Всего: '+list.length;
+  if(!list.length){ tb.innerHTML='<tr><td colspan="7" class="empty">Камеры не подтверждены. Откройте «Реестр камер» и включите нужные.</td></tr>'; return; }
+  tb.innerHTML=list.map(d=>{
+    const m=BOT_CAM_STATE[d.state]||BOT_CAM_STATE.unknown;
+    const kind=BOT_CAM_KIND[d.kind]||esc(d.kind||'');
+    const addr=d.host||d.devcode||'';
+    return `<tr><td>${esc(d.label||'')}</td><td>${kind}</td><td class="num">${esc(addr)}</td>
+      <td><span class="badge ${m[0]}">${m[1]}</span></td><td class="num">${d.fail_count??''}</td><td class="num">${d.ok_count??''}</td>
+      <td class="mut">${esc(d.last_error||'')}</td></tr>`;
+  }).join('');
+  botLoadRegistry();
+}
+
+/* botLoadRegistry — реестр камер (подтверждение автопоиска). */
+async function botLoadRegistry(){
+  const tb=document.getElementById('botRegRows');
+  const info=document.getElementById('botRegInfo');
+  if(!tb)return;
+  let data;
+  try{ data=await j('/api/v1/bot/registry'); }
+  catch(e){ tb.innerHTML='<tr><td colspan="7" class="empty">Недоступно</td></tr>'; if(info)info.textContent=String(e&&e.message||e); return; }
+  const list=(data&&data.entries)||[];
+  const on=list.filter(e=>e.enabled).length;
+  if(info)info.textContent='Всего: '+list.length+', включено: '+on;
+  if(!list.length){ tb.innerHTML='<tr><td colspan="7" class="empty">Реестр пуст — нажмите «Найти камеры»</td></tr>'; return; }
+  tb.innerHTML=list.map(e=>{
+    const m=BOT_CAM_STATE[e.state]||BOT_CAM_STATE.unknown;
+    const kind=BOT_CAM_KIND[e.kind]||esc(e.kind||'');
+    const addr=e.host||e.devcode||'';
+    const src=e.source==='manual'?'вручную':'авто';
+    const on=e.enabled?'checked':'';
+    return `<tr><td>${esc(e.label||'')}</td><td>${kind}</td><td class="num">${esc(addr)}</td><td class="mut">${src}</td>
+      <td><span class="badge ${m[0]}">${m[1]}</span></td>
+      <td><input type="checkbox" ${on} onchange="botRegistryToggle(this,'${esc(e.id)}')"></td>
+      <td><button class="sec sm" onclick="botRegistryDelete('${esc(e.id)}')">Удалить</button></td></tr>`;
+  }).join('');
+}
+
+/* botRegistryDiscover — автопоиск камер (только админ). */
+async function botRegistryDiscover(){
+  try{
+    const res=await j('/api/v1/bot/registry/discover',{method:'POST'});
+    const failed=(res&&res.failed)||[];
+    alert('Автопоиск выполнен: найдено '+(res&&res.found!=null?res.found:'—')+', новых '+(res&&res.added!=null?res.added:'—')+
+      (failed.length?('.\nНе ответили: '+failed.join(', ')):''));
+  }catch(e){
+    alert('Ошибка автопоиска: '+String(e&&e.message||e));
+  }
+  botLoadRegistry();
+}
+
+/* botRegistryToggle — включить/выключить запись реестра (только админ). */
+async function botRegistryToggle(cb,id){
+  const enabled=!!cb.checked;
+  try{
+    await btnLoad(cb,()=>j('/api/v1/bot/registry/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}));
+  }catch(e){ cb.checked=!enabled; return; }
+  botLoadRegistry();
+  botLoadCameras();
+}
+
+/* botRegistryDelete — удалить запись реестра (только админ). */
+async function botRegistryDelete(id){
+  if(!confirm('Удалить запись реестра?'))return;
+  try{ await j('/api/v1/bot/registry/'+encodeURIComponent(id),{method:'DELETE'}); }
+  catch(e){ alert('Ошибка удаления: '+String(e&&e.message||e)); }
+  botLoadRegistry();
+  botLoadCameras();
 }
 
 function pgo(v){
