@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strings"
 
+	"bitrix-auto/services/max-gateway/internal/domain"
 	"bitrix-auto/services/max-gateway/internal/httpapi/gen"
 )
 
@@ -24,6 +26,14 @@ func (s *Server) GetReadyz(ctx context.Context, _ gen.GetReadyzRequestObject) (g
 	checks := []gen.DependencyCheck{
 		readinessCheck(gen.Db, s.o.Store.Ping(rctx), "база недоступна"),
 		readinessCheck(gen.Panel, s.o.Source.Ready(rctx), "источник списка панелей недоступен"),
+	}
+	if s.o.Discovery != nil {
+		if failed := s.o.Discovery.Ready(rctx); len(failed) > 0 {
+			detail := "источники камер недоступны: " + strings.Join(failed, ", ")
+			for _, name := range failed {
+				checks = append(checks, gen.DependencyCheck{Name: gen.DependencyCheckName(name), Ok: false, Detail: &detail})
+			}
+		}
 	}
 	if s.o.Sender != nil {
 		checks = append(checks, readinessCheck(gen.Max, s.o.Sender.Me(rctx), "MAX не отвечает или токен бота не принят"))
@@ -75,11 +85,27 @@ func (s *Server) GetInfo(ctx context.Context, _ gen.GetInfoRequestObject) (gen.G
 			ConfirmOk:        settings.ConfirmOK,
 		},
 		ChatIdSet: s.o.ChatID != 0,
+		Discovery: ptr(s.o.DiscoveryEnabled),
 	}
-	// Сколько панелей в последнем известном списке: по числу состояний в базе.
+	// Сколько устройств в последнем известном списке — по числу состояний в базе,
+	// с разбивкой по видам.
 	if statuses, err := s.o.Store.Statuses(ctx); err == nil {
 		n := len(statuses)
 		info.Devices = &n
+		var dom, cam, cloud int
+		for _, st := range statuses {
+			switch st.Device.Kind {
+			case domain.KindDomophone:
+				dom++
+			case domain.KindCamera:
+				cam++
+			case domain.KindCloudCamera:
+				cloud++
+			}
+		}
+		info.Domophones = &dom
+		info.Cameras = &cam
+		info.CloudCameras = &cloud
 	}
 	return ok(info)
 }

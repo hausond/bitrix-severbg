@@ -41,6 +41,14 @@ const (
 	EnvMaxBodyKB    = Prefix + "_MAX_BODY_KB"
 	EnvSendInterval = Prefix + "_SEND_INTERVAL"
 	EnvSendRetries  = Prefix + "_SEND_RETRIES"
+	// Источники камер для автопоиска (все — только чтение).
+	EnvDiscovery    = Prefix + "_DISCOVERY"
+	EnvRedlineURL   = Prefix + "_REDLINE_URL"
+	EnvRedlineToken = Prefix + "_REDLINE_TOKEN" // секрет
+	EnvPCAdminURL   = Prefix + "_PCADMIN_URL"
+	EnvPCAdminToken = Prefix + "_PCADMIN_TOKEN" // секрет
+	EnvIPEYEURL     = Prefix + "_IPEYE_URL"
+	EnvIPEYEToken   = Prefix + "_IPEYE_TOKEN" // секрет
 )
 
 // Значения по умолчанию.
@@ -52,6 +60,12 @@ const (
 	DefaultAPIURL = "https://platform-api2.max.ru"
 	// DefaultPanelURL — адрес панели управления (источник списка домофонов).
 	DefaultPanelURL = "http://127.0.0.1:8080"
+	// DefaultRedlineURL — адрес redline-gateway (локальные ANPR-камеры).
+	DefaultRedlineURL = "http://127.0.0.1:8086"
+	// DefaultPCAdminURL — адрес pc-admin (сетевые камеры за роутерами).
+	DefaultPCAdminURL = "http://127.0.0.1:8087"
+	// DefaultIPEYEURL — адрес ipeye-gateway (облачные камеры).
+	DefaultIPEYEURL = "http://127.0.0.1:8084"
 )
 
 // Config — настройки шлюза. Секреты — PanelToken, BotToken (не логировать);
@@ -71,6 +85,18 @@ type Config struct {
 	// используется вместо PanelURL).
 	PanelFile    string
 	PanelTimeout time.Duration
+	// Discovery — включать ли автопоиск камер (redline-gateway, pc-admin,
+	// ipeye-gateway). false — мониторятся только подтверждённые записи реестра.
+	Discovery bool
+	// Источники камер (пусто/token пусто — источник выключен).
+	RedlineURL   string
+	RedlineToken string
+	PCAdminURL   string
+	PCAdminToken string
+	IPEYEURL     string
+	IPEYEToken   string
+	// SourceTimeout — срок запроса к источникам камер.
+	SourceTimeout time.Duration
 	// BotToken/ChatID/APIURL/Timeout/ExtraCAFile — клиент MAX.
 	BotToken    string
 	ChatID      int64
@@ -105,6 +131,13 @@ func Load(getenv func(string) string) (Config, error) {
 		APIURL:        strings.TrimRight(orDefault(getenv(EnvAPIURL), DefaultAPIURL), "/"),
 		ExtraCAFile:   strings.TrimSpace(getenv(EnvExtraCA)),
 		AlertsEnabled: boolEnv(getenv, EnvAlerts, false),
+		Discovery:     boolEnv(getenv, EnvDiscovery, true),
+		RedlineURL:    strings.TrimRight(strings.TrimSpace(getenv(EnvRedlineURL)), "/"),
+		RedlineToken:  strings.TrimSpace(getenv(EnvRedlineToken)),
+		PCAdminURL:    strings.TrimRight(strings.TrimSpace(getenv(EnvPCAdminURL)), "/"),
+		PCAdminToken:  strings.TrimSpace(getenv(EnvPCAdminToken)),
+		IPEYEURL:      strings.TrimRight(strings.TrimSpace(getenv(EnvIPEYEURL)), "/"),
+		IPEYEToken:    strings.TrimSpace(getenv(EnvIPEYEToken)),
 	}
 	var err error
 	if c.Interval, err = durationEnv(getenv, EnvInterval, 60*time.Second); err != nil {
@@ -114,6 +147,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.PanelTimeout, err = durationEnv(getenv, EnvPanelTO, 15*time.Second); err != nil {
+		return Config{}, err
+	}
+	if c.SourceTimeout, err = durationEnv(getenv, EnvPanelTO, 15*time.Second); err != nil {
 		return Config{}, err
 	}
 	if c.MaxTimeout, err = durationEnv(getenv, EnvTimeout, 15*time.Second); err != nil {
@@ -158,6 +194,14 @@ func (c Config) validate() error {
 		return fmt.Errorf("%s: ожидается длительность больше 0", EnvCheckTO)
 	case c.PanelTimeout <= 0:
 		return fmt.Errorf("%s: ожидается длительность больше 0", EnvPanelTO)
+	case c.SourceTimeout <= 0:
+		return fmt.Errorf("%s: ожидается длительность больше 0", EnvPanelTO)
+	case c.RedlineURL != "" && !validURL(c.RedlineURL):
+		return fmt.Errorf("%s: ожидается http(s)://<хост>", EnvRedlineURL)
+	case c.PCAdminURL != "" && !validURL(c.PCAdminURL):
+		return fmt.Errorf("%s: ожидается http(s)://<хост>", EnvPCAdminURL)
+	case c.IPEYEURL != "" && !validURL(c.IPEYEURL):
+		return fmt.Errorf("%s: ожидается http(s)://<хост>", EnvIPEYEURL)
 	case c.MaxTimeout <= 0:
 		return fmt.Errorf("%s: ожидается длительность больше 0", EnvTimeout)
 	case c.DownAfter < domain.MinDownAfter || c.DownAfter > domain.MaxDownAfter:

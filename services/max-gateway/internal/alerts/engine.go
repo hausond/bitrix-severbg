@@ -1,5 +1,5 @@
-// Package alerts — движок мониторинга домофонов: цикл проверки, переходы
-// состояния и оповещения в MAX. Связывает источник панелей (panelsrc),
+// Package alerts — движок мониторинга устройств: цикл проверки, переходы
+// состояния и оповещения в MAX. Связывает источники (panelsrc, реестр камер),
 // проверку доступности (watch), состояние (store) и отправку (maxclient).
 package alerts
 
@@ -25,12 +25,25 @@ var ErrBusy = errors.New("цикл проверки уже идёт")
 
 // Метрики движка.
 const (
-	metricChecks    = "max_gw_checks_total"           // проверки панелей: результат (up, down)
+	metricChecks    = "max_gw_checks_total"           // проверки устройств: результат (up, down)
 	metricTransit   = "max_gw_transitions_total"      // переходы состояния: вид (down, up)
 	metricAlerts    = "max_gw_alerts_sent_total"      // отправленные оповещения: результат (ok, error)
 	metricCycle     = "max_gw_cycle_duration_seconds" // длительность цикла
 	metricCycleFail = "max_gw_cycle_errors_total"     // циклы с ошибкой
 )
+
+// Discovery — автопоиск камер: возвращает кандидатов и имена несработавших
+// источников. Реализация — camerasrc.Discoverer.
+type Discovery interface {
+	Discover(ctx context.Context) ([]domain.Device, []string)
+	Ready(ctx context.Context) []string
+}
+
+// CloudStates — источник состояний облачных камер за цикл (карта devcode → состояние).
+// Реализация — camerasrc.IPEYE.States.
+type CloudStates interface {
+	States(ctx context.Context) map[string]domain.CloudState
+}
 
 // Config — настройки движка.
 type Config struct {
@@ -46,13 +59,15 @@ type Config struct {
 
 // Engine — движок мониторинга и оповещений. Безопасен для горутин.
 type Engine struct {
-	cfg    Config
-	src    panelsrc.Source
-	check  watch.Checker
-	st     *store.Store
-	sender maxclient.Sender // nil — оповещения только в журнал
-	log    *slog.Logger
-	reg    *metrics.Registry
+	cfg       Config
+	src       panelsrc.Source
+	discovery Discovery   // может быть nil: автопоиск выключен
+	cloud     CloudStates // может быть nil: облачных камер нет
+	check     watch.Checker
+	st        *store.Store
+	sender    maxclient.Sender // nil — оповещения только в журнал
+	log       *slog.Logger
+	reg       *metrics.Registry
 
 	mu      sync.Mutex
 	running bool
@@ -61,13 +76,15 @@ type Engine struct {
 
 // Options — зависимости движка.
 type Options struct {
-	Config  Config
-	Source  panelsrc.Source
-	Checker watch.Checker
-	Store   *store.Store
-	Sender  maxclient.Sender // может быть nil
-	Logger  *slog.Logger
-	Metrics *metrics.Registry
+	Config    Config
+	Source    panelsrc.Source
+	Discovery Discovery   // может быть nil
+	Cloud     CloudStates // может быть nil
+	Checker   watch.Checker
+	Store     *store.Store
+	Sender    maxclient.Sender // может быть nil
+	Logger    *slog.Logger
+	Metrics   *metrics.Registry
 }
 
 // New создаёт движок.
@@ -80,8 +97,8 @@ func New(o Options) (*Engine, error) {
 	case o.Config.CheckTimeout <= 0:
 		return nil, errors.New("alerts: не задан срок проверки")
 	}
-	o.Metrics.Counter(metricChecks, "Проверки панелей домофонов по результату.", "result")
-	o.Metrics.Counter(metricTransit, "Подтверждённые переходы состояния панелей.", "kind")
+	o.Metrics.Counter(metricChecks, "Проверки устройств по результату.", "result")
+	o.Metrics.Counter(metricTransit, "Подтверждённые переходы состояния устройств.", "kind")
 	o.Metrics.Counter(metricAlerts, "Оповещения в MAX по результату отправки.", "result")
 	o.Metrics.Histogram(metricCycle, "Длительность цикла проверки.", metrics.DurationBuckets)
 	o.Metrics.Counter(metricCycleFail, "Циклы проверки, завершившиеся ошибкой.")
@@ -89,8 +106,8 @@ func New(o Options) (*Engine, error) {
 	if check == nil {
 		check = watch.TCPChecker
 	}
-	return &Engine{cfg: o.Config, src: o.Source, check: check, st: o.Store, sender: o.Sender,
-		log: o.Logger, reg: o.Metrics}, nil
+	return &Engine{cfg: o.Config, src: o.Source, discovery: o.Discovery, cloud: o.Cloud,
+		check: check, st: o.Store, sender: o.Sender, log: o.Logger, reg: o.Metrics}, nil
 }
 
 // Loop запускает фоновый цикл: сразу и далее каждые Interval. Возвращает при
@@ -105,13 +122,15 @@ func (e *Engine) Loop(ctx context.Context) error {
 		case <-t.C:
 		}
 		if _, err := e.Run(ctx); err != nil && !errors.Is(err, ErrBusy) {
-			e.log.Error("цикл проверки домофонов завершился ошибкой", "err", err.Error())
+			e.log.Error("цикл проверки завершился ошибкой", "err", err.Error())
 		}
 		t.Reset(e.cfg.Interval)
 	}
 }
 
-// Run выполняет один цикл. Занятый цикл — ErrBusy.
+// Run выполняет один цикл: обновляет реестр камер из автопоиска, собирает список
+// к мониторингу (домофоны + включённые камеры), проверяет их и рассылает переходы.
+// Занятый цикл — ErrBusy.
 func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 	if !e.acquire() {
 		return store.RunRecord{}, ErrBusy
@@ -129,10 +148,17 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 		th = domain.DefaultThresholds()
 	}
 
-	obs, err := watch.CheckAll(ctx, e.src, e.check, e.cfg.CheckTimeout, e.cfg.Concurrency)
+	devices, err := e.collect(ctx)
 	if err != nil {
 		return e.finish(ctx, run, err)
 	}
+
+	// Состояния облачных камер берём одним снимком на цикл.
+	var cloud map[string]domain.CloudState
+	if e.cloud != nil && hasCloud(devices) {
+		cloud = e.cloud.States(ctx)
+	}
+	obs := watch.CheckAll(ctx, devices, e.check, cloud, e.cfg.CheckTimeout, e.cfg.Concurrency)
 	run.Total = len(obs)
 
 	statuses, err := e.st.Statuses(ctx)
@@ -141,18 +167,16 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 	}
 	keep := make([]string, 0, len(obs))
 	for _, o := range obs {
-		keep = append(keep, o.Panel.ID)
+		keep = append(keep, o.Device.ID)
 	}
 
-	var (
-		events []domain.Event
-	)
+	var events []domain.Event
 	// Единое «сейчас» цикла: и updated_at состояния, и метка оповещений берутся из
 	// него, чтобы записи одного цикла не расходились по времени.
 	now := time.Now().UTC()
 	for _, o := range obs {
-		cur := statuses[o.Panel.ID]
-		cur.Panel = o.Panel
+		cur := statuses[o.Device.ID]
+		cur.Device = o.Device
 		next := domain.Advance(cur, o, th)
 		if err := e.st.SaveStatus(ctx, next.Status, now); err != nil {
 			return e.finish(ctx, run, err)
@@ -168,10 +192,10 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 			events = append(events, *next.Event)
 		}
 	}
-	// Панели, которых больше нет в источнике, убираем из состояния. Пустой список
-	// НЕ считается «все панели исчезли»: это почти всегда сбой чтения источника;
+	// Устройства, которых больше нет в источниках, убираем из состояния. Пустой
+	// список НЕ считается «все исчезли»: это почти всегда сбой чтения источника;
 	// очистка в этом случае стёрла бы счётчики подтверждения и следующее падение
-	// панели не дало бы оповещения.
+	// не дало бы оповещения.
 	if len(keep) > 0 {
 		if err := e.st.DropMissing(ctx, keep); err != nil {
 			return e.finish(ctx, run, err)
@@ -181,10 +205,11 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 	for _, ev := range events {
 		e.reg.Inc(metricTransit, string(ev.Kind))
 		sent := e.notify(ctx, ev, settings.Enabled)
-		rec := store.AlertRecord{TS: now, DeviceID: ev.Panel.ID, Site: ev.Panel.Site,
-			Entrance: ev.Panel.Entrance, Host: ev.Panel.Host, Kind: ev.Kind, Sent: sent}
+		rec := store.AlertRecord{TS: now, DeviceID: ev.Device.ID, DeviceKind: ev.Device.Kind,
+			Label: ev.Device.Label, Site: ev.Device.Site, Entrance: ev.Device.Entrance,
+			Host: ev.Device.Host, Kind: ev.Kind, Sent: sent}
 		if err := e.st.AddAlert(ctx, rec); err != nil {
-			e.log.Error("оповещение не записано в журнал", "err", err.Error(), "device", ev.Panel.ID)
+			e.log.Error("оповещение не записано в журнал", "err", err.Error(), "device", ev.Device.ID)
 		}
 		if sent {
 			run.Sent++
@@ -193,21 +218,57 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 	return e.finish(ctx, run, nil)
 }
 
+// collect собирает список устройств к мониторингу: домофоны из панели управления
+// плюс включённые записи реестра камер. Автопоиск (если включён) обновляет реестр
+// перед этим — только предлагает кандидатов, мониторятся подтверждённые.
+func (e *Engine) collect(ctx context.Context) ([]domain.Device, error) {
+	if e.discovery != nil {
+		found, failed := e.discovery.Discover(ctx)
+		if len(failed) > 0 {
+			e.log.Warn("часть источников камер не ответила", "sources", strings.Join(failed, ","))
+		}
+		if len(found) > 0 {
+			if err := e.st.UpsertDiscovered(ctx, found, time.Now().UTC()); err != nil {
+				e.log.Error("реестр камер не обновлён", "err", err.Error())
+			}
+		}
+	}
+	devices, err := e.src.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cams, err := e.st.EnabledDevices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(devices, cams...), nil
+}
+
+// hasCloud сообщает, есть ли среди устройств облачные камеры.
+func hasCloud(devices []domain.Device) bool {
+	for _, d := range devices {
+		if d.Kind == domain.KindCloudCamera {
+			return true
+		}
+	}
+	return false
+}
+
 // notify отправляет сообщение о переходе в MAX; возвращает true, если сообщение
 // ушло. Выключенные оповещения или отсутствие клиента — только журнал.
 func (e *Engine) notify(ctx context.Context, ev domain.Event, enabled bool) bool {
 	text := message(ev)
 	if !enabled || e.sender == nil || e.cfg.ChatID == 0 {
-		e.log.Info("оповещение (без отправки)", "kind", string(ev.Kind), "device", ev.Panel.ID, "text", text)
+		e.log.Info("оповещение (без отправки)", "kind", string(ev.Kind), "device", ev.Device.ID, "text", text)
 		return false
 	}
 	if _, err := e.sender.Send(ctx, e.cfg.ChatID, text); err != nil {
 		e.reg.Inc(metricAlerts, "error")
-		e.log.Error("оповещение не отправлено в MAX", "kind", string(ev.Kind), "device", ev.Panel.ID, "err", err.Error())
+		e.log.Error("оповещение не отправлено в MAX", "kind", string(ev.Kind), "device", ev.Device.ID, "err", err.Error())
 		return false
 	}
 	e.reg.Inc(metricAlerts, "ok")
-	e.log.Info("оповещение отправлено в MAX", "kind", string(ev.Kind), "device", ev.Panel.ID)
+	e.log.Info("оповещение отправлено в MAX", "kind", string(ev.Kind), "device", ev.Device.ID)
 	return true
 }
 
@@ -267,45 +328,43 @@ func (e *Engine) Running() bool {
 	return e.running
 }
 
-// message формирует текст оповещения (без ПДн: только адрес и подъезд панели).
+// message формирует текст оповещения (без ПДн: только адрес, подъезд и название).
 func message(ev domain.Event) string {
-	where := join(ev.Panel.Site, ev.Panel.Entrance)
+	addr := ev.Device.Address()
+	what := kindNoun(ev.Device.Kind)
 	switch ev.Kind {
 	case domain.EventDown:
-		return fmt.Sprintf("🔴 Домофон недоступен: %s (%s). Нет связи %s.",
-			where, ev.Panel.Host, round(ev.FailedFor))
+		return fmt.Sprintf("🔴 %s недоступен: %s. Нет связи %s.", what, addr, round(ev.FailedFor))
 	case domain.EventUp:
-		return fmt.Sprintf("🟢 Домофон на связи: %s (%s). Был недоступен %s.",
-			where, ev.Panel.Host, round(ev.DownFor))
+		return fmt.Sprintf("🟢 %s на связи: %s. Был недоступен %s.", what, addr, round(ev.DownFor))
 	}
-	return fmt.Sprintf("Домофон %s (%s): %s", where, ev.Panel.Host, ev.Kind)
+	return fmt.Sprintf("%s %s: %s", what, addr, ev.Kind)
 }
 
-func join(a, b string) string {
-	switch {
-	case a == "" && b == "":
-		return "панель"
-	case a == "":
-		return b
-	case b == "":
-		return a
+// kindNoun — существительное устройства для сообщения.
+func kindNoun(k domain.Kind) string {
+	switch k {
+	case domain.KindDomophone:
+		return "Домофон"
+	case domain.KindCloudCamera:
+		return "Облачная камера"
+	default:
+		return "Камера"
 	}
-	return a + " — " + b
 }
 
+// round округляет длительность до секунд/минут/часов для сообщения.
 func round(d time.Duration) string {
 	if d < time.Minute {
-		return "меньше минуты"
+		return fmt.Sprintf("%.0f сек", d.Seconds())
 	}
-	d = d.Round(time.Minute)
-	if h := d / time.Hour; h > 0 {
-		return fmt.Sprintf("%d ч %d мин", h, (d%time.Hour)/time.Minute)
+	if d < time.Hour {
+		return fmt.Sprintf("%d мин", int(d.Minutes()))
 	}
-	return fmt.Sprintf("%d мин", d/time.Minute)
-}
-
-// String без секретов — для журнала при старте.
-func (c Config) String() string {
-	return strings.TrimSpace(fmt.Sprintf("interval=%s check_timeout=%s chat_id_set=%t",
-		c.Interval, c.CheckTimeout, c.ChatID != 0))
+	h := int(d.Hours())
+	m := int(d.Minutes()) - h*60
+	if m == 0 {
+		return fmt.Sprintf("%d ч", h)
+	}
+	return fmt.Sprintf("%d ч %d мин", h, m)
 }

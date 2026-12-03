@@ -22,14 +22,14 @@ var fixedNow = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 
 const testChatID int64 = 123456789
 
-// fakeSource — подмена источника списка панелей.
+// fakeSource — подмена источника списка домофонов.
 type fakeSource struct {
-	panels []domain.Panel
+	panels []domain.Device
 	err    error
 }
 
-func (f *fakeSource) List(context.Context) ([]domain.Panel, error) { return f.panels, f.err }
-func (f *fakeSource) Ready(context.Context) error                  { return f.err }
+func (f *fakeSource) List(context.Context) ([]domain.Device, error) { return f.panels, f.err }
+func (f *fakeSource) Ready(context.Context) error                   { return f.err }
 
 // sentMsg — одно отправленное сообщение.
 type sentMsg struct {
@@ -63,9 +63,9 @@ func (s *fakeSender) messages() []sentMsg {
 }
 
 // checkerAlways возвращает один и тот же признак доступности (время фиксировано).
-func checkerAlways(online bool) func(context.Context, domain.Panel, time.Duration) domain.Observation {
-	return func(_ context.Context, p domain.Panel, _ time.Duration) domain.Observation {
-		o := domain.Observation{Panel: p, Online: online, At: fixedNow}
+func checkerAlways(online bool) func(context.Context, domain.Device, time.Duration) domain.Observation {
+	return func(_ context.Context, d domain.Device, _ time.Duration) domain.Observation {
+		o := domain.Observation{Device: d, Online: online, At: fixedNow, Known: true}
 		if !online {
 			o.Err = "нет связи"
 		}
@@ -82,12 +82,12 @@ type stepChecker struct {
 	on   func(i int) bool
 }
 
-func (c *stepChecker) check(_ context.Context, p domain.Panel, _ time.Duration) domain.Observation {
+func (c *stepChecker) check(_ context.Context, d domain.Device, _ time.Duration) domain.Observation {
 	c.mu.Lock()
 	i := c.call
 	c.call++
 	c.mu.Unlock()
-	o := domain.Observation{Panel: p, Online: c.on(i), At: fixedNow.Add(time.Duration(i) * c.step)}
+	o := domain.Observation{Device: d, Online: c.on(i), At: fixedNow.Add(time.Duration(i) * c.step), Known: true}
 	if !o.Online {
 		o.Err = "нет связи"
 	}
@@ -95,7 +95,7 @@ func (c *stepChecker) check(_ context.Context, p domain.Panel, _ time.Duration) 
 }
 
 // newEngine собирает движок с подменёнными зависимостями.
-func newEngine(t *testing.T, check func(context.Context, domain.Panel, time.Duration) domain.Observation,
+func newEngine(t *testing.T, check func(context.Context, domain.Device, time.Duration) domain.Observation,
 	src *fakeSource, sender *fakeSender, cfg Config) (*Engine, *store.Store, *metrics.Registry) {
 	t.Helper()
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"),
@@ -131,8 +131,8 @@ func newEngine(t *testing.T, check func(context.Context, domain.Panel, time.Dura
 
 // onePanel — источник с единственной панелью.
 func onePanel() *fakeSource {
-	return &fakeSource{panels: []domain.Panel{
-		{ID: "iw-10-0-0-5", Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"},
+	return &fakeSource{panels: []domain.Device{
+		{ID: "iw-10-0-0-5", Kind: domain.KindDomophone, Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"},
 	}}
 }
 
@@ -301,13 +301,13 @@ func TestRun_BusyAndSequential(t *testing.T) {
 	sender := &fakeSender{}
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
-	check := func(_ context.Context, p domain.Panel, _ time.Duration) domain.Observation {
+	check := func(_ context.Context, d domain.Device, _ time.Duration) domain.Observation {
 		select {
 		case entered <- struct{}{}:
 		default:
 		}
 		<-unblock
-		return domain.Observation{Panel: p, Online: true, At: fixedNow}
+		return domain.Observation{Device: d, Online: true, At: fixedNow, Known: true}
 	}
 	e, _, _ := newEngine(t, check, src, sender, Config{})
 
@@ -364,22 +364,122 @@ func TestLastAndRunning(t *testing.T) {
 	}
 }
 
-func TestMessage(t *testing.T) {
-	p := domain.Panel{ID: "iw-10-0-0-5", Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"}
+// Облачная камера: состояние берётся из карты облака, TCP не используется.
+func TestRun_CloudCameraFromStates(t *testing.T) {
+	src := &fakeSource{panels: []domain.Device{
+		{ID: "dom-1", Kind: domain.KindDomophone, Site: "МКД", Entrance: "подъезд 1", Host: "10.0.0.5"},
+	}}
+	sender := &fakeSender{}
+	reg := &fakeDiscovery{}
+	cloud := &fakeCloud{states: map[string]domain.CloudState{
+		"abc": {Online: false, Known: true, Err: "нет в сети"},
+	}}
+	// Домофон онлайн, облачная камера в облаке — но её надо подтвердить в реестре.
+	st := openStore(t)
+	_ = st.UpsertManual(context.Background(), store.RegistryEntry{
+		ID: "ipeye-abc", Kind: domain.KindCloudCamera, Label: "Камера 1", Devcode: "abc",
+		Enabled: true,
+	}, fixedNow)
+	// Серия неудач уже идёт дольше порога: падение подтверждается в первом же цикле.
+	_ = st.SaveStatus(context.Background(), domain.Status{
+		Device:    domain.Device{ID: "ipeye-abc", Kind: domain.KindCloudCamera, Label: "Камера 1", Devcode: "abc"},
+		State:     domain.StateUnknown,
+		DownSince: fixedNow.Add(-time.Hour),
+	}, fixedNow)
+	e, err := New(Options{
+		Config:    Config{Interval: time.Minute, CheckTimeout: time.Second, ChatID: testChatID},
+		Source:    src,
+		Discovery: reg,
+		Cloud:     cloud,
+		Checker:   checkerAlways(true),
+		Store:     st,
+		Sender:    sender,
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Metrics:   metrics.New(),
+	})
+	if err != nil {
+		t.Fatalf("alerts.New: %v", err)
+	}
 
-	down := message(domain.Event{Kind: domain.EventDown, Panel: p, FailedFor: 25 * time.Minute})
-	if !strings.Contains(down, "10.0.0.5") || !strings.Contains(down, "недоступен") {
+	for i := 0; i < 2; i++ {
+		if _, err := e.Run(context.Background()); err != nil {
+			t.Fatalf("Run %d: %v", i+1, err)
+		}
+	}
+	alerts, err := st.Alerts(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Kind != domain.EventDown || alerts[0].DeviceKind != domain.KindCloudCamera {
+		t.Fatalf("ожидалось падение облачной камеры, получено %+v", alerts)
+	}
+	if cloud.calls == 0 {
+		t.Error("снимок облака не запрошен")
+	}
+}
+
+// fakeDiscovery — подмена автопоиска камер.
+type fakeDiscovery struct {
+	devices []domain.Device
+	failed  []string
+}
+
+func (f *fakeDiscovery) Discover(context.Context) ([]domain.Device, []string) {
+	return f.devices, f.failed
+}
+
+func (f *fakeDiscovery) Ready(context.Context) []string { return nil }
+
+// fakeCloud — подмена снапшота облака.
+type fakeCloud struct {
+	states map[string]domain.CloudState
+	calls  int
+}
+
+func (f *fakeCloud) States(context.Context) map[string]domain.CloudState {
+	f.calls++
+	return f.states
+}
+
+func openStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"),
+		func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func TestMessage(t *testing.T) {
+	p := domain.Device{ID: "iw-10-0-0-5", Kind: domain.KindDomophone, Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"}
+
+	down := message(domain.Event{Kind: domain.EventDown, Device: p, FailedFor: 25 * time.Minute})
+	if !strings.Contains(down, "10.0.0.5") || !strings.Contains(down, "недоступен") || !strings.Contains(down, "Домофон") {
 		t.Errorf("сообщение о падении: %q", down)
 	}
 	if !strings.Contains(down, "25 мин") {
 		t.Errorf("длительность молчания в сообщении о падении: %q", down)
 	}
 
-	up := message(domain.Event{Kind: domain.EventUp, Panel: p, DownFor: 90 * time.Minute})
+	up := message(domain.Event{Kind: domain.EventUp, Device: p, DownFor: 90 * time.Minute})
 	if !strings.Contains(up, "10.0.0.5") || !strings.Contains(up, "на связи") {
 		t.Errorf("сообщение о возврате: %q", up)
 	}
 	if !strings.Contains(up, "1 ч 30 мин") {
 		t.Errorf("длительность недоступности: %q", up)
+	}
+
+	cam := domain.Device{ID: "cam-1", Kind: domain.KindCamera, Label: "Cam2", Host: "11.100.81.2"}
+	cd := message(domain.Event{Kind: domain.EventDown, Device: cam, FailedFor: 5 * time.Minute})
+	if !strings.Contains(cd, "Камера") || !strings.Contains(cd, "Cam2") {
+		t.Errorf("сообщение о камере: %q", cd)
+	}
+
+	cloud := domain.Device{ID: "ipeye-1", Kind: domain.KindCloudCamera, Label: "Камера паркинг"}
+	cup := message(domain.Event{Kind: domain.EventDown, Device: cloud, FailedFor: 5 * time.Minute})
+	if !strings.Contains(cup, "Облачная камера") || !strings.Contains(cup, "Камера паркинг") {
+		t.Errorf("сообщение об облачной камере: %q", cup)
 	}
 }

@@ -1,60 +1,130 @@
-// Package domain — типы предметной области шлюза: состояние панели,
-// пороги подтверждения и «чистая» логика переходов (без ввода-вывода).
+// Package domain — типы предметной области шлюза: наблюдаемое устройство
+// (панель домофона, локальная камера, облачная камера), пороги подтверждения
+// и «чистая» логика переходов (без ввода-вывода).
 package domain
 
 import "time"
 
-// State — состояние панели домофона.
+// State — состояние устройства.
 type State string
 
-// Состояния панели.
+// Состояния устройства.
 const (
 	// StateUnknown — состояние ещё не определено (первый цикл после старта).
 	StateUnknown State = "unknown"
-	// StateUp — панель отвечает на TCP-подключение.
+	// StateUp — устройство отвечает.
 	StateUp State = "up"
-	// StateDown — панель не отвечает дольше порога DownAfter.
+	// StateDown — устройство не отвечает дольше порога DownAfter.
 	StateDown State = "down"
 )
 
-// Пороги подтверждения по умолчанию: падение — 20 минут без ответа,
-// возврат — 2 удачные проверки подряд.
+// Kind — вид наблюдаемого устройства.
+type Kind string
+
+// Виды устройств.
 const (
-	// DefaultDownAfter — сколько панель должна молчать, чтобы это считалось
+	// KindDomophone — панель домофона Beward (проверка TCP :80).
+	KindDomophone Kind = "domophone"
+	// KindCamera — локальная сетевая камера (проверка TCP :80).
+	KindCamera Kind = "camera"
+	// KindCloudCamera — облачная камера (IPEYE): в сети её может не быть,
+	// состояние берётся из облака (online), а не TCP-подключением.
+	KindCloudCamera Kind = "cloud_camera"
+)
+
+// ValidKind сообщает, что вид устройства поддерживается.
+func ValidKind(k Kind) bool {
+	switch k {
+	case KindDomophone, KindCamera, KindCloudCamera:
+		return true
+	}
+	return false
+}
+
+// Пороги подтверждения по умолчанию: падение — 20 минут без ответа,
+// возврат — 2 успешные проверки подряд.
+const (
+	// DefaultDownAfter — сколько устройство должно молчать, чтобы это считалось
 	// падением. Именно время (а не число проверок), чтобы порог не зависел от
 	// интервала опроса.
 	DefaultDownAfter = 20 * time.Minute
 	// DefaultConfirmOK — сколько удачных проверок подряд подтверждают возврат.
 	DefaultConfirmOK = 2
-	// Границы порога «недоступна» и порога «на связи».
+	// Границы порога «недоступно» и порога «на связи».
 	MinDownAfter = time.Minute
 	MaxDownAfter = 24 * time.Hour
 	MinConfirm   = 1
 	MaxConfirm   = 100
 )
 
-// Panel — панель домофона, как её отдаёт источник (панель управления).
-type Panel struct {
+// Device — наблюдаемое устройство. Для домофонов и локальных камер важен Host
+// (TCP-проверка); для облачных камер — Devcode (состояние спрашивают у облака).
+type Device struct {
 	ID       string
+	Kind     Kind
+	Label    string
 	Site     string
 	Entrance string
 	Host     string
+	Devcode  string
 }
 
-// Observation — итог одной проверки панели.
+// Name — человекочитаемое имя устройства для сообщений и панели. ПДн нет:
+// только адресные поля (площадка, подъезд, название) и адрес.
+func (d Device) Name() string {
+	switch {
+	case d.Label != "":
+		return d.Label
+	case d.Site != "" && d.Entrance != "":
+		return d.Site + " — " + d.Entrance
+	case d.Site != "":
+		return d.Site
+	case d.Entrance != "":
+		return d.Entrance
+	case d.Host != "":
+		return d.Host
+	}
+	return d.ID
+}
+
+// Address — адрес устройства для сообщения: IP (если есть) либо имя.
+func (d Device) Address() string {
+	if d.Host != "" {
+		if d.Label != "" {
+			return d.Name() + " (" + d.Host + ")"
+		}
+		return d.Host
+	}
+	return d.Name()
+}
+
+// Observation — итог одной проверки устройства.
 type Observation struct {
-	Panel Panel
-	// Online — панель ответила на TCP-подключение.
+	Device Device
+	// Online — устройство ответило (TCP для домофонов/камер, online для облачных).
 	Online bool
+	// Known — проверку удалось выполнить. false — проверить не удалось (нет
+	// данных облака и т.п.): состояние устройства не меняется, событий нет.
+	Known bool
 	// Err — текст ошибки проверки (без ПДн), пустая строка при успехе.
 	Err string
 	// At — время проверки.
 	At time.Time
 }
 
-// Status — состояние панели в базе шлюза.
+// CloudState — состояние облачной камеры (из снимка облака). Known=false —
+// камеры нет в снимке: состояние не меняется, чтобы сбой чтения облака не давал
+// ложных тревог.
+type CloudState struct {
+	Online bool
+	Known  bool
+	// Err — причина недоступности (без ПДн), пустая строка при успехе.
+	Err string
+}
+
+// Status — состояние устройства в базе шлюза.
 type Status struct {
-	Panel    Panel
+	Device   Device
 	State    State
 	Fail     int
 	OK       int
@@ -69,7 +139,7 @@ type Status struct {
 
 // Thresholds — пороги подтверждения переходов.
 type Thresholds struct {
-	// DownAfter — сколько панель молчит, чтобы подтвердить «недоступна».
+	// DownAfter — сколько устройство молчит, чтобы подтвердить «недоступно».
 	DownAfter time.Duration
 	// ConfirmOK — сколько удач подряд подтверждают возврат в строй.
 	ConfirmOK int
@@ -91,27 +161,27 @@ type EventKind string
 
 // События перехода состояния.
 const (
-	// EventDown — панель подтверждённо перестала отвечать.
+	// EventDown — устройство подтверждённо перестало отвечать.
 	EventDown EventKind = "down"
-	// EventUp — панель подтверждённо вернулась в строй.
+	// EventUp — устройство подтверждённо вернулось в строй.
 	EventUp EventKind = "up"
 )
 
 // Event — подтверждённый переход состояния, подлежащий оповещению.
 type Event struct {
-	Kind  EventKind
-	Panel Panel
+	Kind   EventKind
+	Device Device
 	// Since — с какого момента состояние держится (для «был недоступен N»).
 	Since time.Time
-	// DownFor — сколько панель уже недоступна на момент события (для EventUp —
+	// DownFor — сколько устройство уже недоступно на момент события (для EventUp —
 	// всё время простоя, для EventDown — момент срабатывания порога).
 	DownFor time.Duration
-	// FailedFor — сколько панель молчит на момент срабатывания (EventDown).
+	// FailedFor — сколько устройство молчит на момент срабатывания (EventDown).
 	FailedFor time.Duration
 }
 
-// Next — результат одного шага логики: новое состояние панели и событие (если
-// переход подтверждён). Чистая функция: ничего не читает и не пишет.
+// Next — результат одного шага логики: новое состояние устройства и событие
+// (если переход подтверждён). Чистая функция: ничего не читает и не пишет.
 type Next struct {
 	Status  Status
 	Event   *Event
@@ -119,12 +189,17 @@ type Next struct {
 }
 
 // Advance применяет наблюдение к текущему состоянию и пороги: падение
-// подтверждается, когда панель молчит непрерывно не меньше DownAfter, возврат —
-// после ConfirmOK удач подряд. Пока порог не достигнут, состояние не меняется
-// (дребезг не порождает событий). Первый цикл (StateUnknown) событий не даёт.
+// подтверждается, когда устройство молчит непрерывно не меньше DownAfter,
+// возврат — после ConfirmOK удач подряд. Пока порог не достигнут, состояние не
+// меняется (дребезг не порождает событий). Первый цикл (StateUnknown) событий не
+// даёт. Наблюдение с Known=false игнорируется (состояние не меняется).
 func Advance(cur Status, obs Observation, th Thresholds) Next {
 	st := cur
-	st.Panel = obs.Panel
+	st.Device = obs.Device
+	if !obs.Known {
+		// Проверку выполнить не удалось: состояние и счётчики не трогаем.
+		return Next{Status: st}
+	}
 	st.LastErr = ""
 	if obs.Online {
 		st.OK++
@@ -150,7 +225,7 @@ func Advance(cur Status, obs Observation, th Thresholds) Next {
 		next.Changed = true
 		// Первичное появление (из unknown) — не событие «вернулся».
 		if from == StateDown {
-			next.Event = &Event{Kind: EventUp, Panel: obs.Panel, DownFor: obs.At.Sub(cur.Changed)}
+			next.Event = &Event{Kind: EventUp, Device: obs.Device, DownFor: obs.At.Sub(cur.Changed)}
 		}
 	case !obs.Online && st.State != StateDown && !st.DownSince.IsZero() &&
 		obs.At.Sub(st.DownSince) >= th.DownAfter:
@@ -158,7 +233,7 @@ func Advance(cur Status, obs Observation, th Thresholds) Next {
 		st.Changed = obs.At
 		next.Status = st
 		next.Changed = true
-		next.Event = &Event{Kind: EventDown, Panel: obs.Panel, Since: st.DownSince,
+		next.Event = &Event{Kind: EventDown, Device: obs.Device, Since: st.DownSince,
 			FailedFor: obs.At.Sub(st.DownSince)}
 	}
 	return next

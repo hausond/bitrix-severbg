@@ -9,12 +9,12 @@ import (
 
 var t0 = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 
-func panel(id string) Panel {
-	return Panel{ID: id, Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"}
+func panel(id string) Device {
+	return Device{ID: id, Kind: KindDomophone, Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"}
 }
 
-func obs(p Panel, online bool, at time.Time) Observation {
-	o := Observation{Panel: p, Online: online, At: at}
+func obs(d Device, online bool, at time.Time) Observation {
+	o := Observation{Device: d, Online: online, At: at, Known: true}
 	if !online {
 		o.Err = "нет связи"
 	}

@@ -1,14 +1,18 @@
 openapi: 3.1.0
 info:
   title: max-gateway
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    Шлюз мониторинга домофонов (панелей Beward) и оповещений в мессенджер MAX.
+    Шлюз мониторинга устройств (панели домофонов Beward, локальные сетевые камеры,
+    облачные камеры IPEYE) и оповещений в мессенджер MAX.
 
-    Сервис периодически проверяет доступность панелей домофонов (TCP-подключение к :80),
-    определяет переходы «доступна → недоступна» и «недоступна → доступна» с подтверждением
-    по порогу неудач/успехов подряд и отправляет уведомления ботом MAX в групповой чат
-    (одно сообщение на панель). Список панелей берётся из панели управления по REST.
+    Сервис периодически проверяет доступность устройств и определяет переходы
+    «доступно → недоступно» и «недоступно → доступно» с подтверждением по времени
+    падения и числу успехов подряд, затем отправляет уведомления ботом MAX в
+    групповой чат (одно сообщение на устройство). Локальные устройства (домофоны и
+    камеры) проверяются TCP-подключением к :80; облачные камеры — статусом online
+    из облака IPEYE. Список домофонов берётся из панели управления, камеры —
+    автопоиском из redline-gateway, pc-admin и ipeye-gateway и подтверждаются в реестре.
 
     Доменные данные — только адреса и подъезды панелей, персональных данных нет.
     Отправка в MAX выключена по умолчанию (MAX_GW_ALERTS_ENABLED=false).
@@ -21,7 +25,9 @@ tags:
   - name: service
     description: Служебные эндпоинты
   - name: monitoring
-    description: Состояние домофонов и циклы проверки
+    description: Состояние устройств и циклы проверки
+  - name: registry
+    description: Реестр камер (что мониторится)
   - name: alerts
     description: Оповещения в MAX
 
@@ -44,7 +50,7 @@ paths:
       tags: [service]
       operationId: getReadyz
       summary: Готовность к работе (readiness)
-      description: Проверяет локальную базу, источник списка панелей и (при включённых оповещениях) настройки клиента MAX.
+      description: Проверяет локальную базу, источник списка панелей, источники камер и (при включённых оповещениях) настройки клиента MAX.
       security: []
       responses:
         "200":
@@ -86,20 +92,140 @@ paths:
                 $ref: "#/components/schemas/Info"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /v1/devices:
+    get:
+      tags: [monitoring]
+      operationId: listDevices
+      summary: Текущее состояние всех устройств
+      responses:
+        "200":
+          description: Список устройств
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /v1/domophones:
     get:
       tags: [monitoring]
       operationId: listDomophones
-      summary: Текущее состояние всех панелей
+      summary: Текущее состояние всех панелей домофонов
       responses:
         "200":
           description: Список панелей
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DomophoneList"
+                $ref: "#/components/schemas/DeviceList"
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /v1/cameras:
+    get:
+      tags: [monitoring]
+      operationId: listCameras
+      summary: Текущее состояние всех камер (локальных и облачных)
+      responses:
+        "200":
+          description: Список камер
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/registry:
+    get:
+      tags: [registry]
+      operationId: listRegistry
+      summary: Реестр камер
+      description: "Записи реестра камер: подтверждённые (enabled) мониторятся, найденные автоматически ждут подтверждения."
+      responses:
+        "200":
+          description: Записи реестра
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistryList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [registry]
+      operationId: createRegistryEntry
+      summary: Добавить камеру в реестр вручную
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistryCreate"
+      responses:
+        "200":
+          description: Запись реестра
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistryEntry"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/registry/discover:
+    post:
+      tags: [registry]
+      operationId: discoverRegistry
+      summary: Выполнить автопоиск камер сейчас
+      description: Опрашивает redline-gateway, pc-admin и ipeye-gateway и вносит найденное в реестр (новые — выключенными). Возвращает число найденных и имена несработавших источников.
+      responses:
+        "200":
+          description: Итог автопоиска
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiscoverResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/registry/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [registry]
+      operationId: updateRegistryEntry
+      summary: Включить/выключить запись реестра и задать метку
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistryUpdate"
+      responses:
+        "200":
+          description: Запись реестра
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistryEntry"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [registry]
+      operationId: deleteRegistryEntry
+      summary: Удалить запись реестра
+      responses:
+        "204":
+          description: Удалено
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /v1/checks:
     post:
       tags: [monitoring]
@@ -244,6 +370,12 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Запись не найдена
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     UpstreamUnavailable:
       description: Внешняя система недоступна
       content:
@@ -276,7 +408,7 @@ components:
       properties:
         name:
           type: string
-          enum: [db, panel, max]
+          enum: [db, panel, redline, pcadmin, ipeye, max]
         ok:
           type: boolean
         detail:
@@ -299,7 +431,19 @@ components:
           type: boolean
         devices:
           type: integer
-          description: Сколько панелей в последнем известном списке.
+          description: Сколько устройств в последнем известном списке.
+        discovery:
+          type: boolean
+          description: Включён ли автопоиск камер.
+        domophones:
+          type: integer
+          description: Сколько домофонов в реестре/состоянии.
+        cameras:
+          type: integer
+          description: Сколько локальных камер.
+        cloud_cameras:
+          type: integer
+          description: Сколько облачных камер.
     Thresholds:
       type: object
       required: [down_after_seconds, confirm_ok]
@@ -308,23 +452,30 @@ components:
           type: integer
           minimum: 60
           maximum: 86400
-          description: Сколько секунд панель должна молчать, чтобы считаться недоступной (порог по времени, не по числу проверок).
+          description: Сколько секунд устройство должно молчать, чтобы считаться недоступным (порог по времени, не по числу проверок).
         confirm_ok:
           type: integer
           minimum: 1
           maximum: 100
-          description: Сколько удачных проверок подряд подтверждают возврат панели.
-    Domophone:
+          description: Сколько удачных проверок подряд подтверждают возврат устройства.
+    Device:
       type: object
-      required: [id, site, entrance, host, state, fail_count, ok_count]
+      required: [id, kind, state, fail_count, ok_count]
       properties:
         id:
+          type: string
+        kind:
+          type: string
+          enum: [domophone, camera, cloud_camera]
+        label:
           type: string
         site:
           type: string
         entrance:
           type: string
         host:
+          type: string
+        devcode:
           type: string
         state:
           type: string
@@ -341,14 +492,96 @@ components:
         last_ok_at:
           type: string
           format: date-time
-    DomophoneList:
+    DeviceList:
       type: object
-      required: [domophones]
+      required: [devices]
       properties:
-        domophones:
+        devices:
           type: array
           items:
-            $ref: "#/components/schemas/Domophone"
+            $ref: "#/components/schemas/Device"
+    RegistryEntry:
+      type: object
+      required: [id, kind, label, source, enabled]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [camera, cloud_camera]
+        label:
+          type: string
+        host:
+          type: string
+        devcode:
+          type: string
+        site:
+          type: string
+        entrance:
+          type: string
+        source:
+          type: string
+          enum: [auto, manual]
+        enabled:
+          type: boolean
+        seen_at:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [unknown, up, down]
+    RegistryList:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegistryEntry"
+    RegistryCreate:
+      type: object
+      required: [kind, host]
+      properties:
+        kind:
+          type: string
+          enum: [camera, cloud_camera]
+        host:
+          type: string
+          description: IP локальной камеры (для camera).
+        devcode:
+          type: string
+          description: devcode облачной камеры (для cloud_camera).
+        label:
+          type: string
+        site:
+          type: string
+        entrance:
+          type: string
+        enabled:
+          type: boolean
+    RegistryUpdate:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        label:
+          type: string
+    DiscoverResult:
+      type: object
+      required: [found, failed]
+      properties:
+        found:
+          type: integer
+          description: Сколько камер найдено (всего у источников).
+        added:
+          type: integer
+          description: Сколько новых записей добавлено в реестр.
+        failed:
+          type: array
+          items:
+            type: string
+          description: Имена несработавших источников (redline, pcadmin, ipeye).
     CycleResult:
       type: object
       properties:
@@ -404,6 +637,11 @@ components:
           type: string
           format: date-time
         device_id:
+          type: string
+        device_kind:
+          type: string
+          enum: [domophone, camera, cloud_camera]
+        label:
           type: string
         site:
           type: string

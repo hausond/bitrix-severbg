@@ -1,5 +1,9 @@
-// Package watch проверяет доступность панелей домофонов по TCP и превращает
-// наблюдения в переходы состояния через движок оповещений.
+// Package watch проверяет доступность устройств и превращает наблюдения в
+// переходы состояния через движок оповещений.
+//
+// Проверка зависит от вида устройства: домофоны и локальные камеры проверяются
+// TCP-подключением к :80 (как «пинг»), облачные камеры — статусом online из
+// облака IPEYE (в сети их может не быть; снимок облака читается один раз за цикл).
 package watch
 
 import (
@@ -9,18 +13,22 @@ import (
 	"time"
 
 	"bitrix-auto/services/max-gateway/internal/domain"
-	"bitrix-auto/services/max-gateway/internal/panelsrc"
 )
 
-// Checker — проверка одной панели. Отдельный тип, чтобы подменять в тестах.
-type Checker func(ctx context.Context, p domain.Panel, timeout time.Duration) domain.Observation
+// Checker — проверка одного устройства. Отдельный тип, чтобы подменять в тестах.
+type Checker func(ctx context.Context, d domain.Device, timeout time.Duration) domain.Observation
 
-// TCPChecker проверяет панель TCP-подключением к порту 80 (как «пинг»).
-// В контейнере ICMP недоступен, а TCP :80 у панели Beward всегда открыт.
-func TCPChecker(ctx context.Context, p domain.Panel, timeout time.Duration) domain.Observation {
-	obs := domain.Observation{Panel: p, At: time.Now().UTC()}
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(p.Host, "80"))
+// TCPChecker проверяет устройство TCP-подключением к порту 80 (как «пинг»).
+// В контейнере ICMP недоступен, а TCP :80 у панели Beward и у камер открыт.
+func TCPChecker(ctx context.Context, d domain.Device, timeout time.Duration) domain.Observation {
+	obs := domain.Observation{Device: d, At: time.Now().UTC(), Known: true}
+	if d.Host == "" {
+		// Нет адреса — проверить нечего: состояние не трогаем.
+		obs.Known = false
+		return obs
+	}
+	dial := net.Dialer{Timeout: timeout}
+	conn, err := dial.DialContext(ctx, "tcp", net.JoinHostPort(d.Host, "80"))
 	if err != nil {
 		obs.Err = "нет связи"
 		return obs
@@ -30,28 +38,42 @@ func TCPChecker(ctx context.Context, p domain.Panel, timeout time.Duration) doma
 	return obs
 }
 
-// CheckAll проверяет все панели параллельно и возвращает наблюдения в порядке
-// входного списка (чтобы результат был детерминированным).
-func CheckAll(ctx context.Context, src panelsrc.Source, check Checker, timeout time.Duration, concurrency int) ([]domain.Observation, error) {
-	panels, err := src.List(ctx)
-	if err != nil {
-		return nil, err
-	}
+// CheckAll проверяет устройства параллельно и возвращает наблюдения в порядке
+// входного списка (чтобы результат был детерминированным). Облачные камеры не
+// пингуются: их состояние берётся из cloud (карта devcode → состояние).
+func CheckAll(ctx context.Context, devices []domain.Device, checker Checker,
+	cloud map[string]domain.CloudState, timeout time.Duration, concurrency int) []domain.Observation {
 	if concurrency <= 0 {
 		concurrency = 8
 	}
-	obs := make([]domain.Observation, len(panels))
+	obs := make([]domain.Observation, len(devices))
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
-	for i, p := range panels {
+	for i, d := range devices {
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(i int, p domain.Panel) {
+		go func(i int, d domain.Device) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			obs[i] = check(ctx, p, timeout)
-		}(i, p)
+			obs[i] = checkOne(ctx, d, checker, cloud, timeout)
+		}(i, d)
 	}
 	wg.Wait()
-	return obs, nil
+	return obs
+}
+
+// checkOne выбирает проверку по виду устройства.
+func checkOne(ctx context.Context, d domain.Device, checker Checker,
+	cloud map[string]domain.CloudState, timeout time.Duration) domain.Observation {
+	if d.Kind == domain.KindCloudCamera {
+		st, ok := cloud[d.Devcode]
+		if !ok {
+			return domain.Observation{Device: d, At: time.Now().UTC(), Known: false}
+		}
+		return domain.Observation{Device: d, At: time.Now().UTC(), Online: st.Online, Err: st.Err, Known: st.Known}
+	}
+	if checker == nil {
+		checker = TCPChecker
+	}
+	return checker(ctx, d, timeout)
 }

@@ -11,6 +11,7 @@ import (
 
 	"bitrix-auto/libs/go/bearer"
 	"bitrix-auto/services/max-gateway/internal/alerts"
+	"bitrix-auto/services/max-gateway/internal/camerasrc"
 	"bitrix-auto/services/max-gateway/internal/config"
 	"bitrix-auto/services/max-gateway/internal/httpapi"
 	"bitrix-auto/services/max-gateway/internal/maxclient"
@@ -49,6 +50,21 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	src, err := newSource(cfg)
 	if err != nil {
 		return err
+	}
+	// Автопоиск камер и снимок облака (для облачных камер). Выключенный источник
+	// даёт nil — движок и /readyz его не проверяют.
+	discovery, cloud := newDiscovery(cfg)
+	// Типизированный nil-указатель в интерфейсном поле не равен nil: передаём
+	// источник только когда он действительно настроен.
+	var discoveryIf alerts.Discovery
+	var handlerDiscovery httpapi.Discoverer
+	var cloudIf alerts.CloudStates
+	if discovery != nil {
+		discoveryIf = discovery
+		handlerDiscovery = discovery
+	}
+	if cloud != nil {
+		cloudIf = cloud
 	}
 
 	// Клиент MAX нужен только для оповещений и /readyz. Токена нет — движок
@@ -96,12 +112,14 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 			ChatID:       cfg.ChatID,
 			Defaults:     defaults,
 		},
-		Source:  src,
-		Checker: nil, // watch.TCPChecker по умолчанию
-		Store:   st,
-		Sender:  engineSnd,
-		Logger:  log,
-		Metrics: reg,
+		Source:    src,
+		Discovery: discoveryIf,
+		Cloud:     cloudIf,
+		Checker:   nil, // watch.TCPChecker по умолчанию
+		Store:     st,
+		Sender:    engineSnd,
+		Logger:    log,
+		Metrics:   reg,
 	})
 	if err != nil {
 		return err
@@ -113,19 +131,21 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 	}()
 
 	handler, err := httpapi.NewHandler(httpapi.Options{
-		Engine:       engine,
-		Source:       src,
-		Store:        st,
-		Sender:       apiSender(client),
-		Auth:         auth,
-		Metrics:      reg,
-		Logger:       log,
-		Interval:     cfg.Interval,
-		Defaults:     defaults,
-		ChatID:       cfg.ChatID,
-		Version:      version,
-		MaxBodyBytes: cfg.MaxBodyBytes,
-		ReadyTimeout: readyTimeout,
+		Engine:           engine,
+		Source:           src,
+		Discovery:        handlerDiscovery,
+		Store:            st,
+		Sender:           apiSender(client),
+		Auth:             auth,
+		Metrics:          reg,
+		Logger:           log,
+		Interval:         cfg.Interval,
+		Defaults:         defaults,
+		ChatID:           cfg.ChatID,
+		DiscoveryEnabled: cfg.Discovery,
+		Version:          version,
+		MaxBodyBytes:     cfg.MaxBodyBytes,
+		ReadyTimeout:     readyTimeout,
 	})
 	if err != nil {
 		return err
@@ -152,6 +172,31 @@ func newSource(cfg config.Config) (panelsrc.Source, error) {
 		Token:   cfg.PanelToken,
 		Timeout: cfg.PanelTimeout,
 	})
+}
+
+// newDiscovery собирает источник автопоиска камер (redline-gateway, pc-admin,
+// ipeye-gateway) и источник состояний облака. Автопоиск выключен или нет ни
+// одного настроенного источника — nil (движок и /readyz их не используют).
+func newDiscovery(cfg config.Config) (*camerasrc.Discoverer, *camerasrc.IPEYE) {
+	if !cfg.Discovery {
+		return nil, nil
+	}
+	d := &camerasrc.Discoverer{}
+	if c, err := camerasrc.NewRedline(camerasrc.Options{BaseURL: cfg.RedlineURL, Token: cfg.RedlineToken, Timeout: cfg.SourceTimeout}); err == nil {
+		d.Redline = c
+	}
+	if c, err := camerasrc.NewPCAdmin(camerasrc.Options{BaseURL: cfg.PCAdminURL, Token: cfg.PCAdminToken, Timeout: cfg.SourceTimeout}); err == nil {
+		d.PCAdmin = c
+	}
+	var cloud *camerasrc.IPEYE
+	if c, err := camerasrc.NewIPEYE(camerasrc.Options{BaseURL: cfg.IPEYEURL, Token: cfg.IPEYEToken, Timeout: cfg.SourceTimeout}); err == nil {
+		d.IPEYE = c
+		cloud = c
+	}
+	if d.Redline == nil && d.PCAdmin == nil && d.IPEYE == nil {
+		return nil, nil
+	}
+	return d, cloud
 }
 
 // engineSender отдаёт движку только отправителя; клиента нет — nil-интерфейс,

@@ -47,17 +47,31 @@ type Store interface {
 	AlertStats(ctx context.Context, days int) (store.AlertStats, error)
 	LoadAlertSettings(ctx context.Context, defaults store.AlertSettings) (store.AlertSettings, error)
 	SaveAlertSettings(ctx context.Context, a store.AlertSettings) error
+	RegistryEntries(ctx context.Context) ([]store.RegistryEntry, error)
+	RegistryEntryByID(ctx context.Context, id string) (store.RegistryEntry, bool, error)
+	SetRegistryEnabled(ctx context.Context, id string, enabled bool, now time.Time) (bool, error)
+	UpsertManual(ctx context.Context, e store.RegistryEntry, now time.Time) error
+	UpsertDiscovered(ctx context.Context, devices []domain.Device, now time.Time) error
+	DeleteRegistry(ctx context.Context, id string) (bool, error)
+}
+
+// Discoverer — автопоиск камер (реализация — camerasrc.Discoverer). Может быть nil.
+type Discoverer interface {
+	Discover(ctx context.Context) ([]domain.Device, []string)
+	Ready(ctx context.Context) []string
 }
 
 // Options — зависимости и настройки HTTP API.
 type Options struct {
-	Engine  Engine
-	Source  Source
-	Store   Store
-	Sender  Sender // может быть nil: оповещения выключены
-	Auth    *bearer.Authenticator
-	Metrics *metrics.Registry
-	Logger  *slog.Logger
+	Engine    Engine
+	Source    Source
+	Discovery Discoverer // может быть nil: автопоиск выключен
+	Store     Store
+	Sender    Sender // может быть nil: оповещения выключены
+	Auth      *bearer.Authenticator
+	Metrics   *metrics.Registry
+	Logger    *slog.Logger
+	Now       func() time.Time
 
 	// Interval — период цикла (для /v1/info).
 	Interval time.Duration
@@ -65,6 +79,8 @@ type Options struct {
 	Defaults store.AlertSettings
 	// ChatID — id чата MAX (из конфигурации, 0 — не задан).
 	ChatID int64
+	// Discovery — включён ли автопоиск камер (для /v1/info).
+	DiscoveryEnabled bool
 	// Version — версия сборки (для /v1/info).
 	Version string
 	// MaxBodyBytes — предел тела запроса.
@@ -96,6 +112,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.ReadyTimeout <= 0 {
 		o.ReadyTimeout = 10 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = func() time.Time { return time.Now().UTC() }
 	}
 	o.Metrics.Counter(metricRequests, "Запросы к шлюзу по эндпоинтам и статусам.", "operation", "status")
 	o.Metrics.Histogram(metricDuration, "Длительность обработки запросов к шлюзу.", metrics.DurationBuckets, "operation")
@@ -219,6 +238,9 @@ func newText(status int, contentType, text string) jsonResponse {
 }
 
 func ok(v any) (jsonResponse, error) { return newJSON(http.StatusOK, v) }
+
+// ptr возвращает указатель на значение (для необязательных полей контракта).
+func ptr[T any](v T) *T { return &v }
 
 func (j jsonResponse) visit(w http.ResponseWriter) error {
 	ct := j.contentType

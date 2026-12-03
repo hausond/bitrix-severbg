@@ -75,6 +75,9 @@ func TestList_DevicesKey(t *testing.T) {
 	if got[0].Site != "МКД Тестовая 1" || got[0].Entrance != "подъезд 1" || got[0].Host != "10.0.0.5" {
 		t.Errorf("первая панель: %+v", got[0])
 	}
+	if got[0].Kind != "domophone" {
+		t.Errorf("вид первой панели = %q, ожидалось domophone", got[0].Kind)
+	}
 	if got[1].ID != "custom-1" {
 		t.Errorf("явный id должен сохраняться: %q", got[1].ID)
 	}

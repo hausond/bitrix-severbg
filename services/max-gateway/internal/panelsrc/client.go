@@ -20,9 +20,9 @@ import (
 	"bitrix-auto/services/max-gateway/internal/domain"
 )
 
-// Source — источник списка панелей.
+// Source — источник списка домофонов.
 type Source interface {
-	List(ctx context.Context) ([]domain.Panel, error)
+	List(ctx context.Context) ([]domain.Device, error)
 	Ready(ctx context.Context) error
 }
 
@@ -35,7 +35,7 @@ type Options struct {
 	HTTPClient *http.Client
 }
 
-// Client — REST-клиент источника списка панелей.
+// Client — REST-клиент источника списка домофонов.
 type Client struct {
 	base  string
 	token string
@@ -88,7 +88,7 @@ func (b domophonesBody) entries() []deviceEntry {
 }
 
 // List возвращает список панелей домофонов. Панели без host пропускаются.
-func (c *Client) List(ctx context.Context) ([]domain.Panel, error) {
+func (c *Client) List(ctx context.Context) ([]domain.Device, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/intercom/devices", nil)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func (c *Client) List(ctx context.Context) ([]domain.Panel, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&body); err != nil {
 		return nil, fmt.Errorf("панель: ответ не разобран: %w", err)
 	}
-	return panels(body.entries()), nil
+	return devices(body.entries()), nil
 }
 
 // Ready проверяет доступность панели (GET /healthz).
@@ -134,9 +134,9 @@ func DeviceID(host string) string {
 	return "iw-" + strings.ReplaceAll(host, ".", "-")
 }
 
-// panels переводит записи панели в доменный вид, пропуская записи без host.
-func panels(entries []deviceEntry) []domain.Panel {
-	out := make([]domain.Panel, 0, len(entries))
+// devices переводит записи панели в доменный вид, пропуская записи без host.
+func devices(entries []deviceEntry) []domain.Device {
+	out := make([]domain.Device, 0, len(entries))
 	for _, d := range entries {
 		host := strings.TrimSpace(d.Host)
 		if host == "" {
@@ -146,8 +146,9 @@ func panels(entries []deviceEntry) []domain.Panel {
 		if id == "" {
 			id = DeviceID(host)
 		}
-		out = append(out, domain.Panel{
+		out = append(out, domain.Device{
 			ID:       id,
+			Kind:     domain.KindDomophone,
 			Site:     strings.TrimSpace(d.Site),
 			Entrance: strings.TrimSpace(d.Entrance),
 			Host:     host,
@@ -164,7 +165,7 @@ type FileSource struct {
 }
 
 // List читает список из файла.
-func (f FileSource) List(_ context.Context) ([]domain.Panel, error) {
+func (f FileSource) List(_ context.Context) ([]domain.Device, error) {
 	data, err := os.ReadFile(f.Path)
 	if err != nil {
 		return nil, fmt.Errorf("файл панелей: %w", err)
@@ -173,7 +174,7 @@ func (f FileSource) List(_ context.Context) ([]domain.Panel, error) {
 	if err := json.Unmarshal(data, &body); err != nil {
 		return nil, fmt.Errorf("файл панелей: %w", err)
 	}
-	return panels(body.entries()), nil
+	return devices(body.entries()), nil
 }
 
 // Ready проверяет, что файл читается.

@@ -34,12 +34,16 @@ type spec struct {
 func classify(err error) spec {
 	var (
 		fe *fieldError
+		nf *notFoundError
 		me *maxclient.Error
 	)
 	switch {
 	case errors.Is(err, alerts.ErrBusy):
 		return spec{status: http.StatusConflict, code: problem.CodeConflict,
 			title: "Конфликт состояния", detail: "цикл проверки уже выполняется"}
+	case errors.As(err, &nf):
+		return spec{status: http.StatusNotFound, code: problem.NotFoundCode("registry_entry"),
+			title: "Запись не найдена"}
 	case errors.As(err, &fe):
 		return spec{status: http.StatusBadRequest, code: problem.CodeValidationFailed,
 			title: "Неверный запрос", detail: fe.Error()}

@@ -10,67 +10,73 @@ import (
 	"bitrix-auto/services/max-gateway/internal/domain"
 )
 
-// Statuses возвращает состояние всех известных панелей.
+// Statuses возвращает состояние всех известных устройств.
 func (s *Store) Statuses(ctx context.Context) (map[string]domain.Status, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, site, entrance, host, state, fail_count, ok_count,
-		last_error, changed_at, last_ok_at, notified_at, down_since FROM domophone_state`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, label, devcode, site, entrance, host, state,
+		fail_count, ok_count, last_error, changed_at, last_ok_at, notified_at, down_since FROM device_state`)
 	if err != nil {
-		return nil, fmt.Errorf("состояния панелей: %w", err)
+		return nil, fmt.Errorf("состояния устройств: %w", err)
 	}
 	defer rows.Close()
 	out := map[string]domain.Status{}
 	for rows.Next() {
 		var (
 			st                                  domain.Status
+			kind                                string
 			state                               string
 			changedAt, lastOK, notifiedAt, down string
 		)
-		if err := rows.Scan(&st.Panel.ID, &st.Panel.Site, &st.Panel.Entrance, &st.Panel.Host,
+		if err := rows.Scan(&st.Device.ID, &kind, &st.Device.Label, &st.Device.Devcode,
+			&st.Device.Site, &st.Device.Entrance, &st.Device.Host,
 			&state, &st.Fail, &st.OK, &st.LastErr, &changedAt, &lastOK, &notifiedAt, &down); err != nil {
-			return nil, fmt.Errorf("состояния панелей: %w", err)
+			return nil, fmt.Errorf("состояния устройств: %w", err)
 		}
+		st.Device.Kind = domain.Kind(kind)
 		st.State = domain.State(state)
 		st.Changed = parseTime(changedAt)
 		st.LastOK = parseTime(lastOK)
 		st.Notified = parseTime(notifiedAt)
 		st.DownSince = parseTime(down)
-		out[st.Panel.ID] = st
+		out[st.Device.ID] = st
 	}
 	return out, rows.Err()
 }
 
-// SaveStatus сохраняет состояние панели (upsert по id).
+// SaveStatus сохраняет состояние устройства (upsert по id).
 func (s *Store) SaveStatus(ctx context.Context, st domain.Status, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO domophone_state
-		(id, site, entrance, host, state, fail_count, ok_count, last_error, changed_at, last_ok_at, notified_at, down_since, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO device_state
+		(id, kind, label, devcode, site, entrance, host, state, fail_count, ok_count, last_error,
+		 changed_at, last_ok_at, notified_at, down_since, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
+			kind=excluded.kind, label=excluded.label, devcode=excluded.devcode,
 			site=excluded.site, entrance=excluded.entrance, host=excluded.host, state=excluded.state,
 			fail_count=excluded.fail_count, ok_count=excluded.ok_count, last_error=excluded.last_error,
 			changed_at=excluded.changed_at, last_ok_at=excluded.last_ok_at, notified_at=excluded.notified_at,
 			down_since=excluded.down_since, updated_at=excluded.updated_at`,
-		st.Panel.ID, st.Panel.Site, st.Panel.Entrance, st.Panel.Host, string(st.State), st.Fail, st.OK,
+		st.Device.ID, string(st.Device.Kind), st.Device.Label, st.Device.Devcode,
+		st.Device.Site, st.Device.Entrance, st.Device.Host, string(st.State), st.Fail, st.OK,
 		st.LastErr, formatTime(st.Changed), formatTime(st.LastOK), formatTime(st.Notified),
 		formatTime(st.DownSince), formatTime(now))
 	if err != nil {
-		return fmt.Errorf("сохранение состояния %s: %w", st.Panel.ID, err)
+		return fmt.Errorf("сохранение состояния %s: %w", st.Device.ID, err)
 	}
 	return nil
 }
 
-// MarkNotified отмечает время последнего оповещения по панели.
+// MarkNotified отмечает время последнего оповещения по устройству.
 func (s *Store) MarkNotified(ctx context.Context, id string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE domophone_state SET notified_at = ? WHERE id = ?", formatTime(at), id)
+	_, err := s.db.ExecContext(ctx, "UPDATE device_state SET notified_at = ? WHERE id = ?", formatTime(at), id)
 	if err != nil {
 		return fmt.Errorf("отметка оповещения %s: %w", id, err)
 	}
 	return nil
 }
 
-// DropMissing удаляет из состояния панели, которых больше нет в источнике.
+// DropMissing удаляет из состояния устройства, которых больше нет в источнике.
 func (s *Store) DropMissing(ctx context.Context, keep []string) error {
 	if len(keep) == 0 {
-		_, err := s.db.ExecContext(ctx, "DELETE FROM domophone_state")
+		_, err := s.db.ExecContext(ctx, "DELETE FROM device_state")
 		if err != nil {
 			return fmt.Errorf("очистка состояний: %w", err)
 		}
@@ -85,7 +91,7 @@ func (s *Store) DropMissing(ctx context.Context, keep []string) error {
 		placeholders += "?"
 		args = append(args, id)
 	}
-	_, err := s.db.ExecContext(ctx, "DELETE FROM domophone_state WHERE id NOT IN ("+placeholders+")", args...)
+	_, err := s.db.ExecContext(ctx, "DELETE FROM device_state WHERE id NOT IN ("+placeholders+")", args...)
 	if err != nil {
 		return fmt.Errorf("очистка состояний: %w", err)
 	}
@@ -95,8 +101,10 @@ func (s *Store) DropMissing(ctx context.Context, keep []string) error {
 // AddAlert записывает оповещение в журнал.
 func (s *Store) AddAlert(ctx context.Context, a AlertRecord) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO alert_log
-		(ts, device_id, site, entrance, host, kind, sent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		formatTime(a.TS), a.DeviceID, a.Site, a.Entrance, a.Host, string(a.Kind), boolInt(a.Sent))
+		(ts, device_id, device_kind, label, site, entrance, host, kind, sent)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		formatTime(a.TS), a.DeviceID, string(a.DeviceKind), a.Label, a.Site, a.Entrance, a.Host,
+		string(a.Kind), boolInt(a.Sent))
 	if err != nil {
 		return fmt.Errorf("запись оповещения: %w", err)
 	}
@@ -108,7 +116,7 @@ func (s *Store) Alerts(ctx context.Context, limit int) ([]AlertRecord, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT ts, device_id, site, entrance, host, kind, sent
+	rows, err := s.db.QueryContext(ctx, `SELECT ts, device_id, device_kind, label, site, entrance, host, kind, sent
 		FROM alert_log ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("журнал оповещений: %w", err)
@@ -117,15 +125,16 @@ func (s *Store) Alerts(ctx context.Context, limit int) ([]AlertRecord, error) {
 	var out []AlertRecord
 	for rows.Next() {
 		var (
-			a    AlertRecord
-			ts   string
-			kind string
-			sent int
+			a         AlertRecord
+			ts, dkind string
+			kind      string
+			sent      int
 		)
-		if err := rows.Scan(&ts, &a.DeviceID, &a.Site, &a.Entrance, &a.Host, &kind, &sent); err != nil {
+		if err := rows.Scan(&ts, &a.DeviceID, &dkind, &a.Label, &a.Site, &a.Entrance, &a.Host, &kind, &sent); err != nil {
 			return nil, fmt.Errorf("журнал оповещений: %w", err)
 		}
 		a.TS = parseTime(ts)
+		a.DeviceKind = domain.Kind(dkind)
 		a.Kind = domain.EventKind(kind)
 		a.Sent = sent != 0
 		out = append(out, a)
@@ -208,13 +217,15 @@ func (s *Store) LastRun(ctx context.Context) (RunRecord, bool, error) {
 
 // AlertRecord — запись журнала оповещений.
 type AlertRecord struct {
-	TS       time.Time
-	DeviceID string
-	Site     string
-	Entrance string
-	Host     string
-	Kind     domain.EventKind
-	Sent     bool
+	TS         time.Time
+	DeviceID   string
+	DeviceKind domain.Kind
+	Label      string
+	Site       string
+	Entrance   string
+	Host       string
+	Kind       domain.EventKind
+	Sent       bool
 }
 
 // RunRecord — итог цикла проверки.

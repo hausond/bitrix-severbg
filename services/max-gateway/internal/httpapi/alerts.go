@@ -40,8 +40,15 @@ func toAlert(a store.AlertRecord) gen.Alert {
 		DeviceId: a.DeviceID,
 		Kind:     gen.AlertKind(a.Kind),
 	}
+	dk := gen.AlertDeviceKind(a.DeviceKind)
+	if a.DeviceKind != "" {
+		out.DeviceKind = &dk
+	}
 	sent := a.Sent
 	out.Sent = &sent
+	if a.Label != "" {
+		out.Label = &a.Label
+	}
 	if a.Site != "" {
 		out.Site = &a.Site
 	}

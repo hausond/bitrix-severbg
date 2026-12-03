@@ -26,7 +26,7 @@ func openTest(t *testing.T) *Store {
 
 func sampleStatus() domain.Status {
 	return domain.Status{
-		Panel:    domain.Panel{ID: "iw-10-0-0-5", Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"},
+		Device:   domain.Device{ID: "iw-10-0-0-5", Kind: domain.KindDomophone, Site: "МКД Тестовая 1", Entrance: "подъезд 1", Host: "10.0.0.5"},
 		State:    domain.StateDown,
 		Fail:     3,
 		OK:       0,
@@ -87,9 +87,9 @@ func TestSaveStatus_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Statuses: %v", err)
 	}
-	st, ok := got[want.Panel.ID]
+	st, ok := got[want.Device.ID]
 	if !ok {
-		t.Fatalf("панель %s не найдена: %+v", want.Panel.ID, got)
+		t.Fatalf("панель %s не найдена: %+v", want.Device.ID, got)
 	}
 	if st.State != want.State || st.Fail != want.Fail || st.OK != want.OK || st.LastErr != want.LastErr {
 		t.Errorf("поля статуса: %+v, ожидалось %+v", st, want)
@@ -97,8 +97,8 @@ func TestSaveStatus_RoundTrip(t *testing.T) {
 	if !st.Changed.Equal(want.Changed) || !st.LastOK.Equal(want.LastOK) || !st.Notified.Equal(want.Notified) {
 		t.Errorf("время статуса: changed=%v last_ok=%v notified=%v", st.Changed, st.LastOK, st.Notified)
 	}
-	if st.Panel != want.Panel {
-		t.Errorf("панель: %+v, ожидалось %+v", st.Panel, want.Panel)
+	if st.Device != want.Device {
+		t.Errorf("панель: %+v, ожидалось %+v", st.Device, want.Device)
 	}
 }
 
@@ -123,8 +123,8 @@ func TestSaveStatus_Upsert(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("после повторного сохранения записей %d, ожидалось 1", len(got))
 	}
-	if got[want.Panel.ID].State != domain.StateUp || got[want.Panel.ID].OK != 2 {
-		t.Errorf("upsert не обновил состояние: %+v", got[want.Panel.ID])
+	if got[want.Device.ID].State != domain.StateUp || got[want.Device.ID].OK != 2 {
+		t.Errorf("upsert не обновил состояние: %+v", got[want.Device.ID])
 	}
 }
 
@@ -136,15 +136,15 @@ func TestMarkNotified(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := fixedNow.Add(15 * time.Minute)
-	if err := s.MarkNotified(ctx, want.Panel.ID, at); err != nil {
+	if err := s.MarkNotified(ctx, want.Device.ID, at); err != nil {
 		t.Fatalf("MarkNotified: %v", err)
 	}
 	got, err := s.Statuses(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got[want.Panel.ID].Notified.Equal(at) {
-		t.Errorf("Notified = %v, ожидалось %v", got[want.Panel.ID].Notified, at)
+	if !got[want.Device.ID].Notified.Equal(at) {
+		t.Errorf("Notified = %v, ожидалось %v", got[want.Device.ID].Notified, at)
 	}
 }
 
@@ -154,8 +154,8 @@ func TestDropMissing(t *testing.T) {
 		t.Helper()
 		for _, id := range ids {
 			st := sampleStatus()
-			st.Panel.ID = id
-			st.Panel.Host = "10.0.0.9"
+			st.Device.ID = id
+			st.Device.Host = "10.0.0.9"
 			if err := s.SaveStatus(ctx, st, fixedNow); err != nil {
 				t.Fatalf("SaveStatus %s: %v", id, err)
 			}

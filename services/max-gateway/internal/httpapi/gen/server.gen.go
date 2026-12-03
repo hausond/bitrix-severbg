@@ -20,6 +20,13 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for AlertDeviceKind.
+const (
+	AlertDeviceKindCamera      AlertDeviceKind = "camera"
+	AlertDeviceKindCloudCamera AlertDeviceKind = "cloud_camera"
+	AlertDeviceKindDomophone   AlertDeviceKind = "domophone"
+)
+
 // Defines values for AlertKind.
 const (
 	AlertKindDown AlertKind = "down"
@@ -28,16 +35,26 @@ const (
 
 // Defines values for DependencyCheckName.
 const (
-	Db    DependencyCheckName = "db"
-	Max   DependencyCheckName = "max"
-	Panel DependencyCheckName = "panel"
+	Db      DependencyCheckName = "db"
+	Ipeye   DependencyCheckName = "ipeye"
+	Max     DependencyCheckName = "max"
+	Panel   DependencyCheckName = "panel"
+	Pcadmin DependencyCheckName = "pcadmin"
+	Redline DependencyCheckName = "redline"
 )
 
-// Defines values for DomophoneState.
+// Defines values for DeviceKind.
 const (
-	DomophoneStateDown    DomophoneState = "down"
-	DomophoneStateUnknown DomophoneState = "unknown"
-	DomophoneStateUp      DomophoneState = "up"
+	DeviceKindCamera      DeviceKind = "camera"
+	DeviceKindCloudCamera DeviceKind = "cloud_camera"
+	DeviceKindDomophone   DeviceKind = "domophone"
+)
+
+// Defines values for DeviceState.
+const (
+	DeviceStateDown    DeviceState = "down"
+	DeviceStateUnknown DeviceState = "unknown"
+	DeviceStateUp      DeviceState = "up"
 )
 
 // Defines values for ReadinessStatus.
@@ -46,16 +63,46 @@ const (
 	Unavailable ReadinessStatus = "unavailable"
 )
 
+// Defines values for RegistryCreateKind.
+const (
+	RegistryCreateKindCamera      RegistryCreateKind = "camera"
+	RegistryCreateKindCloudCamera RegistryCreateKind = "cloud_camera"
+)
+
+// Defines values for RegistryEntryKind.
+const (
+	RegistryEntryKindCamera      RegistryEntryKind = "camera"
+	RegistryEntryKindCloudCamera RegistryEntryKind = "cloud_camera"
+)
+
+// Defines values for RegistryEntrySource.
+const (
+	Auto   RegistryEntrySource = "auto"
+	Manual RegistryEntrySource = "manual"
+)
+
+// Defines values for RegistryEntryState.
+const (
+	Down    RegistryEntryState = "down"
+	Unknown RegistryEntryState = "unknown"
+	Up      RegistryEntryState = "up"
+)
+
 // Alert defines model for Alert.
 type Alert struct {
-	DeviceId string    `json:"device_id"`
-	Entrance *string   `json:"entrance,omitempty"`
-	Host     *string   `json:"host,omitempty"`
-	Kind     AlertKind `json:"kind"`
-	Sent     *bool     `json:"sent,omitempty"`
-	Site     *string   `json:"site,omitempty"`
-	Ts       time.Time `json:"ts"`
+	DeviceId   string           `json:"device_id"`
+	DeviceKind *AlertDeviceKind `json:"device_kind,omitempty"`
+	Entrance   *string          `json:"entrance,omitempty"`
+	Host       *string          `json:"host,omitempty"`
+	Kind       AlertKind        `json:"kind"`
+	Label      *string          `json:"label,omitempty"`
+	Sent       *bool            `json:"sent,omitempty"`
+	Site       *string          `json:"site,omitempty"`
+	Ts         time.Time        `json:"ts"`
 }
+
+// AlertDeviceKind defines model for Alert.DeviceKind.
+type AlertDeviceKind string
 
 // AlertKind defines model for Alert.Kind.
 type AlertKind string
@@ -110,26 +157,44 @@ type DependencyCheck struct {
 // DependencyCheckName defines model for DependencyCheck.Name.
 type DependencyCheckName string
 
-// Domophone defines model for Domophone.
-type Domophone struct {
-	Entrance     string         `json:"entrance"`
-	FailCount    int            `json:"fail_count"`
-	Host         string         `json:"host"`
-	Id           string         `json:"id"`
-	LastChangeAt *time.Time     `json:"last_change_at,omitempty"`
-	LastError    *string        `json:"last_error,omitempty"`
-	LastOkAt     *time.Time     `json:"last_ok_at,omitempty"`
-	OkCount      int            `json:"ok_count"`
-	Site         string         `json:"site"`
-	State        DomophoneState `json:"state"`
+// Device defines model for Device.
+type Device struct {
+	Devcode      *string     `json:"devcode,omitempty"`
+	Entrance     *string     `json:"entrance,omitempty"`
+	FailCount    int         `json:"fail_count"`
+	Host         *string     `json:"host,omitempty"`
+	Id           string      `json:"id"`
+	Kind         DeviceKind  `json:"kind"`
+	Label        *string     `json:"label,omitempty"`
+	LastChangeAt *time.Time  `json:"last_change_at,omitempty"`
+	LastError    *string     `json:"last_error,omitempty"`
+	LastOkAt     *time.Time  `json:"last_ok_at,omitempty"`
+	OkCount      int         `json:"ok_count"`
+	Site         *string     `json:"site,omitempty"`
+	State        DeviceState `json:"state"`
 }
 
-// DomophoneState defines model for Domophone.State.
-type DomophoneState string
+// DeviceKind defines model for Device.Kind.
+type DeviceKind string
 
-// DomophoneList defines model for DomophoneList.
-type DomophoneList struct {
-	Domophones []Domophone `json:"domophones"`
+// DeviceState defines model for Device.State.
+type DeviceState string
+
+// DeviceList defines model for DeviceList.
+type DeviceList struct {
+	Devices []Device `json:"devices"`
+}
+
+// DiscoverResult defines model for DiscoverResult.
+type DiscoverResult struct {
+	// Added Сколько новых записей добавлено в реестр.
+	Added *int `json:"added,omitempty"`
+
+	// Failed Имена несработавших источников (redline, pcadmin, ipeye).
+	Failed []string `json:"failed"`
+
+	// Found Сколько камер найдено (всего у источников).
+	Found int `json:"found"`
 }
 
 // Health defines model for Health.
@@ -139,11 +204,23 @@ type Health struct {
 
 // Info defines model for Info.
 type Info struct {
-	Alerts    bool `json:"alerts"`
+	Alerts bool `json:"alerts"`
+
+	// Cameras Сколько локальных камер.
+	Cameras   *int `json:"cameras,omitempty"`
 	ChatIdSet bool `json:"chat_id_set"`
 
-	// Devices Сколько панелей в последнем известном списке.
-	Devices         *int       `json:"devices,omitempty"`
+	// CloudCameras Сколько облачных камер.
+	CloudCameras *int `json:"cloud_cameras,omitempty"`
+
+	// Devices Сколько устройств в последнем известном списке.
+	Devices *int `json:"devices,omitempty"`
+
+	// Discovery Включён ли автопоиск камер.
+	Discovery *bool `json:"discovery,omitempty"`
+
+	// Domophones Сколько домофонов в реестре/состоянии.
+	Domophones      *int       `json:"domophones,omitempty"`
 	IntervalSeconds int        `json:"interval_seconds"`
 	Service         string     `json:"service"`
 	Thresholds      Thresholds `json:"thresholds"`
@@ -169,6 +246,58 @@ type Readiness struct {
 // ReadinessStatus defines model for Readiness.Status.
 type ReadinessStatus string
 
+// RegistryCreate defines model for RegistryCreate.
+type RegistryCreate struct {
+	// Devcode devcode облачной камеры (для cloud_camera).
+	Devcode  *string `json:"devcode,omitempty"`
+	Enabled  *bool   `json:"enabled,omitempty"`
+	Entrance *string `json:"entrance,omitempty"`
+
+	// Host IP локальной камеры (для camera).
+	Host  string             `json:"host"`
+	Kind  RegistryCreateKind `json:"kind"`
+	Label *string            `json:"label,omitempty"`
+	Site  *string            `json:"site,omitempty"`
+}
+
+// RegistryCreateKind defines model for RegistryCreate.Kind.
+type RegistryCreateKind string
+
+// RegistryEntry defines model for RegistryEntry.
+type RegistryEntry struct {
+	Devcode  *string             `json:"devcode,omitempty"`
+	Enabled  bool                `json:"enabled"`
+	Entrance *string             `json:"entrance,omitempty"`
+	Host     *string             `json:"host,omitempty"`
+	Id       string              `json:"id"`
+	Kind     RegistryEntryKind   `json:"kind"`
+	Label    string              `json:"label"`
+	SeenAt   *time.Time          `json:"seen_at,omitempty"`
+	Site     *string             `json:"site,omitempty"`
+	Source   RegistryEntrySource `json:"source"`
+	State    *RegistryEntryState `json:"state,omitempty"`
+}
+
+// RegistryEntryKind defines model for RegistryEntry.Kind.
+type RegistryEntryKind string
+
+// RegistryEntrySource defines model for RegistryEntry.Source.
+type RegistryEntrySource string
+
+// RegistryEntryState defines model for RegistryEntry.State.
+type RegistryEntryState string
+
+// RegistryList defines model for RegistryList.
+type RegistryList struct {
+	Entries []RegistryEntry `json:"entries"`
+}
+
+// RegistryUpdate defines model for RegistryUpdate.
+type RegistryUpdate struct {
+	Enabled bool    `json:"enabled"`
+	Label   *string `json:"label,omitempty"`
+}
+
 // TestResult defines model for TestResult.
 type TestResult struct {
 	Error     *string `json:"error,omitempty"`
@@ -178,15 +307,18 @@ type TestResult struct {
 
 // Thresholds defines model for Thresholds.
 type Thresholds struct {
-	// ConfirmOk Сколько удачных проверок подряд подтверждают возврат панели.
+	// ConfirmOk Сколько удачных проверок подряд подтверждают возврат устройства.
 	ConfirmOk int `json:"confirm_ok"`
 
-	// DownAfterSeconds Сколько секунд панель должна молчать, чтобы считаться недоступной (порог по времени, не по числу проверок).
+	// DownAfterSeconds Сколько секунд устройство должно молчать, чтобы считаться недоступным (порог по времени, не по числу проверок).
 	DownAfterSeconds int `json:"down_after_seconds"`
 }
 
 // Conflict defines model for Conflict.
 type Conflict = Problem
+
+// NotFound defines model for NotFound.
+type NotFound = Problem
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Problem
@@ -215,6 +347,12 @@ type RunCheckParams struct {
 // UpdateAlertsJSONRequestBody defines body for UpdateAlerts for application/json ContentType.
 type UpdateAlertsJSONRequestBody = AlertSettings
 
+// CreateRegistryEntryJSONRequestBody defines body for CreateRegistryEntry for application/json ContentType.
+type CreateRegistryEntryJSONRequestBody = RegistryCreate
+
+// UpdateRegistryEntryJSONRequestBody defines body for UpdateRegistryEntry for application/json ContentType.
+type UpdateRegistryEntryJSONRequestBody = RegistryUpdate
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// Живость процесса (liveness)
@@ -238,18 +376,39 @@ type ServerInterface interface {
 	// Тестовое сообщение в чат MAX
 	// (POST /v1/alerts/test)
 	TestAlert(w http.ResponseWriter, r *http.Request)
+	// Текущее состояние всех камер (локальных и облачных)
+	// (GET /v1/cameras)
+	ListCameras(w http.ResponseWriter, r *http.Request)
 	// Внеочередной цикл проверки
 	// (POST /v1/checks)
 	RunCheck(w http.ResponseWriter, r *http.Request, params RunCheckParams)
 	// Итог последнего цикла
 	// (GET /v1/checks/last)
 	GetLastCheck(w http.ResponseWriter, r *http.Request)
-	// Текущее состояние всех панелей
+	// Текущее состояние всех устройств
+	// (GET /v1/devices)
+	ListDevices(w http.ResponseWriter, r *http.Request)
+	// Текущее состояние всех панелей домофонов
 	// (GET /v1/domophones)
 	ListDomophones(w http.ResponseWriter, r *http.Request)
 	// Сведения о сервисе и настройках
 	// (GET /v1/info)
 	GetInfo(w http.ResponseWriter, r *http.Request)
+	// Реестр камер
+	// (GET /v1/registry)
+	ListRegistry(w http.ResponseWriter, r *http.Request)
+	// Добавить камеру в реестр вручную
+	// (POST /v1/registry)
+	CreateRegistryEntry(w http.ResponseWriter, r *http.Request)
+	// Выполнить автопоиск камер сейчас
+	// (POST /v1/registry/discover)
+	DiscoverRegistry(w http.ResponseWriter, r *http.Request)
+	// Удалить запись реестра
+	// (DELETE /v1/registry/{id})
+	DeleteRegistryEntry(w http.ResponseWriter, r *http.Request, id string)
+	// Включить/выключить запись реестра и задать метку
+	// (PUT /v1/registry/{id})
+	UpdateRegistryEntry(w http.ResponseWriter, r *http.Request, id string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -409,6 +568,26 @@ func (siw *ServerInterfaceWrapper) TestAlert(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ListCameras operation middleware
+func (siw *ServerInterfaceWrapper) ListCameras(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCameras(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RunCheck operation middleware
 func (siw *ServerInterfaceWrapper) RunCheck(w http.ResponseWriter, r *http.Request) {
 
@@ -475,6 +654,26 @@ func (siw *ServerInterfaceWrapper) GetLastCheck(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ListDevices operation middleware
+func (siw *ServerInterfaceWrapper) ListDevices(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDevices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListDomophones operation middleware
 func (siw *ServerInterfaceWrapper) ListDomophones(w http.ResponseWriter, r *http.Request) {
 
@@ -506,6 +705,128 @@ func (siw *ServerInterfaceWrapper) GetInfo(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetInfo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRegistry operation middleware
+func (siw *ServerInterfaceWrapper) ListRegistry(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRegistry(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateRegistryEntry operation middleware
+func (siw *ServerInterfaceWrapper) CreateRegistryEntry(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateRegistryEntry(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiscoverRegistry operation middleware
+func (siw *ServerInterfaceWrapper) DiscoverRegistry(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiscoverRegistry(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteRegistryEntry operation middleware
+func (siw *ServerInterfaceWrapper) DeleteRegistryEntry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteRegistryEntry(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRegistryEntry operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRegistryEntry(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRegistryEntry(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -642,15 +963,24 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("PUT "+options.BaseURL+"/v1/alerts", wrapper.UpdateAlerts)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/alerts/stats", wrapper.GetAlertStats)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/alerts/test", wrapper.TestAlert)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/cameras", wrapper.ListCameras)
 	m.HandleFunc("POST "+options.BaseURL+"/v1/checks", wrapper.RunCheck)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/checks/last", wrapper.GetLastCheck)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/devices", wrapper.ListDevices)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/domophones", wrapper.ListDomophones)
 	m.HandleFunc("GET "+options.BaseURL+"/v1/info", wrapper.GetInfo)
+	m.HandleFunc("GET "+options.BaseURL+"/v1/registry", wrapper.ListRegistry)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/registry", wrapper.CreateRegistryEntry)
+	m.HandleFunc("POST "+options.BaseURL+"/v1/registry/discover", wrapper.DiscoverRegistry)
+	m.HandleFunc("DELETE "+options.BaseURL+"/v1/registry/{id}", wrapper.DeleteRegistryEntry)
+	m.HandleFunc("PUT "+options.BaseURL+"/v1/registry/{id}", wrapper.UpdateRegistryEntry)
 
 	return m
 }
 
 type ConflictApplicationProblemPlusJSONResponse Problem
+
+type NotFoundApplicationProblemPlusJSONResponse Problem
 
 type UnauthorizedApplicationProblemPlusJSONResponse Problem
 
@@ -849,6 +1179,33 @@ func (response TestAlert503ApplicationProblemPlusJSONResponse) VisitTestAlertRes
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListCamerasRequestObject struct {
+}
+
+type ListCamerasResponseObject interface {
+	VisitListCamerasResponse(w http.ResponseWriter) error
+}
+
+type ListCameras200JSONResponse DeviceList
+
+func (response ListCameras200JSONResponse) VisitListCamerasResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListCameras401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListCameras401ApplicationProblemPlusJSONResponse) VisitListCamerasResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type RunCheckRequestObject struct {
 	Params RunCheckParams
 }
@@ -915,6 +1272,33 @@ func (response GetLastCheck401ApplicationProblemPlusJSONResponse) VisitGetLastCh
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListDevicesRequestObject struct {
+}
+
+type ListDevicesResponseObject interface {
+	VisitListDevicesResponse(w http.ResponseWriter) error
+}
+
+type ListDevices200JSONResponse DeviceList
+
+func (response ListDevices200JSONResponse) VisitListDevicesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListDevices401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListDevices401ApplicationProblemPlusJSONResponse) VisitListDevicesResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ListDomophonesRequestObject struct {
 }
 
@@ -922,7 +1306,7 @@ type ListDomophonesResponseObject interface {
 	VisitListDomophonesResponse(w http.ResponseWriter) error
 }
 
-type ListDomophones200JSONResponse DomophoneList
+type ListDomophones200JSONResponse DeviceList
 
 func (response ListDomophones200JSONResponse) VisitListDomophonesResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
@@ -969,6 +1353,188 @@ func (response GetInfo401ApplicationProblemPlusJSONResponse) VisitGetInfoRespons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListRegistryRequestObject struct {
+}
+
+type ListRegistryResponseObject interface {
+	VisitListRegistryResponse(w http.ResponseWriter) error
+}
+
+type ListRegistry200JSONResponse RegistryList
+
+func (response ListRegistry200JSONResponse) VisitListRegistryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ListRegistry401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListRegistry401ApplicationProblemPlusJSONResponse) VisitListRegistryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateRegistryEntryRequestObject struct {
+	Body *CreateRegistryEntryJSONRequestBody
+}
+
+type CreateRegistryEntryResponseObject interface {
+	VisitCreateRegistryEntryResponse(w http.ResponseWriter) error
+}
+
+type CreateRegistryEntry200JSONResponse RegistryEntry
+
+func (response CreateRegistryEntry200JSONResponse) VisitCreateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateRegistryEntry400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateRegistryEntry400ApplicationProblemPlusJSONResponse) VisitCreateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type CreateRegistryEntry401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateRegistryEntry401ApplicationProblemPlusJSONResponse) VisitCreateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DiscoverRegistryRequestObject struct {
+}
+
+type DiscoverRegistryResponseObject interface {
+	VisitDiscoverRegistryResponse(w http.ResponseWriter) error
+}
+
+type DiscoverRegistry200JSONResponse DiscoverResult
+
+func (response DiscoverRegistry200JSONResponse) VisitDiscoverRegistryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DiscoverRegistry401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response DiscoverRegistry401ApplicationProblemPlusJSONResponse) VisitDiscoverRegistryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteRegistryEntryRequestObject struct {
+	Id string `json:"id"`
+}
+
+type DeleteRegistryEntryResponseObject interface {
+	VisitDeleteRegistryEntryResponse(w http.ResponseWriter) error
+}
+
+type DeleteRegistryEntry204Response struct {
+}
+
+func (response DeleteRegistryEntry204Response) VisitDeleteRegistryEntryResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteRegistryEntry401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteRegistryEntry401ApplicationProblemPlusJSONResponse) VisitDeleteRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DeleteRegistryEntry404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteRegistryEntry404ApplicationProblemPlusJSONResponse) VisitDeleteRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateRegistryEntryRequestObject struct {
+	Id   string `json:"id"`
+	Body *UpdateRegistryEntryJSONRequestBody
+}
+
+type UpdateRegistryEntryResponseObject interface {
+	VisitUpdateRegistryEntryResponse(w http.ResponseWriter) error
+}
+
+type UpdateRegistryEntry200JSONResponse RegistryEntry
+
+func (response UpdateRegistryEntry200JSONResponse) VisitUpdateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateRegistryEntry400ApplicationProblemPlusJSONResponse struct {
+	ValidationFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRegistryEntry400ApplicationProblemPlusJSONResponse) VisitUpdateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateRegistryEntry401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRegistryEntry401ApplicationProblemPlusJSONResponse) VisitUpdateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UpdateRegistryEntry404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRegistryEntry404ApplicationProblemPlusJSONResponse) VisitUpdateRegistryEntryResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// Живость процесса (liveness)
@@ -992,18 +1558,39 @@ type StrictServerInterface interface {
 	// Тестовое сообщение в чат MAX
 	// (POST /v1/alerts/test)
 	TestAlert(ctx context.Context, request TestAlertRequestObject) (TestAlertResponseObject, error)
+	// Текущее состояние всех камер (локальных и облачных)
+	// (GET /v1/cameras)
+	ListCameras(ctx context.Context, request ListCamerasRequestObject) (ListCamerasResponseObject, error)
 	// Внеочередной цикл проверки
 	// (POST /v1/checks)
 	RunCheck(ctx context.Context, request RunCheckRequestObject) (RunCheckResponseObject, error)
 	// Итог последнего цикла
 	// (GET /v1/checks/last)
 	GetLastCheck(ctx context.Context, request GetLastCheckRequestObject) (GetLastCheckResponseObject, error)
-	// Текущее состояние всех панелей
+	// Текущее состояние всех устройств
+	// (GET /v1/devices)
+	ListDevices(ctx context.Context, request ListDevicesRequestObject) (ListDevicesResponseObject, error)
+	// Текущее состояние всех панелей домофонов
 	// (GET /v1/domophones)
 	ListDomophones(ctx context.Context, request ListDomophonesRequestObject) (ListDomophonesResponseObject, error)
 	// Сведения о сервисе и настройках
 	// (GET /v1/info)
 	GetInfo(ctx context.Context, request GetInfoRequestObject) (GetInfoResponseObject, error)
+	// Реестр камер
+	// (GET /v1/registry)
+	ListRegistry(ctx context.Context, request ListRegistryRequestObject) (ListRegistryResponseObject, error)
+	// Добавить камеру в реестр вручную
+	// (POST /v1/registry)
+	CreateRegistryEntry(ctx context.Context, request CreateRegistryEntryRequestObject) (CreateRegistryEntryResponseObject, error)
+	// Выполнить автопоиск камер сейчас
+	// (POST /v1/registry/discover)
+	DiscoverRegistry(ctx context.Context, request DiscoverRegistryRequestObject) (DiscoverRegistryResponseObject, error)
+	// Удалить запись реестра
+	// (DELETE /v1/registry/{id})
+	DeleteRegistryEntry(ctx context.Context, request DeleteRegistryEntryRequestObject) (DeleteRegistryEntryResponseObject, error)
+	// Включить/выключить запись реестра и задать метку
+	// (PUT /v1/registry/{id})
+	UpdateRegistryEntry(ctx context.Context, request UpdateRegistryEntryRequestObject) (UpdateRegistryEntryResponseObject, error)
 }
 
 type StrictHandlerFunc = strictnethttp.StrictHTTPHandlerFunc
@@ -1214,6 +1801,30 @@ func (sh *strictHandler) TestAlert(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListCameras operation middleware
+func (sh *strictHandler) ListCameras(w http.ResponseWriter, r *http.Request) {
+	var request ListCamerasRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCameras(ctx, request.(ListCamerasRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCameras")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCamerasResponseObject); ok {
+		if err := validResponse.VisitListCamerasResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RunCheck operation middleware
 func (sh *strictHandler) RunCheck(w http.ResponseWriter, r *http.Request, params RunCheckParams) {
 	var request RunCheckRequestObject
@@ -1264,6 +1875,30 @@ func (sh *strictHandler) GetLastCheck(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ListDevices operation middleware
+func (sh *strictHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
+	var request ListDevicesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListDevices(ctx, request.(ListDevicesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListDevices")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListDevicesResponseObject); ok {
+		if err := validResponse.VisitListDevicesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListDomophones operation middleware
 func (sh *strictHandler) ListDomophones(w http.ResponseWriter, r *http.Request) {
 	var request ListDomophonesRequestObject
@@ -1305,6 +1940,144 @@ func (sh *strictHandler) GetInfo(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInfoResponseObject); ok {
 		if err := validResponse.VisitGetInfoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRegistry operation middleware
+func (sh *strictHandler) ListRegistry(w http.ResponseWriter, r *http.Request) {
+	var request ListRegistryRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRegistry(ctx, request.(ListRegistryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegistry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRegistryResponseObject); ok {
+		if err := validResponse.VisitListRegistryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRegistryEntry operation middleware
+func (sh *strictHandler) CreateRegistryEntry(w http.ResponseWriter, r *http.Request) {
+	var request CreateRegistryEntryRequestObject
+
+	var body CreateRegistryEntryJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRegistryEntry(ctx, request.(CreateRegistryEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRegistryEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateRegistryEntryResponseObject); ok {
+		if err := validResponse.VisitCreateRegistryEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiscoverRegistry operation middleware
+func (sh *strictHandler) DiscoverRegistry(w http.ResponseWriter, r *http.Request) {
+	var request DiscoverRegistryRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DiscoverRegistry(ctx, request.(DiscoverRegistryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscoverRegistry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DiscoverRegistryResponseObject); ok {
+		if err := validResponse.VisitDiscoverRegistryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteRegistryEntry operation middleware
+func (sh *strictHandler) DeleteRegistryEntry(w http.ResponseWriter, r *http.Request, id string) {
+	var request DeleteRegistryEntryRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteRegistryEntry(ctx, request.(DeleteRegistryEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteRegistryEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteRegistryEntryResponseObject); ok {
+		if err := validResponse.VisitDeleteRegistryEntryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRegistryEntry operation middleware
+func (sh *strictHandler) UpdateRegistryEntry(w http.ResponseWriter, r *http.Request, id string) {
+	var request UpdateRegistryEntryRequestObject
+
+	request.Id = id
+
+	var body UpdateRegistryEntryJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateRegistryEntry(ctx, request.(UpdateRegistryEntryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRegistryEntry")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateRegistryEntryResponseObject); ok {
+		if err := validResponse.VisitUpdateRegistryEntryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

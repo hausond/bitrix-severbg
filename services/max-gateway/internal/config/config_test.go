@@ -52,6 +52,12 @@ func TestLoad_Defaults(t *testing.T) {
 	if c.SendInterval != 500*time.Millisecond || c.SendRetries != 2 {
 		t.Errorf("троттлинг = {%v %d}, ожидалось {500ms 2}", c.SendInterval, c.SendRetries)
 	}
+	if !c.Discovery {
+		t.Error("автопоиск камер по умолчанию включён")
+	}
+	if c.RedlineURL != "" || c.PCAdminURL != "" || c.IPEYEURL != "" {
+		t.Errorf("источники камер без адресов пусты: %q %q %q", c.RedlineURL, c.PCAdminURL, c.IPEYEURL)
+	}
 }
 
 // Оповещения включены — нужны и токен бота, и id чата.
