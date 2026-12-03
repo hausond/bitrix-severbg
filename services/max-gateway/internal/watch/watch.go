@@ -39,10 +39,11 @@ func TCPChecker(ctx context.Context, d domain.Device, timeout time.Duration) dom
 }
 
 // CheckAll проверяет устройства параллельно и возвращает наблюдения в порядке
-// входного списка (чтобы результат был детерминированным). Облачные камеры не
-// пингуются: их состояние берётся из cloud (карта devcode → состояние).
+// входного списка (чтобы результат был детерминированным). Устройства с внешним
+// состоянием (облачные камеры IPEYE, камеры за шлюзом Redline) не пингуются: их
+// состояние берётся из external (карта «id устройства → состояние»).
 func CheckAll(ctx context.Context, devices []domain.Device, checker Checker,
-	cloud map[string]domain.CloudState, timeout time.Duration, concurrency int) []domain.Observation {
+	external map[string]domain.CloudState, timeout time.Duration, concurrency int) []domain.Observation {
 	if concurrency <= 0 {
 		concurrency = 8
 	}
@@ -55,18 +56,24 @@ func CheckAll(ctx context.Context, devices []domain.Device, checker Checker,
 		go func(i int, d domain.Device) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			obs[i] = checkOne(ctx, d, checker, cloud, timeout)
+			obs[i] = checkOne(ctx, d, checker, external, timeout)
 		}(i, d)
 	}
 	wg.Wait()
 	return obs
 }
 
+// usesExternalState — состояние устройства берётся из внешнего источника, а не
+// TCP-подключением (облачная камера, камера за шлюзом).
+func usesExternalState(k domain.Kind) bool {
+	return k == domain.KindCloudCamera || k == domain.KindGatewayCamera
+}
+
 // checkOne выбирает проверку по виду устройства.
 func checkOne(ctx context.Context, d domain.Device, checker Checker,
-	cloud map[string]domain.CloudState, timeout time.Duration) domain.Observation {
-	if d.Kind == domain.KindCloudCamera {
-		st, ok := cloud[d.Devcode]
+	external map[string]domain.CloudState, timeout time.Duration) domain.Observation {
+	if usesExternalState(d.Kind) {
+		st, ok := external[d.ID]
 		if !ok {
 			return domain.Observation{Device: d, At: time.Now().UTC(), Known: false}
 		}

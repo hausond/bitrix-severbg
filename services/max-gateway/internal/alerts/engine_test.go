@@ -372,7 +372,7 @@ func TestRun_CloudCameraFromStates(t *testing.T) {
 	sender := &fakeSender{}
 	reg := &fakeDiscovery{}
 	cloud := &fakeCloud{states: map[string]domain.CloudState{
-		"abc": {Online: false, Known: true, Err: "нет в сети"},
+		"ipeye-abc": {Online: false, Known: true, Err: "нет в сети"},
 	}}
 	// Домофон онлайн, облачная камера в облаке — но её надо подтвердить в реестре.
 	st := openStore(t)
@@ -390,7 +390,7 @@ func TestRun_CloudCameraFromStates(t *testing.T) {
 		Config:    Config{Interval: time.Minute, CheckTimeout: time.Second, ChatID: testChatID},
 		Source:    src,
 		Discovery: reg,
-		Cloud:     cloud,
+		States:    []StateSource{cloud},
 		Checker:   checkerAlways(true),
 		Store:     st,
 		Sender:    sender,
@@ -415,6 +415,47 @@ func TestRun_CloudCameraFromStates(t *testing.T) {
 	}
 	if cloud.calls == 0 {
 		t.Error("снимок облака не запрошен")
+	}
+}
+
+// Камера за шлюзом Redline: состояние берётся у шлюза (external), TCP не используется.
+func TestRun_GatewayCameraFromStates(t *testing.T) {
+	src := &fakeSource{panels: []domain.Device{}}
+	sender := &fakeSender{}
+	states := &fakeCloud{states: map[string]domain.CloudState{
+		"redline-cam-mkr17-1": {Online: false, Known: true, Err: "нет связи"},
+	}}
+	st := openStore(t)
+	_ = st.UpsertManual(context.Background(), store.RegistryEntry{
+		ID: "redline-cam-mkr17-1", Kind: domain.KindGatewayCamera, Label: "Строение 1", Enabled: true,
+	}, fixedNow)
+	_ = st.SaveStatus(context.Background(), domain.Status{
+		Device:    domain.Device{ID: "redline-cam-mkr17-1", Kind: domain.KindGatewayCamera, Label: "Строение 1"},
+		State:     domain.StateUnknown,
+		DownSince: fixedNow.Add(-time.Hour),
+	}, fixedNow)
+	e, err := New(Options{
+		Config:  Config{Interval: time.Minute, CheckTimeout: time.Second, ChatID: testChatID},
+		Source:  src,
+		States:  []StateSource{states},
+		Checker: checkerAlways(true),
+		Store:   st,
+		Sender:  sender,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Metrics: metrics.New(),
+	})
+	if err != nil {
+		t.Fatalf("alerts.New: %v", err)
+	}
+	if _, err := e.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	alerts, err := st.Alerts(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Kind != domain.EventDown || alerts[0].DeviceKind != domain.KindGatewayCamera {
+		t.Fatalf("ожидалось падение камеры за шлюзом, получено %+v", alerts)
 	}
 }
 

@@ -22,9 +22,10 @@ const (
 
 // Defines values for AlertDeviceKind.
 const (
-	AlertDeviceKindCamera      AlertDeviceKind = "camera"
-	AlertDeviceKindCloudCamera AlertDeviceKind = "cloud_camera"
-	AlertDeviceKindDomophone   AlertDeviceKind = "domophone"
+	AlertDeviceKindCamera        AlertDeviceKind = "camera"
+	AlertDeviceKindCloudCamera   AlertDeviceKind = "cloud_camera"
+	AlertDeviceKindDomophone     AlertDeviceKind = "domophone"
+	AlertDeviceKindGatewayCamera AlertDeviceKind = "gateway_camera"
 )
 
 // Defines values for AlertKind.
@@ -45,9 +46,10 @@ const (
 
 // Defines values for DeviceKind.
 const (
-	DeviceKindCamera      DeviceKind = "camera"
-	DeviceKindCloudCamera DeviceKind = "cloud_camera"
-	DeviceKindDomophone   DeviceKind = "domophone"
+	DeviceKindCamera        DeviceKind = "camera"
+	DeviceKindCloudCamera   DeviceKind = "cloud_camera"
+	DeviceKindDomophone     DeviceKind = "domophone"
+	DeviceKindGatewayCamera DeviceKind = "gateway_camera"
 )
 
 // Defines values for DeviceState.
@@ -71,8 +73,9 @@ const (
 
 // Defines values for RegistryEntryKind.
 const (
-	RegistryEntryKindCamera      RegistryEntryKind = "camera"
-	RegistryEntryKindCloudCamera RegistryEntryKind = "cloud_camera"
+	RegistryEntryKindCamera        RegistryEntryKind = "camera"
+	RegistryEntryKindCloudCamera   RegistryEntryKind = "cloud_camera"
+	RegistryEntryKindGatewayCamera RegistryEntryKind = "gateway_camera"
 )
 
 // Defines values for RegistryEntrySource.

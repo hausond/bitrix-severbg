@@ -30,12 +30,16 @@ const (
 	// KindCloudCamera — облачная камера (IPEYE): в сети её может не быть,
 	// состояние берётся из облака (online), а не TCP-подключением.
 	KindCloudCamera Kind = "cloud_camera"
+	// KindGatewayCamera — камера локальная, но доступна только через свой
+	// шлюз-адаптер (Redline): напрямую к ней не ходим, состояние берём
+	// у шлюза (is_online), а не TCP-подключением.
+	KindGatewayCamera Kind = "gateway_camera"
 )
 
 // ValidKind сообщает, что вид устройства поддерживается.
 func ValidKind(k Kind) bool {
 	switch k {
-	case KindDomophone, KindCamera, KindCloudCamera:
+	case KindDomophone, KindCamera, KindCloudCamera, KindGatewayCamera:
 		return true
 	}
 	return false

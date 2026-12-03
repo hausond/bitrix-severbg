@@ -39,9 +39,9 @@ type Discovery interface {
 	Ready(ctx context.Context) []string
 }
 
-// CloudStates — источник состояний облачных камер за цикл (карта devcode → состояние).
-// Реализация — camerasrc.IPEYE.States.
-type CloudStates interface {
+// StateSource — источник внешних состояний устройств за цикл (карта «id
+// устройства → состояние»). Реализации — camerasrc.IPEYE и camerasrc.Redline.
+type StateSource interface {
 	States(ctx context.Context) map[string]domain.CloudState
 }
 
@@ -61,8 +61,8 @@ type Config struct {
 type Engine struct {
 	cfg       Config
 	src       panelsrc.Source
-	discovery Discovery   // может быть nil: автопоиск выключен
-	cloud     CloudStates // может быть nil: облачных камер нет
+	discovery Discovery     // может быть nil: автопоиск выключен
+	states    []StateSource // внешние состояния (IPEYE, Redline); может быть пусто
 	check     watch.Checker
 	st        *store.Store
 	sender    maxclient.Sender // nil — оповещения только в журнал
@@ -78,8 +78,8 @@ type Engine struct {
 type Options struct {
 	Config    Config
 	Source    panelsrc.Source
-	Discovery Discovery   // может быть nil
-	Cloud     CloudStates // может быть nil
+	Discovery Discovery     // может быть nil
+	States    []StateSource // может быть пусто: все устройства проверяются TCP
 	Checker   watch.Checker
 	Store     *store.Store
 	Sender    maxclient.Sender // может быть nil
@@ -106,7 +106,7 @@ func New(o Options) (*Engine, error) {
 	if check == nil {
 		check = watch.TCPChecker
 	}
-	return &Engine{cfg: o.Config, src: o.Source, discovery: o.Discovery, cloud: o.Cloud,
+	return &Engine{cfg: o.Config, src: o.Source, discovery: o.Discovery, states: o.States,
 		check: check, st: o.Store, sender: o.Sender, log: o.Logger, reg: o.Metrics}, nil
 }
 
@@ -153,12 +153,15 @@ func (e *Engine) Run(ctx context.Context) (store.RunRecord, error) {
 		return e.finish(ctx, run, err)
 	}
 
-	// Состояния облачных камер берём одним снимком на цикл.
-	var cloud map[string]domain.CloudState
-	if e.cloud != nil && hasCloud(devices) {
-		cloud = e.cloud.States(ctx)
+	// Внешние состояния (облачные камеры IPEYE, камеры за шлюзом Redline) берём
+	// снимками на цикл; TCP-пинг к ним не применяется.
+	external := map[string]domain.CloudState{}
+	for _, s := range e.states {
+		for id, st := range s.States(ctx) {
+			external[id] = st
+		}
 	}
-	obs := watch.CheckAll(ctx, devices, e.check, cloud, e.cfg.CheckTimeout, e.cfg.Concurrency)
+	obs := watch.CheckAll(ctx, devices, e.check, external, e.cfg.CheckTimeout, e.cfg.Concurrency)
 	run.Total = len(obs)
 
 	statuses, err := e.st.Statuses(ctx)
@@ -242,16 +245,6 @@ func (e *Engine) collect(ctx context.Context) ([]domain.Device, error) {
 		return nil, err
 	}
 	return append(devices, cams...), nil
-}
-
-// hasCloud сообщает, есть ли среди устройств облачные камеры.
-func hasCloud(devices []domain.Device) bool {
-	for _, d := range devices {
-		if d.Kind == domain.KindCloudCamera {
-			return true
-		}
-	}
-	return false
 }
 
 // notify отправляет сообщение о переходе в MAX; возвращает true, если сообщение

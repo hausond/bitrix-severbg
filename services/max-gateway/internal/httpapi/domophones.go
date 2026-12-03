@@ -56,7 +56,7 @@ func matchFilter(kind domain.Kind, filter string) bool {
 	case "":
 		return true
 	case "camera":
-		return kind == domain.KindCamera || kind == domain.KindCloudCamera
+		return kind == domain.KindCamera || kind == domain.KindCloudCamera || kind == domain.KindGatewayCamera
 	default:
 		return string(kind) == filter
 	}

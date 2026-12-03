@@ -466,7 +466,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [domophone, camera, cloud_camera]
+          enum: [domophone, camera, cloud_camera, gateway_camera]
         label:
           type: string
         site:
@@ -508,7 +508,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [camera, cloud_camera]
+          enum: [camera, cloud_camera, gateway_camera]
         label:
           type: string
         host:
@@ -640,7 +640,7 @@ components:
           type: string
         device_kind:
           type: string
-          enum: [domophone, camera, cloud_camera]
+          enum: [domophone, camera, cloud_camera, gateway_camera]
         label:
           type: string
         site:

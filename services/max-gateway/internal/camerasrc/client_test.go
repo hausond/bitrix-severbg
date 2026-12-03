@@ -35,11 +35,11 @@ func TestNew_Validation(t *testing.T) {
 	}
 }
 
-// redline: {items:[...]} → устройства-камеры с префиксом redline-.
+// redline: {items:[...]} → устройства-камеры за шлюзом с префиксом redline-.
 func TestRedline_List(t *testing.T) {
 	body := `{"items":[
-		{"id":"cam-mkr17-1","name":"Строение 1 (мкр. 17)","addr":"г. Нефтеюганск, мкр. 17, строение 1","host":"192.0.2.18"},
-		{"id":"cam-soor2-1","name":"Сооружение 2/1","addr":"","host":""}
+		{"id":"cam-mkr17-1","name":"Строение 1 (мкр. 17)","addr":"г. Нефтеюганск, мкр. 17, строение 1","is_online":true},
+		{"id":"cam-soor2-1","name":"Сооружение 2/1","addr":"","is_online":false}
 	]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/cameras" {
@@ -66,8 +66,15 @@ func TestRedline_List(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("камер %d, ожидалось 2: %+v", len(got), got)
 	}
-	if got[0].ID != "redline-cam-mkr17-1" || got[0].Kind != domain.KindCamera || got[0].Host != "192.0.2.18" {
+	if got[0].ID != "redline-cam-mkr17-1" || got[0].Kind != domain.KindGatewayCamera {
 		t.Errorf("первая камера: %+v", got[0])
+	}
+	states := c.States(context.Background())
+	if st, ok := states["redline-cam-mkr17-1"]; !ok || !st.Online || !st.Known {
+		t.Errorf("состояние online: %+v", states)
+	}
+	if st, ok := states["redline-cam-soor2-1"]; !ok || st.Online {
+		t.Errorf("состояние offline: %+v", states)
 	}
 }
 
@@ -151,10 +158,10 @@ func TestIPEYE_ListAndStates(t *testing.T) {
 		t.Fatalf("облачные камеры: %+v", list)
 	}
 	states := c.States(context.Background())
-	if st, ok := states["abc"]; !ok || !st.Online || !st.Known {
+	if st, ok := states["ipeye-abc"]; !ok || !st.Online || !st.Known {
 		t.Errorf("состояние abc: %+v", states)
 	}
-	if st, ok := states["def"]; !ok || st.Online || !st.Known {
+	if st, ok := states["ipeye-def"]; !ok || st.Online || !st.Known {
 		t.Errorf("состояние def (не в сети): %+v", states)
 	}
 }

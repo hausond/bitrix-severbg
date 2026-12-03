@@ -111,14 +111,12 @@ type redlineBody struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Addr     string `json:"addr"`
-		Host     string `json:"host"`
 		IsOnline bool   `json:"is_online"`
 	} `json:"items"`
 }
 
-// List возвращает локальные камеры Redline. Поле host в контракте не описано
-// (камера идентифицируется id), поэтому адрес берётся из него, если источник его
-// отдаёт; иначе камера всё равно попадает в реестр под своим id.
+// List возвращает локальные камеры Redline. Камеры доступны только через шлюз
+// (kind=gateway_camera): напрямую к ним не ходим, состояние берём у шлюза.
 func (r *Redline) List(ctx context.Context) ([]domain.Device, error) {
 	var body redlineBody
 	if err := getJSON(ctx, r.hc, r.base, r.token, "/v1/cameras", nil, &body); err != nil {
@@ -128,13 +126,31 @@ func (r *Redline) List(ctx context.Context) ([]domain.Device, error) {
 	for _, it := range body.Items {
 		out = append(out, domain.Device{
 			ID:    "redline-" + strings.TrimSpace(it.ID),
-			Kind:  domain.KindCamera,
+			Kind:  domain.KindGatewayCamera,
 			Label: strings.TrimSpace(it.Name),
 			Site:  strings.TrimSpace(it.Addr),
-			Host:  strings.TrimSpace(it.Host),
 		})
 	}
 	return out, nil
+}
+
+// States читает состояние камер Redline одним запросом и возвращает карту
+// «id устройства → состояние» (ключ — тот же id, что в List).
+func (r *Redline) States(ctx context.Context) map[string]domain.CloudState {
+	var body redlineBody
+	if err := getJSON(ctx, r.hc, r.base, r.token, "/v1/cameras", nil, &body); err != nil {
+		return map[string]domain.CloudState{}
+	}
+	out := make(map[string]domain.CloudState, len(body.Items))
+	for _, it := range body.Items {
+		id := "redline-" + strings.TrimSpace(it.ID)
+		if it.IsOnline {
+			out[id] = domain.CloudState{Online: true, Known: true}
+		} else {
+			out[id] = domain.CloudState{Online: false, Known: true, Err: "нет связи"}
+		}
+	}
+	return out
 }
 
 // Ready проверяет доступность redline-gateway.
@@ -311,9 +327,10 @@ func (i *IPEYE) Online(ctx context.Context, devcode string) (bool, string, bool)
 	return st.Online, st.Err, st.Known
 }
 
-// States читает снимок облака и возвращает карту «devcode → состояние». Снимок
-// читается один раз за цикл (а не по камере): облако отдаёт все камеры сразу.
-// Ошибка чтения — пустая карта: устройства получают Known=false и не дают тревог.
+// States читает снимок облака и возвращает карту «id устройства → состояние».
+// Снимок читается один раз за цикл (а не по камере): облако отдаёт все камеры
+// сразу. Ошибка чтения — пустая карта: устройства получают Known=false и не дают
+// тревог. Ключ — id устройства (ipeye-<devcode>), как в List.
 func (i *IPEYE) States(ctx context.Context) map[string]domain.CloudState {
 	var body ipeyeBody
 	if err := getJSON(ctx, i.hc, i.base, i.token, "/v1/snapshot", nil, &body); err != nil {
@@ -325,10 +342,11 @@ func (i *IPEYE) States(ctx context.Context) map[string]domain.CloudState {
 		if dev == "" {
 			continue
 		}
+		id := "ipeye-" + dev
 		if c.Online {
-			out[dev] = domain.CloudState{Online: true, Known: true}
+			out[id] = domain.CloudState{Online: true, Known: true}
 		} else {
-			out[dev] = domain.CloudState{Online: false, Known: true, Err: "нет в сети"}
+			out[id] = domain.CloudState{Online: false, Known: true, Err: "нет в сети"}
 		}
 	}
 	return out

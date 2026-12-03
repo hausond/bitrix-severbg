@@ -418,3 +418,96 @@ func TestAlertSettings_DefaultsAndRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+// Реестр камер: найденное автоисточником вносится выключенным; повторный прогон
+// не дублирует, не включает и обновляет описательные поля (вид/метку), не задевая
+// подтверждение; вручную заведённое включается сразу; удаление убирает запись.
+func TestRegistry_DiscoverConfirmEnableDelete(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+
+	discovered := []domain.Device{
+		{ID: "cam-192-0-2-1", Kind: domain.KindCamera, Label: "Cam1", Host: "192.0.2.1"},
+		{ID: "ipeye-abc", Kind: domain.KindCloudCamera, Label: "Камера", Devcode: "abc"},
+	}
+	if err := s.UpsertDiscovered(ctx, discovered, fixedNow); err != nil {
+		t.Fatalf("UpsertDiscovered: %v", err)
+	}
+	entries, err := s.RegistryEntries(ctx)
+	if err != nil {
+		t.Fatalf("RegistryEntries: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("записей %d, ожидалось 2: %+v", len(entries), entries)
+	}
+	for _, e := range entries {
+		if e.Enabled {
+			t.Errorf("найденная запись должна быть выключена: %+v", e)
+		}
+		if e.Source != RegistryAuto {
+			t.Errorf("источник = %q, ожидалось auto", e.Source)
+		}
+	}
+	// Повторный прогон не дублирует и не включает.
+	if err := s.UpsertDiscovered(ctx, discovered, fixedNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ = s.RegistryEntries(ctx)
+	if len(entries) != 2 {
+		t.Fatalf("после повторного прогона записей %d, ожидалось 2", len(entries))
+	}
+	for _, e := range entries {
+		if e.Enabled {
+			t.Errorf("повторный прогон не должен включать запись: %+v", e)
+		}
+	}
+	// Подтверждение: включаем — запись попадает в мониторинг; авто-запись обновляет
+	// описательные поля (вид/метку), не задевая подтверждение.
+	ok, err := s.SetRegistryEnabled(ctx, "cam-192-0-2-1", true, fixedNow)
+	if err != nil || !ok {
+		t.Fatalf("SetRegistryEnabled: ok=%v err=%v", ok, err)
+	}
+	if err := s.UpsertDiscovered(ctx, []domain.Device{
+		{ID: "cam-192-0-2-1", Kind: domain.KindGatewayCamera, Label: "Новое имя", Host: "192.0.2.1"},
+	}, fixedNow.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if e, _, _ := s.RegistryEntryByID(ctx, "cam-192-0-2-1"); e.Kind != domain.KindGatewayCamera || e.Label != "Новое имя" || !e.Enabled {
+		t.Errorf("авто-запись не обновила вид/метку или потеряла подтверждение: %+v", e)
+	}
+	devices, err := s.EnabledDevices(ctx)
+	if err != nil {
+		t.Fatalf("EnabledDevices: %v", err)
+	}
+	if len(devices) != 1 || devices[0].ID != "cam-192-0-2-1" {
+		t.Fatalf("включённые устройства: %+v", devices)
+	}
+
+	// Ручная запись включается сразу.
+	if err := s.UpsertManual(ctx, RegistryEntry{
+		ID: "cam-192-0-2-9", Kind: domain.KindCamera, Label: "Ручная", Host: "192.0.2.9", Enabled: true,
+	}, fixedNow); err != nil {
+		t.Fatalf("UpsertManual: %v", err)
+	}
+	got, found, err := s.RegistryEntryByID(ctx, "cam-192-0-2-9")
+	if err != nil || !found {
+		t.Fatalf("RegistryEntryByID: found=%v err=%v", found, err)
+	}
+	if !got.Enabled || got.Source != RegistryManual {
+		t.Errorf("ручная запись: %+v", got)
+	}
+
+	// Удаление.
+	ok, err = s.DeleteRegistry(ctx, "cam-192-0-2-9")
+	if err != nil || !ok {
+		t.Fatalf("DeleteRegistry: ok=%v err=%v", ok, err)
+	}
+	if _, found, _ := s.RegistryEntryByID(ctx, "cam-192-0-2-9"); found {
+		t.Error("запись не удалена")
+	}
+
+	// Включение несуществующей записи — ok=false.
+	if ok, _ := s.SetRegistryEnabled(ctx, "нет-такой", true, fixedNow); ok {
+		t.Error("включение несуществующей записи должно вернуть false")
+	}
+}

@@ -107,9 +107,10 @@ func (s *Store) EnabledDevices(ctx context.Context) ([]domain.Device, error) {
 	return out, rows.Err()
 }
 
-// UpsertDiscovered вносит найденные автоисточником камеры в реестр. Существующие
-// записи не трогаются (ни enabled, ни метка, ни source) — обновляется только
-// seen_at; новые добавляются выключенными (enabled=0), их подтверждает админ.
+// UpsertDiscovered вносит найденные автоисточником камеры в реестр. Новые записи
+// добавляются выключенными (enabled=0) — их подтверждает админ. У существующих
+// авто-записей обновляются описательные поля и время появления; подтверждение
+// (enabled), источник и ручные записи не трогаются.
 func (s *Store) UpsertDiscovered(ctx context.Context, devices []domain.Device, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -121,11 +122,15 @@ func (s *Store) UpsertDiscovered(ctx context.Context, devices []domain.Device, n
 		if d.ID == "" {
 			continue
 		}
-		// seen_at обновляем всегда; новые записи создаём выключенными.
+		// Новые записи выключены; у авто-записей обновляем описательные поля,
+		// не задевая подтверждение (enabled) и ручные записи (source='manual').
 		if _, err := tx.ExecContext(ctx, `INSERT INTO camera_registry
 			(id, kind, label, host, devcode, site, entrance, source, enabled, seen_at, changed_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, '', ?)
-			ON CONFLICT(id) DO UPDATE SET seen_at = excluded.seen_at`,
+			ON CONFLICT(id) DO UPDATE SET
+				kind=excluded.kind, label=excluded.label, host=excluded.host, devcode=excluded.devcode,
+				site=excluded.site, entrance=excluded.entrance, seen_at=excluded.seen_at
+			WHERE camera_registry.source = 'auto'`,
 			d.ID, string(d.Kind), d.Label, d.Host, d.Devcode, d.Site, d.Entrance, RegistryAuto, ts, ts); err != nil {
 			return fmt.Errorf("реестр камер %s: %w", d.ID, err)
 		}
